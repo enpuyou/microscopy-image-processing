@@ -1,6 +1,6 @@
 [project]
 name = "fiji-cell-processing"
-version = "1.0.0"
+version = "1.1.0"
 description = "THB Confocal Process: Nikon Captured*.nd2 scans of stained colonies -> oriented images, live/dead areas, colony counts and plots"
 readme = "README.md"
 requires-python = ">=3.12"
