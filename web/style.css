@@ -267,3 +267,11 @@ td b{white-space:nowrap}
 .fgl input{width:100%}
 .figure .hot *{stroke:#000 !important;stroke-width:2.6px !important}
 .loask input{font-size:13px}
+.fglt{width:100%;max-width:900px;table-layout:fixed}
+.fglt th:nth-child(1){width:150px}.fglt th:nth-child(2){width:34%}
+.fglt input{width:100%}
+/* step 1: results folder from another experiment */
+.pwarn{margin:4px 0 6px 120px;padding:14px 16px;border-radius:8px;background:var(--tint);border-left:0;max-width:760px}
+.pwarn p{margin:0 0 6px}
+.pwarn .acts{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:12px}
+@media(max-width:700px){.pwarn{margin-left:0}}

@@ -152,8 +152,11 @@ const views={
       :`<h1 class="say"><span>${esc(c.input.split('/').pop())}</span>${plural(F.length,'scan folder')}, ${plural(n,'capture')}${rt?`, ${plural(rt,'retake')}`:''}. ${bad.length?`<em class="warn" style="font-style:normal">${plural(bad.length,'folder')} with a layout problem.</em>`:'Every layout looks right.'}</h1>`;
     return `<div class="bar"><span>Step 1</span></div>${head}
     <div class="paths">
-      <div class="path"><span>Scans from</span><input id="in" value="${esc(c.input)}" placeholder="/Volumes/…/JZ2_017" spellcheck="false"><button class="btn quiet" data-pick="in">Choose…</button></div>
-      <div class="path"><span>Results to</span><input id="out" value="${esc(c.output)}" placeholder="A separate folder for the results" spellcheck="false"><button class="btn quiet" data-pick="out">Choose…</button></div>
+      <div class="path"><span>Scans from</span><input id="in" value="${esc(pathWarn?pathWarn.input:c.input)}" placeholder="/Volumes/…/JZ2_017" spellcheck="false"><button class="btn quiet" data-pick="in">Choose…</button></div>
+      <div class="path"><span>Results to</span><input id="out" value="${esc(pathWarn?pathWarn.output:c.output)}" placeholder="A separate folder for the results" spellcheck="false"><button class="btn quiet" data-pick="out">Choose…</button></div>
+      ${pathWarn?`<div class="pwarn" role="alert"><p><span class="warn">This results folder holds ${esc(pathWarn.owner.split('/').pop())}'s results.</span></p>
+        <p class="small soft">Using it for ${esc(pathWarn.input.split('/').pop())} mixes the two experiments in the plots and the summary, and folders with the same names (like A3_P1) would be replaced when you save them.</p>
+        <div class="acts"><button class="btn" data-pw="new">Use a new folder for ${esc(pathWarn.input.split('/').pop())}</button><button class="btn quiet" data-pw="anyway">Use it anyway</button><button class="text" data-pw="cancel">Cancel</button></div></div>`:''}
       ${c.recent.length>1?`<div class="recent small"><span class="soft">Recent:</span>${c.recent.filter(r=>r.input!==c.input).map(r=>`<button class="text" data-recent="${esc(JSON.stringify(r))}">${esc(r.input.split('/').pop())}</button>`).join('')}</div>`:''}
       <p class="small soft" style="margin:0 0 0 120px">The scans are only read. Every result goes to the results folder, one subfolder per scan folder.</p>
     </div>
@@ -322,15 +325,14 @@ async function browse(target,path){
 }
 // A new scan folder with the results folder left as it was gets its own results folder: the one it
 // used last time, or a new one in Documents. The app asks before using results from another scan folder.
-async function setPaths(force){
+let pathWarn=null;   // a results folder from another experiment, waiting for the person to choose
+async function setPaths(force){pathWarn=null;
   const input=$('#in').value.trim().replace(/\/+$/,'');let output=$('#out').value.trim();const was=S.config;
   if(input&&input!==was.input&&(!output||output===was.output)){const last=(was.recent||[]).find(r=>r.input===input&&r.output);
     output=last?last.output:S.results_home+'/'+input.split('/').pop();$('#out').value=output;
     say(last?'Using the results folder this scan folder had last time.':'Results for this scan folder will go to a new folder in Documents. Change it if you like.',6000)}
   try{await api('/api/config',{input,output,force:!!force});sel.clear();main.innerHTML='<p class="say">Reading the scan folders…</p>';await refresh()}
-  catch(e){if(e.status===409&&e.data?.owner){
-      if(confirm(`This results folder already has results from another scan folder:\n${e.data.owner}\n\nUsing it for ${input} mixes the two experiments in the plots and the summary, and folders with the same names (like A3_P1) would have their results replaced when you process and save them.\n\nUse this results folder anyway?`))return setPaths(true);
-      $('#in').value=was.input;$('#out').value=was.output;say('Kept your folders as they were. Choose another results folder.',7000);return}
+  catch(e){if(e.status===409&&e.data?.owner){pathWarn={input,output,owner:e.data.owner};draw();return}
     say(e.message,7000)}
 }
 
@@ -428,10 +430,14 @@ function figPanels(done,r,seg){
     </tbody></table>
     <p class="small soft" style="margin:10px 0 0">${Object.keys(lo).length?`Captures left out (from step 3): ${Object.entries(lo).map(([k,v])=>`<span class="lo">${esc(k.replace('/',' '))}${v?` (${esc(v)})`:''} <button class="text" data-fg="back" data-k="${esc(k)}">Put back</button></span>`).join('')}`:'To leave out one capture, open it on step 3 and choose <i>Leave this capture out of the plots</i>.'} Leaving something out only changes the plots; the results stay as they are. Saved plots list what was left out.</p></details>`;
   const labs=r&&!r.error?r.labels||[]:[],L=f.labels||{},T=f.titles||{};
+  const rows=[...labs].sort((a,b)=>(a.where[0]==='Y'?0:1)-(b.where[0]==='Y'?0:1)||a.where.localeCompare(b.where,undefined,{numeric:true})),
+    lrow=(where,std,input)=>`<tr><td>${where}</td><td class="soft">${std}</td><td>${input}</td></tr>`;
   const lab=`<details class="fgp" data-k="labels" ${openP('labels')?'open':''}><summary>Labels and title</summary>
-    <div class="fgl"><label class="f">Title of this plot<input data-fg="title" data-s="${esc(r?.stem||'')}" value="${esc(T[r?.stem]||'')}" placeholder="No title"></label>
-    ${labs.map(t=>`<label class="f">${esc(t)}<input data-fg="label" data-t="${esc(t)}" value="${esc(L[t]||'')}" placeholder="${esc(t)}"></label>`).join('')}</div>
-    <p class="small soft" style="margin:10px 0 0">A renamed label is used in every plot that has it. Leave a field empty to keep the standard text.</p></details>`;
+    <table class="fgt fglt"><thead><tr><th>Where</th><th>Standard text</th><th>Your text</th></tr></thead><tbody>
+    ${lrow('Title','none',`<input data-fg="title" data-s="${esc(r?.stem||'')}" value="${esc(T[r?.stem]||'')}" placeholder="Type a title" aria-label="Title of this plot">`)}
+    ${rows.map(u=>lrow(esc(u.where),esc(u.text),`<input data-fg="label" data-t="${esc(u.text)}" value="${esc(L[u.text]||'')}" placeholder="Keep the standard text" aria-label="${esc(u.where)}: your text">`)).join('')}
+    </tbody></table>
+    <p class="small soft" style="margin:10px 0 0">A changed label is used in every plot that has it. The title is for this plot only.</p></details>`;
   const num=(k,l,ph,st)=>`<label class="f">${l}<input type="number" data-pp="${k}" value="${esc(P[k])}" placeholder="${ph}" step="${st}" min="0" style="width:96px"></label>`;
   const ax=`<details class="fgp" data-k="axes" ${openP('axes')?'open':''}><summary>Axes, size and text</summary><div class="pctl" style="margin-top:12px">
     ${P.kind!=='scatter'?seg('ymode',[['zero','Start at 0'],['fit','Fit to the data'],['fixed','Fixed range'],['log','Log']],'Y axis'):''}
@@ -449,6 +455,10 @@ main.addEventListener('click',e=>{const t=e.target.closest('[data-fg]');if(!t||t
   else if(d.fg==='leave'){const box=t.closest('p');box.innerHTML=`<input data-fg="reason" data-k="${esc(d.k)}" placeholder="Why (optional), e.g. out of focus" aria-label="Why leave it out" style="width:100%;margin-bottom:8px"><button class="btn" data-fg="leave-ok" data-k="${esc(d.k)}">Leave out</button> <button class="text" data-fg="cancel">Cancel</button>`;box.querySelector('input').focus()}
   else if(d.fg==='leave-ok'){const r=t.closest('p').querySelector('input');(f.leave_out||(f.leave_out={}))[d.k]=r.value.trim();saveFG(f).then(()=>say('Left out of the plots'))}
   else if(d.fg==='cancel')draw()});
+main.addEventListener('click',e=>{const b=e.target.closest('[data-pw]');if(!b||!pathWarn)return;const w=pathWarn;
+  if(b.dataset.pw==='new'){pathWarn=null;draw();$('#in').value=w.input;$('#out').value=S.results_home+'/'+w.input.split('/').pop();setPaths()}
+  else if(b.dataset.pw==='anyway'){pathWarn=null;draw();$('#in').value=w.input;$('#out').value=w.output;setPaths(true)}
+  else{pathWarn=null;draw();say('Kept your folders as they were',4000)}});
 main.addEventListener('keydown',e=>{const t=e.target;if(t.dataset?.fg==='reason'&&e.key==='Enter'){e.preventDefault();t.parentElement.querySelector('[data-fg="leave-ok"]').click()}else if(t.dataset?.fg==='reason'&&e.key==='Escape')draw()});
 main.addEventListener('change',e=>{const t=e.target,d=t.dataset;
   if(d.pp){P[d.pp]=t.value;try{localStorage.setItem('plot2',JSON.stringify(P))}catch(err){};plot();return}

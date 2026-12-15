@@ -51,7 +51,8 @@ Tips:
   plot choices) lives in the results folder, so choosing an old one picks up where you left off. When you choose
   another scan folder and leave the results folder as it was, the app switches to that scan folder's own results
   folder: the one it used last time (from *Recent*), or a new one in Documents. If you point a scan folder at a
-  results folder that holds another experiment's results, it asks first, because the two would be mixed and folders
+  results folder that holds another experiment's results, a note under the folder fields asks first (use a new
+  folder, use it anyway, or cancel), because the two would be mixed and folders
   with the same names would be replaced. The results folder records its scan folder in `cellpipe_source.json`.
 
 ### Folder names and layout it expects
@@ -169,8 +170,9 @@ In the results folder itself: `experiment_summary.csv` (all saved folders' summa
 - **On the plots page** you can point at a dot, bar or line point to see its numbers; clicking a dot opens that
   folder on step 3. *What's in the plots* turns conditions and single folders on or off, renames conditions for the
   figures (A → Control) and sets their order. To leave out one capture, open it on step 3 and choose *Leave this
-  capture out of the plots*, with a reason if you like. *Labels and title* renames any axis label (in every plot that
-  has it) and gives the current plot a title. *Axes, size and text* sets the y axis (start at 0, fit, a fixed range
+  capture out of the plots*, with a reason if you like. *Labels and title* lists each label by where it sits (Y axis of
+  each panel, X axis) next to its standard text: type your own text to change it in every plot that has it, or give
+  the current plot a title. *Axes, size and text* sets the y axis (start at 0, fit, a fixed range
   or log), the panel size and the text size. All of these only change the plots, never the results. They are kept in
   `cellpipe_figure.json` in the results folder. Saved plots list what was left out (in the note under the figure and
   in `<plot>__left_out.csv`) and are written as PNG, SVG and PDF.

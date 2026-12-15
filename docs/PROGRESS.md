@@ -154,7 +154,14 @@ Automates the lab's manual Fiji processing of Nikon confocal `.nd2` scans (tube 
   - Rejected: Refusing outright: a scan folder that was moved or copied to another drive has a new path but is the same experiment.
 - **Result:** Tested: a different scan folder gets a 409 and a confirmation; declining restores the fields; accepting records the new owner; the reverse direction is caught too.
 
+### 2026-12-14 · Clearer labels table and in-page folder warning
+- **Asked:** The labels fields were confusing, and the warning for another experiment's results folder looked out of place.
+- **Decision:** Labels are a table: where the label sits (Title, Y axis panel N, X axis), its standard text, and your text. The browser pop-up is replaced by a note under the folder fields with Use a new folder, Use it anyway, and Cancel.
+  - Why: The old fields showed the standard text twice (as field name and placeholder); the pop-up didn't match the app.
+- **Result:** Tested on a test copy: renaming a Y label shows in the plot; all three warning buttons do what they say.
+
 ## Known issues
+- [ ] JZ2_019 can't be processed: no red (TRITC) channel, 5 captures in a line instead of 4 per cut, and names like FI_D3_r1 aren't split into condition and replicate. Waiting on how the line is laid out.
 - [x] Results folder isn't tied to its scan folder: changing only the scan folder can mix experiments or replace results with the same folder names.
 - [x] Build per-capture brightness/contrast with staged output saved at step 4
 - [ ] 16-bit threshold option and min-size comparison

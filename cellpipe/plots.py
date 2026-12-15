@@ -59,11 +59,17 @@ def nm(c):
     return CTX.get("names", {}).get(c) or c
 
 
-def L(text):
-    """A label, as renamed for this experiment; remembers which labels the plot uses."""
-    if text not in CTX.setdefault("used_labels", []):
-        CTX["used_labels"].append(text)
+def L(text, where=None):
+    """A label, as renamed for this experiment. With where (e.g. "Y axis, panel 2"), the plot also
+    lists it as a label you can rename there."""
+    used = CTX.setdefault("used_labels", [])
+    if where and text not in [u["text"] for u in used]:
+        used.append({"text": text, "where": where})
     return CTX.get("labels", {}).get(text) or text
+
+
+def _panel(i, n, axis):
+    return f"{axis} axis" if n == 1 else f"{axis} axis, panel {i + 1}"
 
 
 def corder(conds):
@@ -296,7 +302,7 @@ def compare(rows, measures="area", unit="sample", split=False, style="dots", pan
     fig, axes = plt.subplots(1, len(ms), figsize=(w * len(ms), size()[1]), squeeze=False)
     table = []
     rng = np.random.default_rng(0)
-    for ax, m in zip(axes[0], ms):
+    for pi, (ax, m) in enumerate(zip(axes[0], ms)):
         title, _, _ = MEASURES[m]
         for xi, k in zip(x, groups):
             color = cond_color(cidx(k if isinstance(k, str) else k[0]), chan_of(m))
@@ -318,9 +324,9 @@ def compare(rows, measures="area", unit="sample", split=False, style="dots", pan
                      edgecolor=INK, linewidth=1, zorder=4)
             table.append({"measure": L(title), "group": _gname(k, split), "n": len(v), "mean": round(mean, 3),
                           "sd": round(sd, 3), "values": ", ".join(f"{a:.3g}" for a in v)})
-        ax.set_ylabel(L(title))
+        ax.set_ylabel(L(title, _panel(pi, len(ms), "Y")))
         ax.set_xticks(x, labels)
-        ax.set_xlabel(L("Sample" if split == "sample" else "Condition"))
+        ax.set_xlabel(L("Sample" if split == "sample" else "Condition", "X axis"))
         _yaxis(ax)
         ax.set_xlim(x[0] - 0.6, x[-1] + 0.6)
     one, many = _what(unit, split)
@@ -363,8 +369,8 @@ def paired(rows, measures="area", unit="sample", split=False):
             table.append({"measure": L(MEASURES[m][0]), "group": _gname(k, split), "n": len(v),
                           "mean": round(mean, 3), "sd": round(sd, 3), "values": ", ".join(f"{a:.3g}" for a in v)})
     ax.set_xticks(x, labels)
-    ax.set_xlabel(L("Sample" if split == "sample" else "Condition"))
-    ax.set_ylabel(L("Area, % of image" if measures == "area" else "Colonies per capture"))
+    ax.set_ylabel(L("Area, % of image" if measures == "area" else "Colonies per capture", "Y axis"))
+    ax.set_xlabel(L("Sample" if split == "sample" else "Condition", "X axis"))
     _yaxis(ax)
     ax.set_xlim(x[0] - 0.6, x[-1] + 0.6)
     keys = sorted(leg, key=lambda cj: (corder(list({c for c, _ in leg})).index(cj[0]), cj[1]))
@@ -420,7 +426,7 @@ def profile(out_root, rows, bands=8, units="um", unit="sample", panels=None):
     fig, axes = plt.subplots(1, len(chans), figsize=(panel_w(PANEL[0]) * len(chans), size()[1]), squeeze=False)
     table = []
     ux = "µm" if units == "um" else "px"
-    for ax, chan in zip(axes[0], chans):
+    for pi, (ax, chan) in enumerate(zip(axes[0], chans)):
         for c in conds:
             i = cidx(c)
             g = rep[rep["condition"] == c].groupby("band")[chan]
@@ -434,8 +440,8 @@ def profile(out_root, rows, bands=8, units="um", unit="sample", panels=None):
                 mark(pt, "dot", f"{nm(c)}, {centers[b]:.0f} {ux}\n{chan} area {mean[b]:.3g} % of band\nSD {sd[b]:.3g}, n {n}")
                 table.append({"area": chan, "condition": nm(c), "band_center": round(centers[b], 1),
                               "n": n, "mean_pct_of_band": round(mean[b], 4), "sd": round(sd[b], 4)})
-        ax.set_ylabel(L(f"{'Live' if chan == 'live' else 'Dead'} area (% of band)"))
-        ax.set_xlabel(L(f"Distance from center side ({ux})"))
+        ax.set_ylabel(L(f"{'Live' if chan == 'live' else 'Dead'} area (% of band)", _panel(pi, len(chans), "Y")))
+        ax.set_xlabel(L(f"Distance from center side ({ux})", "X axis"))
         ax.set_xlim(0, width * scale)
         _yaxis(ax)
         h, lab = ax.get_legend_handles_labels()
@@ -506,9 +512,9 @@ def scatter(out_root, rows, by="condition", folder=None, units="px", fixed=True,
                handletextpad=0.2)
     _note(fig, note + "Each mark is one colony from the captures used.", -0.04)
     for ax in axes[-1]:
-        ax.set_xlabel(L(f"X position, center side to outer ({unit_x})"))
+        ax.set_xlabel(L(f"X position, center side to outer ({unit_x})", "X axis"))
     for ax in axes[:, 0]:
-        ax.set_ylabel(L(f"Area ({unit_a})"))
+        ax.set_ylabel(L(f"Area ({unit_a})", "Y axis"))
     fig.tight_layout()
     return fig, pd.DataFrame(table)
 
