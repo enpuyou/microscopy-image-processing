@@ -268,6 +268,7 @@ def folder_row(name, path):
     row["checks"] = {k: bool(marks.get(k)) and marks.get(k) == check_token(k, path, info)
                      for k in ("positions", "images")}
     row["checked_at"] = {k: marks.get(k + "_at") if row["checks"][k] else None for k in ("positions", "images")}
+    row["saved_at"] = (read_info(out_dir(name)) or {}).get("saved") if row["saved"] != "none" else None
     seen = marks.get("seen") or {}
     # captures opened on step 3; they belong to one processing run and clear when it's processed again
     row["seen"] = seen.get("files", []) if info and seen.get("token") == check_token("images", path, info) else []

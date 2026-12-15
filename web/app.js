@@ -49,7 +49,7 @@ const state=(step,f)=>{
   return f.qc?'fix':'live';
 };
 const savedText=f=>f.status!=='done'?(f.saved==='saved'||f.saved==='outdated'?'<span class="st soft">Saved earlier, process again</span>':'<span class="st soft">–</span>'):
-  {saved:`<span class="st">${icon('done')}Saved</span>`,unsaved:`<span class="st live">${icon('live')}Changes not saved</span>`,none:`<span class="st live">${icon('live')}Not saved yet</span>`,outdated:`<span class="st live">${icon('live')}Not saved yet</span>`}[f.saved];
+  {saved:`<span class="st">${icon('done')}Saved</span>${f.saved_at?`<small>${esc(day(f.saved_at))}</small>`:''}`,unsaved:`<span class="st live">${icon('live')}Changes not saved</span>`,none:`<span class="st live">${icon('live')}Not saved yet</span>`,outdated:`<span class="st live">${icon('live')}Not saved yet</span>`}[f.saved];
 const statusText=f=>{
   if(job.current===f.name)return `<span class="st live">${icon('live')}Processing ${job.steps?`${job.step} of ${job.steps}`:''}</span>`;
   if((job.queue||[]).includes(f.name))return `<span class="st soft">${icon('ahead')}Waiting</span>`;
@@ -234,7 +234,7 @@ const views={
     <p class="lede">Processing and your adjustments stay in a working copy until you save. Saving copies a folder into <code>${esc(c.output)}</code>, one subfolder per scan folder, and updates <code>experiment_summary.csv</code>. Plots use saved folders only.</p>
     <div class="actions">${ready.length?`<button class="btn" data-store="*">Save ${plural(ready.length,'folder')}</button>`:''}<button class="btn quiet" data-reveal="">Show in ${S.platform==='Darwin'?'Finder':'folder'}</button>${saved.length?'<button class="text" data-reveal="experiment_summary.csv">Show experiment_summary.csv</button>':''}</div>
     ${unchecked?`<p class="small warn" style="margin-top:10px">${plural(unchecked,'folder')} of these ${unchecked===1?'is':'are'} not checked on step 3 yet.</p>`:''}
-    <div class="scroll part" style="margin-top:20px"><table><thead><tr><th>Folder</th><th>Processing</th><th>Positions</th><th>Images and counts</th><th>Adjusted</th><th>Saved</th></tr></thead><tbody>${F.map(f=>`<tr class="go" data-open="files-${esc(f.name)}"><td><b>${esc(f.name)}</b></td><td>${statusText(f)}</td>${['positions','images'].map(s=>`<td><span class="st">${icon(state(s,f))}${{done:'Checked',live:'Not checked',fix:'Look again',ahead:'–'}[state(s,f)]}</span></td>`).join('')}<td class="num small">${f.adjusted?plural(f.adjusted,'capture'):'–'}</td><td>${savedText(f)}</td></tr>`).join('')}</tbody></table></div>`;
+    <div class="scroll part" style="margin-top:20px"><table><thead><tr><th>Folder</th><th>Processing</th><th>Positions</th><th>Images and counts</th><th>Adjusted</th><th>Saved</th></tr></thead><tbody>${F.map(f=>`<tr class="go" data-open="files-${esc(f.name)}"><td><b>${esc(f.name)}</b></td><td>${statusText(f)}</td>${['positions','images'].map(s=>`<td><span class="st">${icon(state(s,f))}${{done:'Checked',live:'Not checked',fix:'Look again',ahead:'–'}[state(s,f)]}</span>${state(s,f)==='done'&&f.checked_at?.[s]?`<small>${esc(day(f.checked_at[s]))}</small>`:''}</td>`).join('')}<td class="num small">${f.adjusted?plural(f.adjusted,'capture'):'–'}</td><td>${savedText(f)}</td></tr>`).join('')}</tbody></table></div>`;
   },
   plots(){
     const done=F.filter(f=>f.saved==='saved');
