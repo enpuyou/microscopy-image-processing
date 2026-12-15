@@ -140,7 +140,15 @@ Automates the lab's manual Fiji processing of Nikon confocal `.nd2` scans (tube 
 - **Decision:** Full travel now ±40% of the standard range width for brightness and ×/÷2 for contrast (was ±25% and ×/÷1.5).
   - Why: Still fine enough for small moves (one brightness step moves green by about 12 of 4095) but reaches further.
 
+### 2026-12-14 · Interactive, configurable plots
+- **Asked:** Make the plots page more interactive and configurable, like Streamlit: hover and click, include/exclude, names and order, axes, size and export (options 1, 2, 3, 4, 6).
+- **Decision:** Keep matplotlib drawing the plots and add controls around it. Each dot, bar and line point gets an id in the SVG, and the server sends what each one is, for hover text and click-through to step 3. Names, order, left-out folders and captures, labels and titles go in cellpipe_figure.json; axis, size and text size are plot options. PDF is added to the saved files.
+  - Why: What's on screen stays exactly what gets saved, in the lab style.
+  - Rejected: Redrawing in the browser with Plotly or Vega: smoother, but two versions of every plot that can drift apart.
+- **Result:** Tested on a 6-folder test copy: rename, reorder, hide a folder, leave out a capture from step 3, title, fixed axis, panel height, hover tip, click to step 3, and saving with a left-out CSV and PDF all work. Colours follow the condition, so hiding or reordering doesn't repaint.
+
 ## Known issues
+- [ ] Results folder isn't tied to its scan folder: changing only the scan folder can mix experiments or replace results with the same folder names.
 - [x] Build per-capture brightness/contrast with staged output saved at step 4
 - [ ] 16-bit threshold option and min-size comparison
 - [ ] Overrides in the app (rotation, exclude capture)

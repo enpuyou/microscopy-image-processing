@@ -18,17 +18,20 @@ const STEPS=[
   {id:'images',n:3,name:'Check images and counts'},
   {id:'files',n:4,name:'Output files'},
   {id:'plots',n:5,name:'Plots'}];
-let P={kind:'compare',measures:'area',unit:'sample',split:false,style:'dots',bands:8,units:'um',by:'condition',folder:'',fixed:true,sunits:'px'},plotRes=null,plotKey='';
+let P={kind:'compare',measures:'area',unit:'sample',split:false,style:'dots',bands:8,units:'um',by:'condition',folder:'',fixed:true,sunits:'px',ymode:'zero',ymin:'',ymax:'',w:'',h:'',font:''},plotRes=null,plotKey='';
 try{Object.assign(P,JSON.parse(localStorage.getItem('plot2')||'{}'))}catch(e){}
 // Plots are kept once drawn (per options and per set of finished folders), and the other tabs are fetched in the background.
 const plotCache={};
 function plotOpts(kind){
   const o={kind};({compare:['measures','unit','split','style'],profile:['bands','unit','units'],scatter:['by','fixed','folder']})[kind].forEach(k=>o[k]=P[k]);if(kind==='scatter')o.units=P.sunits;if(o.by!=='capture')delete o.folder;
-  if(kind==='scatter'&&P.by==='capture'&&!o.folder)o.folder=P.folder=(F.find(f=>f.saved==='saved')||{}).name;return o}
-function fetchPlot(o){const key=JSON.stringify(o)+F.map(f=>f.saved+f.version).join();
+  if(kind==='scatter'&&P.by==='capture'&&!o.folder)o.folder=P.folder=(F.find(f=>f.saved==='saved')||{}).name;
+  if(kind!=='scatter'&&P.ymode&&P.ymode!=='zero'){o.ymode=P.ymode;if(P.ymode==='fixed'){o.ymin=+P.ymin||0;o.ymax=+P.ymax||0}}
+  ['w','h','font'].forEach(k=>{if(P[k]!==''&&P[k]!=null&&+P[k]>0)o[k]=+P[k]});return o}
+const plotKeyOf=o=>JSON.stringify(o)+JSON.stringify(S.figure||{})+F.map(f=>f.saved+f.version).join();
+function fetchPlot(o){const key=plotKeyOf(o);
   return plotCache[key]||=api('/api/plot?p='+encodeURIComponent(JSON.stringify(o))).then(r=>(r.opts=o,r),e=>{delete plotCache[key];return {error:e.message}})}
 async function plot(){
-  const o=plotOpts(P.kind),key=JSON.stringify(o)+F.map(f=>f.saved+f.version).join();if(key===plotKey)return;plotKey=key;
+  const o=plotOpts(P.kind),key=plotKeyOf(o);if(key===plotKey)return;plotKey=key;
   const p=fetchPlot(o);let r=null;p.then(x=>r=x);await null;if(!r){plotRes=null;draw()}
   r=await p;if(key!==plotKey)return;plotRes=r;if(route()[0]==='plots')draw();
   ['compare','profile','scatter'].filter(k=>k!==P.kind).forEach(k=>fetchPlot(plotOpts(k)))}
@@ -195,9 +198,9 @@ const views={
       <div class="vimg">${V.img}${V.note}</div>
       <div class="facts side">
       ${area}${chans}
-      <div><h3>Brightfield</h3><dl><dt>Sharpness</dt><dd class="${blur?'warn':''}">${cur.focus!=null?Math.round(100*cur.focus/med)+'% of the folder median':'–'}</dd></dl></div></div></div>${V.big}</section>
+      <div><h3>Brightfield</h3><dl><dt>Sharpness</dt><dd class="${blur?'warn':''}">${cur.focus!=null?Math.round(100*cur.focus/med)+'% of the folder median':'–'}</dd></dl></div>${cur.use?leaveOut(name,cur.file):''}</div></div>${V.big}</section>
     <section class="part"><div class="scroll"><table><thead><tr><th>Capture</th><th class="r">Cut</th><th class="r">Dead share</th><th class="r">Live area</th><th class="r">Dead area</th><th class="r">Green colonies</th><th class="r">Red colonies</th><th class="r">Green threshold</th><th class="r">Red threshold</th><th>Green sizes</th><th>Red sizes</th><th class="r">Saturated</th><th class="r">Sharpness</th><th>Flags</th></tr></thead><tbody>
-    ${s.map(r=>`<tr class="go ${r.use?'':'off'}" data-open="images-${esc(name)}/${esc(r.file)}" ${r.file===cur.file?'aria-current="true"':''}><td><b>${esc(r.file)}</b>${r.use?'':`<small>Replaced by ${esc(r.retake_of||'a retake')}, not used</small>`}</td><td class="r num">${r.cut+1}</td><td class="r num">${pct(r.dead_fraction_pct,1)}</td><td class="r num">${pct(r.live_density_pct)}</td><td class="r num">${pct(r.dead_density_pct)}</td><td class="r num">${r.green_count}</td><td class="r num">${r.red_count}</td><td class="r num">${r.green_threshold}</td><td class="r num">${r.red_threshold}</td><td>${mix(r,'green',1)}</td><td>${mix(r,'red',1)}</td><td class="r num ${Math.max(r.green_saturated_pct,r.red_saturated_pct)>q.saturated_pct?'warn':''}" data-tip="Green ${r.green_saturated_pct.toFixed(2)}%, red ${r.red_saturated_pct.toFixed(2)}%">${Math.max(r.green_saturated_pct,r.red_saturated_pct).toFixed(2)}%</td><td class="r num ${r.focus<q.focus_ratio*med?'warn':''}">${r.focus!=null?Math.round(100*r.focus/med)+'%':'–'}</td><td class="small ${r.qc_flags?'warn':'soft'}">${esc(r.qc_flags||'–')}</td></tr>`).join('')}
+    ${s.map(r=>`<tr class="go ${r.use?'':'off'}" data-open="images-${esc(name)}/${esc(r.file)}" ${r.file===cur.file?'aria-current="true"':''}><td><b>${esc(r.file)}</b>${r.use?'':`<small>Replaced by ${esc(r.retake_of||'a retake')}, not used</small>`}${r.use&&(S.figure?.leave_out||{})[name+'/'+r.file]!=null?'<small>Left out of the plots</small>':''}</td><td class="r num">${r.cut+1}</td><td class="r num">${pct(r.dead_fraction_pct,1)}</td><td class="r num">${pct(r.live_density_pct)}</td><td class="r num">${pct(r.dead_density_pct)}</td><td class="r num">${r.green_count}</td><td class="r num">${r.red_count}</td><td class="r num">${r.green_threshold}</td><td class="r num">${r.red_threshold}</td><td>${mix(r,'green',1)}</td><td>${mix(r,'red',1)}</td><td class="r num ${Math.max(r.green_saturated_pct,r.red_saturated_pct)>q.saturated_pct?'warn':''}" data-tip="Green ${r.green_saturated_pct.toFixed(2)}%, red ${r.red_saturated_pct.toFixed(2)}%">${Math.max(r.green_saturated_pct,r.red_saturated_pct).toFixed(2)}%</td><td class="r num ${r.focus<q.focus_ratio*med?'warn':''}">${r.focus!=null?Math.round(100*r.focus/med)+'%':'–'}</td><td class="small ${r.qc_flags?'warn':'soft'}">${esc(r.qc_flags||'–')}</td></tr>`).join('')}
     </tbody></table></div><div class="key"><span>Sizes, light to dark:</span>${['1 px','2–4 px','5–9 px','10 px or more'].map((t,i)=>`<span><i style="background:${SIZE.green[i]}"></i><i style="background:${SIZE.red[i]};margin-left:-4px"></i>${t}</span>`).join('')}</div>
     <details class="part" style="margin-top:24px"><summary class="small" style="cursor:pointer;padding:6px 0">What these numbers mean</summary><dl class="small" style="max-width:820px;margin-top:8px">
 <dt>Threshold</dt><dd>The brightness cutoff for each channel, picked automatically for each image by Fiji's “Default” method${S.settings.threshold_on==='raw'?' on the raw 12-bit image':` on the image as displayed, after brightness and contrast (green ${S.settings.display.FITC.join('–')}, red ${S.settings.display.TRITC.join('–')}), like the old Fiji macro`}. Shown in raw camera values (0 to 4095). Pixels at or above it count as stained; the outlines show what passed.</dd>
@@ -242,11 +245,13 @@ const views={
     return `<div class="bar"><span>Step 5, ${done.length} of ${plural(F.length,'folder')} saved</span></div><h1 class="say"><span>Plots</span>${{compare:'How do the conditions compare?',profile:'Where are live and dead areas, from the tube center to the outer layer?',scatter:'Where is each colony, and how big is it?'}[P.kind]}</h1>
     <nav class="tabs" aria-label="Plot">${[['compare','Conditions compared'],['profile','Center to outer'],['scatter','Position and size']].map(([k,t])=>`<a href="#plots" data-p="kind" data-v='"${k}"' ${P.kind===k?'aria-current="page"':''}>${t}</a>`).join('')}</nav>
     <div class="pctl">${ctl.join('')}</div>
+    ${figPanels(done,r,seg)}
     ${P.kind!=='scatter'?`<p class="small soft" style="margin-top:12px;max-width:80ch">${P.unit==='sample'?`<b style="color:var(--ink)">Sample</b> is the number in the folder name: A3_P1 is condition A, sample 3, position P1. A sample's positions (A3_P1, A3_P2, A3_P3) are averaged into one dot, because they come from the same tube and aren't independent.`:`<b style="color:var(--ink)">Scan folder</b>: every folder (A3_P1, A3_P2, …) is its own dot. Positions of the same sample count as separate, so the error bars can look smaller than they really are.`}</p>`:''}
     ${r?.error?`<p class="warn part" style="margin-top:28px">${esc(r.error)}</p>`:!r?'<p class="soft part" style="margin-top:28px">Drawing…</p>':`
     ${r.missing.length?`<p class="small soft" style="margin-top:22px">Uses the ${plural(r.folders.length,'folder')} saved so far. Not in it yet: ${esc(r.missing.join(', '))}.</p>`:''}
+    <p class="small soft" style="margin-top:${r.missing.length?6:22}px">Point at a dot or bar to see its numbers. Click a dot to open that folder on step 3.</p>
     <figure class="figure">${r.svg}</figure>
-    <div class="actions"><button class="btn" id="psave">Save to the results folder</button><span class="small soft">Saves <code>plots/${esc(r.stem)}</code> as PNG (500 dpi) and SVG, each panel on its own too, and a CSV of the numbers shown.</span></div>
+    <div class="actions"><button class="btn" id="psave">Save to the results folder</button><span class="small soft">Saves <code>plots/${esc(r.stem)}</code> as PNG (500 dpi), SVG and PDF, each panel on its own too, and a CSV of the numbers shown.</span></div>
     <details class="part" style="margin-top:20px" open><summary class="small" style="cursor:pointer;padding:6px 0">The numbers in this plot</summary><div class="scroll"><table class="small"><thead><tr>${Object.keys(r.table[0]||{}).map(k=>`<th>${esc(k.replace(/_/g,' '))}</th>`).join('')}</tr></thead><tbody>${r.table.map(t=>`<tr>${Object.values(t).map(v=>`<td class="num">${esc(v??'–')}</td>`).join('')}</tr>`).join('')}</tbody></table></div></details>`}`;
   },
   settings(){
@@ -288,7 +293,7 @@ async function draw(fade){
   const a=document.activeElement?.id;main.innerHTML=views[v](arg);if(a&&$('#'+CSS.escape(a)))$('#'+CSS.escape(a)).focus({preventScroll:true});
   document.querySelectorAll('#nav a').forEach(x=>x.hash==='#'+(v==='settings'?'settings':v==='folders'?'folders':'-')?x.setAttribute('aria-current','page'):x.removeAttribute('aria-current'));
   $('#exp').textContent=S.config.input?S.config.input.split('/').slice(-1)[0]+(S.config.output?'  →  '+S.config.output.split('/').slice(-2).join('/'):''):'';
-  $('#tip').hidden=true;track();
+  $('#tip').hidden=true;track();if(v==='plots')hookFigure();
   if(keepY!=null&&(!name||D[name])){scrollTo(0,keepY);keepY=null}
   if(v!=='images')big=false;applyZoom();document.body.classList.toggle('noscroll',big);
   if(fade){scrollTo(0,0);main.classList.remove('in');main.offsetWidth;main.classList.add('in')}
@@ -398,4 +403,62 @@ const root=document.documentElement;try{const m=localStorage.getItem('mode');if(
 $('#mode').onclick=()=>{const cs=getComputedStyle(root).colorScheme,dark=cs==='dark'||cs!=='light'&&matchMedia('(prefers-color-scheme:dark)').matches;root.dataset.mode=dark?'light':'dark';try{localStorage.setItem('mode',root.dataset.mode)}catch(e){}};
 $('#foot').innerHTML='Runs on this computer only. <kbd>←</kbd> <kbd>→</kbd> move between folders.';
 refresh().then(()=>{if(job.running)watch()});
+// ---------- figure settings: condition names and order, folders and captures left out, labels and
+// titles. Kept in the results folder (cellpipe_figure.json), so every plot and every save uses them.
+const FG=()=>S.figure||(S.figure={});
+async function saveFG(f){try{S.figure=await api('/api/figure',f);draw();plot()}catch(e){say(e.message,6000)}}
+const condsOf=done=>{const o=FG().order||[];return [...new Set(done.map(f=>f.condition))].sort((a,b)=>((o.indexOf(a)+1||99)-(o.indexOf(b)+1||99))||a.localeCompare(b))};
+const openP=k=>{try{return (JSON.parse(localStorage.getItem('plotopen')||'{}'))[k]}catch(e){return false}};
+function figPanels(done,r,seg){
+  const f=FG(),names=f.names||{},hide=new Set(f.hide||[]),hideC=new Set(f.hide_conditions||[]),lo=f.leave_out||{},conds=condsOf(done);
+  const what=`<details class="fgp" data-k="what" ${openP('what')?'open':''}><summary>What's in the plots <span class="soft">${hide.size||hideC.size||Object.keys(lo).length?`${[hideC.size?plural(hideC.size,'condition'):'',hide.size?plural(hide.size,'folder'):'',Object.keys(lo).length?plural(Object.keys(lo).length,'capture'):''].filter(Boolean).join(', ')} left out`:'everything saved'}</span></summary>
+    <table class="fgt"><thead><tr><th>In</th><th>Condition</th><th>Name in the plots</th><th>Order</th><th>Folders (click to leave one out)</th></tr></thead><tbody>
+    ${conds.map((c,i)=>`<tr class="${hideC.has(c)?'off':''}"><td><input type="checkbox" data-fg="cond" data-c="${esc(c)}" ${hideC.has(c)?'':'checked'} aria-label="Include condition ${esc(c)}"></td><td><b>${esc(c)}</b></td>
+      <td><input class="nm" data-fg="name" data-c="${esc(c)}" value="${esc(names[c]||'')}" placeholder="${esc(c)}" aria-label="Name for condition ${esc(c)}"></td>
+      <td class="ord"><button class="text" data-fg="move" data-c="${esc(c)}" data-d="-1" style="visibility:${i?'visible':'hidden'}" aria-label="Move ${esc(c)} earlier">←</button><button class="text" data-fg="move" data-c="${esc(c)}" data-d="1" style="visibility:${i<conds.length-1?'visible':'hidden'}" aria-label="Move ${esc(c)} later">→</button></td>
+      <td><span class="chips">${done.filter(x=>x.condition===c).map(x=>`<button class="chip" data-fg="folder" data-f="${esc(x.name)}" aria-pressed="${!hide.has(x.name)}">${esc(x.name)}</button>`).join('')}</span></td></tr>`).join('')}
+    </tbody></table>
+    <p class="small soft" style="margin:10px 0 0">${Object.keys(lo).length?`Captures left out (from step 3): ${Object.entries(lo).map(([k,v])=>`<span class="lo">${esc(k.replace('/',' '))}${v?` (${esc(v)})`:''} <button class="text" data-fg="back" data-k="${esc(k)}">Put back</button></span>`).join('')}`:'To leave out one capture, open it on step 3 and choose <i>Leave this capture out of the plots</i>.'} Leaving something out only changes the plots; the results stay as they are. Saved plots list what was left out.</p></details>`;
+  const labs=r&&!r.error?r.labels||[]:[],L=f.labels||{},T=f.titles||{};
+  const lab=`<details class="fgp" data-k="labels" ${openP('labels')?'open':''}><summary>Labels and title</summary>
+    <div class="fgl"><label class="f">Title of this plot<input data-fg="title" data-s="${esc(r?.stem||'')}" value="${esc(T[r?.stem]||'')}" placeholder="No title"></label>
+    ${labs.map(t=>`<label class="f">${esc(t)}<input data-fg="label" data-t="${esc(t)}" value="${esc(L[t]||'')}" placeholder="${esc(t)}"></label>`).join('')}</div>
+    <p class="small soft" style="margin:10px 0 0">A renamed label is used in every plot that has it. Leave a field empty to keep the standard text.</p></details>`;
+  const num=(k,l,ph,st)=>`<label class="f">${l}<input type="number" data-pp="${k}" value="${esc(P[k])}" placeholder="${ph}" step="${st}" min="0" style="width:96px"></label>`;
+  const ax=`<details class="fgp" data-k="axes" ${openP('axes')?'open':''}><summary>Axes, size and text</summary><div class="pctl" style="margin-top:12px">
+    ${P.kind!=='scatter'?seg('ymode',[['zero','Start at 0'],['fit','Fit to the data'],['fixed','Fixed range'],['log','Log']],'Y axis'):''}
+    ${P.kind!=='scatter'&&P.ymode==='fixed'?`<label class="f">From<input type="number" data-pp="ymin" value="${esc(P.ymin)}" step="any" style="width:96px"></label><label class="f">To<input type="number" data-pp="ymax" value="${esc(P.ymax)}" step="any" style="width:96px"></label>`:''}
+    ${num('w','Panel width (in)','auto','0.1')}${num('h','Panel height (in)','4.8','0.1')}${num('font','Text size (pt)','14','1')}</div>
+    <p class="small soft" style="margin:10px 0 0">${P.kind==='scatter'?'This plot sets its own axes (above). ':'A fixed range is the same for every panel, so figures can share a scale. '}Empty fields use the lab style: 4.6 × 4.8 in panels, 14 pt text.</p></details>`;
+  return `<div class="fgps">${what}${lab}${ax}</div>`}
+function leaveOut(name,file){const k=`${name}/${file}`,lo=FG().leave_out||{};
+  if(k in lo)return `<div><h3>Plots</h3><p class="small warn">Left out of the plots${lo[k]?`: ${esc(lo[k])}`:''}.</p><p class="small"><button class="text" data-fg="back" data-k="${esc(k)}">Put it back</button></p></div>`;
+  return `<div class="loask"><h3>Plots</h3><p class="small"><button class="text" data-fg="leave" data-k="${esc(k)}">Leave this capture out of the plots</button></p></div>`}
+main.addEventListener('click',e=>{const t=e.target.closest('[data-fg]');if(!t||t.tagName==='INPUT')return;const d=t.dataset,f=structuredClone(FG());
+  if(d.fg==='folder'){const h=new Set(f.hide||[]);h.has(d.f)?h.delete(d.f):h.add(d.f);f.hide=[...h];saveFG(f)}
+  else if(d.fg==='move'){const done=F.filter(x=>x.saved==='saved'),o=condsOf(done),i=o.indexOf(d.c),j=i+(+d.d);if(j<0||j>=o.length)return;[o[i],o[j]]=[o[j],o[i]];f.order=o;saveFG(f)}
+  else if(d.fg==='back'){delete (f.leave_out||{})[d.k];saveFG(f)}
+  else if(d.fg==='leave'){const box=t.closest('p');box.innerHTML=`<input data-fg="reason" data-k="${esc(d.k)}" placeholder="Why (optional), e.g. out of focus" aria-label="Why leave it out" style="width:100%;margin-bottom:8px"><button class="btn" data-fg="leave-ok" data-k="${esc(d.k)}">Leave out</button> <button class="text" data-fg="cancel">Cancel</button>`;box.querySelector('input').focus()}
+  else if(d.fg==='leave-ok'){const r=t.closest('p').querySelector('input');(f.leave_out||(f.leave_out={}))[d.k]=r.value.trim();saveFG(f).then(()=>say('Left out of the plots'))}
+  else if(d.fg==='cancel')draw()});
+main.addEventListener('keydown',e=>{const t=e.target;if(t.dataset?.fg==='reason'&&e.key==='Enter'){e.preventDefault();t.parentElement.querySelector('[data-fg="leave-ok"]').click()}else if(t.dataset?.fg==='reason'&&e.key==='Escape')draw()});
+main.addEventListener('change',e=>{const t=e.target,d=t.dataset;
+  if(d.pp){P[d.pp]=t.value;try{localStorage.setItem('plot2',JSON.stringify(P))}catch(err){};plot();return}
+  if(!d.fg||d.fg==='reason')return;const f=structuredClone(FG()),put=(k,key,v)=>{f[k]=f[k]||{};v.trim()?f[k][key]=v.trim():delete f[k][key]};
+  if(d.fg==='cond'){const h=new Set(f.hide_conditions||[]);t.checked?h.delete(d.c):h.add(d.c);f.hide_conditions=[...h]}
+  else if(d.fg==='name')put('names',d.c,t.value);else if(d.fg==='label')put('labels',d.t,t.value);else if(d.fg==='title')put('titles',d.s,t.value);else return;
+  saveFG(f)});
+main.addEventListener('toggle',e=>{const k=e.target.dataset?.k;if(!k||!e.target.matches('details.fgp'))return;try{const o=JSON.parse(localStorage.getItem('plotopen')||'{}');o[k]=e.target.open;localStorage.setItem('plotopen',JSON.stringify(o))}catch(err){}},true);
+// Hover and click on the plot: each dot, bar and line point carries an id in the SVG, and the
+// server says what it is. The nearest dot within 12 px wins, then a bar under the pointer.
+function hookFigure(){const fig=$('.figure'),r=plotRes;if(!fig||!r?.marks?.length)return;
+  const ms=r.marks.map(m=>({...m,el:fig.querySelector('#'+CSS.escape(m.id))})).filter(m=>m.el),t=$('#tip');let cur=null;
+  const find=(x,y)=>{let best=null,bd=12;for(const m of ms)if(m.kind==='dot'){const b=m.el.getBoundingClientRect(),dd=Math.hypot(x-b.left-b.width/2,y-b.top-b.height/2);if(dd<bd){bd=dd;best=m}}
+    if(best)return best;for(const m of ms)if(m.kind==='bar'){const b=m.el.getBoundingClientRect();if(x>=b.left-3&&x<=b.right+3&&y>=b.top-5&&y<=b.bottom+5)return m}return null};
+  fig.onpointermove=e=>{const m=find(e.clientX,e.clientY);if(m!==cur){cur=m;ms.forEach(x=>x.el.classList.toggle('hot',x===m));fig.style.cursor=m?.open?'pointer':''}
+    if(!m){t.hidden=true;return}t.textContent=m.tip+(m.open?`\nClick to open ${m.open} on step 3`:'');t.hidden=false;
+    const b=m.el.getBoundingClientRect(),w=t.offsetWidth,h=t.offsetHeight;t.style.left=Math.max(8,Math.min(innerWidth-w-8,b.left+b.width/2-w/2))+'px';t.style.top=(b.top-h-10<8?b.bottom+10:b.top-h-10)+'px'};
+  fig.onpointerleave=()=>{cur=null;t.hidden=true;fig.style.cursor='';ms.forEach(x=>x.el.classList.remove('hot'))};
+  fig.onclick=()=>{if(cur?.open){t.hidden=true;location.hash='images-'+encodeURIComponent(cur.open)}}}
+
 }

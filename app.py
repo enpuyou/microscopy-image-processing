@@ -35,6 +35,7 @@ WEB = os.path.join(HERE, "web")
 CONFIG = os.environ.get("CELLPIPE_CONFIG") or os.path.join(HERE, "app_config.json")   # last folders used on this computer
 EXP_SETTINGS = "cellpipe_settings.json"            # per experiment, in its output folder
 CHECKS = "cellpipe_checks.json"                    # which steps a person has looked at, per folder
+FIGURE = "cellpipe_figure.json"                    # plot names, order, left-out folders and captures, labels
 ADJUST = "cellpipe_adjustments.json"               # per-capture display ranges, per folder
 WORK = ".cellpipe_work"                            # working copies, inside the output folder
 PORT = int(os.environ.get("CELLPIPE_PORT", 8765))
@@ -68,6 +69,25 @@ def exp_settings():
         return pipeline.settings_with_defaults(json.load(open(os.path.join(config["output"], EXP_SETTINGS))))
     except (OSError, ValueError, TypeError):
         return pipeline.settings_with_defaults()
+
+
+def load_figure():
+    try:
+        f = json.load(open(os.path.join(config["output"], FIGURE)))
+        return f if isinstance(f, dict) else {}
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
+def clean_figure(b):
+    """Keep only well-formed figure settings: short strings, in the expected shapes."""
+    t = lambda v: isinstance(v, str) and 0 < len(v) <= 200
+    maps = {k: {a: v.strip() for a, v in (b.get(k) or {}).items() if t(a) and isinstance(v, str) and len(v) <= 200
+                and (v.strip() or k == "leave_out")}
+            for k in ("names", "leave_out", "labels", "titles") if isinstance(b.get(k) or {}, dict)}
+    lists = {k: [v for v in (b.get(k) or []) if t(v)][:2000]
+             for k in ("order", "hide", "hide_conditions") if isinstance(b.get(k) or [], list)}
+    return {k: v for k, v in {**maps, **lists}.items() if v}
 
 
 def save_exp_settings(s):
@@ -391,6 +411,7 @@ class Handler(BaseHTTPRequestHandler):
                 with lock:
                     j = dict(job)
                 return self.send(200, dict(config=config, settings=exp_settings(), defaults=pipeline.DEFAULTS,
+                                           figure=load_figure() if config["output"] else {},
                                            results_home=os.path.join(os.path.expanduser("~"), "Documents", "THB Confocal Process results"),
                                            java=java_available(), job=j, platform=platform.system()))
             if p == "/api/folders":
@@ -416,10 +437,10 @@ class Handler(BaseHTTPRequestHandler):
                 saved = [n for n, path in scan_folders().items()
                          if pipeline.folder_status(path, out_dir(n), S)[0] == "done"]
                 try:
-                    svg, table, info = plots.render(config["output"], opts, saved)
+                    svg, table, info = plots.render(config["output"], opts, saved, load_figure())
                 except ValueError as e:
                     return self.fail(400, str(e))
-                missing = [n for n in scan_folders() if n not in info["folders"]]
+                missing = [n for n in scan_folders() if n not in info["folders"] and n not in info["hidden"]]
                 return self.send(200, dict(svg=svg, table=table.replace({np.nan: None}).to_dict("records"),
                                            stem=plots.file_stem(opts), missing=missing, **info))
             if p == "/api/dirs":
@@ -601,9 +622,18 @@ class Handler(BaseHTTPRequestHandler):
                     S = exp_settings()
                     saved = [n for n, path in scan_folders().items()
                              if pipeline.folder_status(path, out_dir(n), S)[0] == "done"]
-                    return self.send(200, {"files": plots.save(config["output"], b, saved)})
+                    return self.send(200, {"files": plots.save(config["output"], b, saved, load_figure())})
                 except ValueError as e:
                     return self.fail(400, str(e))
+            if p == "/api/figure":
+                if not config["output"]:
+                    return self.fail(400, "Choose a results folder first.")
+                f = clean_figure(b if isinstance(b, dict) else {})
+                with lock:
+                    os.makedirs(config["output"], exist_ok=True)
+                    with open(os.path.join(config["output"], FIGURE), "w") as fh:
+                        json.dump(f, fh, indent=2)
+                return self.send(200, f)
             if p == "/api/cancel":
                 with lock:
                     job["queue"] = []

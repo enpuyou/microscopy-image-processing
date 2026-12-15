@@ -160,6 +160,14 @@ In the results folder itself: `experiment_summary.csv` (all saved folders' summa
   comparison only: it labels a pixel by its colour in the composite, so dead areas with bright green read as live.
 - **Center to outer** splits every capture into vertical bands (left = tube-center side) and shows live and dead
   area as % of each band, from `area_profile.csv`.
+- **On the plots page** you can point at a dot, bar or line point to see its numbers; clicking a dot opens that
+  folder on step 3. *What's in the plots* turns conditions and single folders on or off, renames conditions for the
+  figures (A → Control) and sets their order. To leave out one capture, open it on step 3 and choose *Leave this
+  capture out of the plots*, with a reason if you like. *Labels and title* renames any axis label (in every plot that
+  has it) and gives the current plot a title. *Axes, size and text* sets the y axis (start at 0, fit, a fixed range
+  or log), the panel size and the text size. All of these only change the plots, never the results. They are kept in
+  `cellpipe_figure.json` in the results folder. Saved plots list what was left out (in the note under the figure and
+  in `<plot>__left_out.csv`) and are written as PNG, SVG and PDF.
 - Style follows the lab's `research_publication.mplstyle`: full black box, no grid, black outward ticks on the left and bottom, outlined bars, black capped error bars. Colours: olive for live, rose for dead; dark for condition A (`#545A1F`, `#A83A55`), light for B (`#BCC282`, `#ECB0BC`), then `#888E50`/`#CA7588` and `#DFE2C0`/`#F6D8DE` for a third and fourth. Panels are 4.6 × 4.8 in.
 
 ## Possible next steps

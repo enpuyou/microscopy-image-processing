@@ -17,6 +17,7 @@ import glob
 import io
 import json
 import os
+import threading
 
 import matplotlib
 
@@ -25,9 +26,6 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-# Lab colours: live green and dead red from the old notebooks, where live and dead are shown
-# together; one colour per condition (A pink, B teal, from the lab's condition guide), in the
-# order the conditions sort, where conditions are compared.
 # Olive for live, rose for dead; dark for the first condition, light for the second (the lab's
 # palette), then an in-between and a lighter step for a third and fourth condition.
 LIVE_SHADES = ["#545A1F", "#BCC282", "#888E50", "#DFE2C0"]
@@ -41,10 +39,101 @@ PANEL = (4.6, 4.8)   # inches per panel: a little taller than wide
 LINESTYLES = ["-", "--", ":", "-."]
 
 
+# What one drawing knows besides its options: the experiment's figure settings (condition names and
+# order, folders and captures left out, renamed labels, titles) and what the drawing collects on the
+# way (labels used, hover marks). One drawing at a time: pyplot isn't thread-safe.
+_lock = threading.RLock()
+CTX = {}
+FIGURE_KEYS = ("names", "order", "hide", "hide_conditions", "leave_out", "labels", "titles")
+
+
+def _start(p, fig_settings, stem):
+    f = fig_settings or {}
+    CTX.clear()
+    CTX.update({k: f.get(k) or ({} if k in ("names", "leave_out", "labels", "titles") else []) for k in FIGURE_KEYS})
+    CTX.update(p=p, stem=stem, used_labels=[], marks=[], left_out=[], all=[])
+
+
+def nm(c):
+    """A condition's name in figures (A unless renamed)."""
+    return CTX.get("names", {}).get(c) or c
+
+
+def L(text):
+    """A label, as renamed for this experiment; remembers which labels the plot uses."""
+    if text not in CTX.setdefault("used_labels", []):
+        CTX["used_labels"].append(text)
+    return CTX.get("labels", {}).get(text) or text
+
+
+def corder(conds):
+    order = CTX.get("order") or []
+    return sorted(conds, key=lambda c: (order.index(c) if c in order else len(order), c))
+
+
+def cidx(c):
+    """Colour index: follows the condition (its place among all the experiment's conditions),
+    so hiding or reordering one never repaints the others."""
+    a = CTX.get("all") or []
+    return a.index(c) if c in a else 0
+
+
+def sample_label(c, sm, sep=""):
+    n = nm(c)
+    return f"{n}{sep}{sm}" if n == c else f"{n} {sm}"
+
+
+def mark(artist, kind, tip, folder=None):
+    """Give a drawn mark an id in the SVG, for hover text and click-through."""
+    i = f"cpm-{len(CTX['marks'])}"
+    artist.set_gid(i)
+    CTX["marks"].append({"id": i, "kind": kind, "tip": tip, "open": folder})
+
+
+def size():
+    p = CTX.get("p") or {}
+    def num(k, d, lo, hi):
+        try:
+            return min(hi, max(lo, float(p.get(k, d))))
+        except (TypeError, ValueError):
+            return d
+    return num("w", 0, 0, 20), num("h", PANEL[1], 1.5, 20)
+
+
+def panel_w(auto):
+    w, _ = size()
+    return w if w else auto
+
+
+def _yaxis(ax):
+    p = CTX.get("p") or {}
+    mode = p.get("ymode", "zero")
+    if mode == "log":
+        ax.set_yscale("log", nonpositive="mask")
+    elif mode == "fixed":
+        try:
+            lo, hi = float(p.get("ymin")), float(p.get("ymax"))
+            if hi > lo:
+                ax.set_ylim(lo, hi)
+                return
+        except (TypeError, ValueError):
+            pass
+        ax.set_ylim(bottom=0)
+    elif mode == "fit":
+        ax.margins(y=0.1)
+        ax.autoscale(axis="y")
+    else:
+        ax.set_ylim(bottom=0)
+
+
 def _note(fig, text, y):
     """A grey note under the figure, wrapped to the figure's width so it never widens the image."""
     import textwrap
     width = max(40, int(fig.get_figwidth() * 13))
+    if CTX.get("left_out"):
+        text += " Left out of the plots: " + "; ".join(f"{k} ({r})" if r else k for k, r in CTX["left_out"]) + "."
+    if (CTX.get("p") or {}).get("ymode") == "log":
+        text += " Log axis: values of 0 aren't shown."
     lines = textwrap.wrap(text, width)
     fig.text(0, y - 0.045 * (len(lines) - 1), "\n".join(lines), fontsize=10, color=SOFT,
              transform=fig.transFigure, va="top")
@@ -94,7 +183,9 @@ def parse_name(name):
 def load(out_root, only=None):
     """Used captures of every finished folder (or only the named ones), with condition, sample
     and position columns. Returns (rows, finished folder names)."""
-    parts, done = [], []
+    parts, done, hidden, conds = [], [], [], set()
+    hide, hide_c, leave = set(CTX.get("hide") or []), set(CTX.get("hide_conditions") or []), CTX.get("leave_out") or {}
+    CTX["left_out"] = []
     for ri in sorted(glob.glob(os.path.join(out_root, "*", "run_info.json"))):
         d = os.path.dirname(ri)
         if only is not None and os.path.basename(d) not in only:
@@ -102,12 +193,23 @@ def load(out_root, only=None):
         sp = os.path.join(d, "summary.csv")
         if not os.path.exists(sp) or not os.path.exists(os.path.join(d, "area_profile.csv")):
             continue  # not processed yet, or processed before live/dead by area
+        name = os.path.basename(d)
+        conds.add(parse_name(name)[0])
+        if name in hide or parse_name(name)[0] in hide_c:
+            hidden.append(name)
+            continue
         s = pd.read_csv(sp)
         s = s[s["use"]].copy()
-        name = os.path.basename(d)
+        out = s["file"].map(lambda f: f"{name}/{f}" in leave)
+        CTX["left_out"] += [(f"{name} {f}", leave[f"{name}/{f}"]) for f in s.loc[out, "file"]]
+        s = s[~out]
+        if s.empty:
+            hidden.append(name)
+            continue
         s["condition"], s["sample"], s["position"] = parse_name(name)
         parts.append(s)
         done.append(name)
+    CTX["all"], CTX["hidden"] = sorted(conds), hidden
     return (pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()), done
 
 
@@ -117,7 +219,11 @@ def replicates(rows, measures, unit, split):
     split 'sample' (one bar per sample): one value per scan folder, i.e. per position."""
     by_pos = split is True or split == "sample" or unit == "folder"
     keys = ["condition", "sample"] + (["position"] if by_pos else [])
-    r = rows.groupby(keys, as_index=False)[measures].mean()
+    g = rows.groupby(keys)
+    r = g[measures].mean().reset_index()
+    r["folder"] = g["folder"].first().to_numpy()
+    r["n_pos"] = g["folder"].nunique().to_numpy()
+    r["n_caps"] = g["file"].count().to_numpy()
     r["replicate"] = r["condition"] + r["sample"] + (("_" + r["position"]) if "position" in r else "")
     return r
 
@@ -131,14 +237,14 @@ def _num(v):
 
 def _groups(rep, split):
     """Bars along the x axis: per condition, per condition and position, or per sample."""
+    order = corder(rep["condition"].unique())
     if split == "sample":
-        g = sorted({(c, sm) for c, sm in zip(rep["condition"], rep["sample"])}, key=lambda k: (k[0], _num(k[1])))
-        return g, [f"{c}{sm}" for c, sm in g], lambda df, k: df[(df["condition"] == k[0]) & (df["sample"] == k[1])]
+        g = sorted({(c, sm) for c, sm in zip(rep["condition"], rep["sample"])}, key=lambda k: (order.index(k[0]), _num(k[1])))
+        return g, [sample_label(c, sm) for c, sm in g], lambda df, k: df[(df["condition"] == k[0]) & (df["sample"] == k[1])]
     if split:
-        g = sorted({(c, p) for c, p in zip(rep["condition"], rep["position"])})
-        return g, [f"{c}\n{p}" for c, p in g], lambda df, k: df[(df["condition"] == k[0]) & (df["position"] == k[1])]
-    g = sorted(rep["condition"].unique())
-    return g, list(g), lambda df, k: df[df["condition"] == k]
+        g = sorted({(c, p) for c, p in zip(rep["condition"], rep["position"])}, key=lambda k: (order.index(k[0]), k[1]))
+        return g, [f"{nm(c)}\n{p}" for c, p in g], lambda df, k: df[(df["condition"] == k[0]) & (df["position"] == k[1])]
+    return order, [nm(c) for c in order], lambda df, k: df[df["condition"] == k]
 
 
 def _x(groups, split):
@@ -147,6 +253,24 @@ def _x(groups, split):
         cond = [k[0] for k in groups]
         x = x + np.cumsum([0] + [0.6 if cond[i] != cond[i - 1] else 0 for i in range(1, len(cond))])
     return x
+
+
+def _gname(k, split):
+    if isinstance(k, str):
+        return nm(k)
+    return sample_label(*k) if split == "sample" else f"{nm(k[0])} {k[1]}"
+
+
+def _dot(ax, x, y, r, m, **kw):
+    """One replicate dot, with hover text and a link to its folder on step 3."""
+    sc = ax.scatter([x], [y], **kw)
+    where = f"{sample_label(r['condition'], r['sample'])}{' ' + r['position'] if 'position' in r and r['position'] else ''}"
+    many = f"{r['n_pos']} positions, " if r["n_pos"] > 1 else ""
+    mark(sc, "dot", f"{where}\n{L(MEASURES[m][0])}: {y:.3g}\n{many}{r['n_caps']} captures", r["folder"])
+
+
+def _bar_tip(name, title, mean, sd, n):
+    return f"{name}\n{title}\nmean {mean:.3g}, SD {sd:.3g}, n {n}"
 
 
 def _stats(v):
@@ -168,33 +292,36 @@ def compare(rows, measures="area", unit="sample", split=False, style="dots", pan
     rep = replicates(rows, ms, unit, split)
     groups, labels, pick = _groups(rep, split)
     x = _x(groups, split)
-    conds = sorted(rep["condition"].unique())
-    w = max(PANEL[0], 0.55 * len(groups) + 1.8)
-    fig, axes = plt.subplots(1, len(ms), figsize=(w * len(ms), PANEL[1]), squeeze=False)
+    w = panel_w(max(PANEL[0], 0.55 * len(groups) + 1.8))
+    fig, axes = plt.subplots(1, len(ms), figsize=(w * len(ms), size()[1]), squeeze=False)
     table = []
     rng = np.random.default_rng(0)
     for ax, m in zip(axes[0], ms):
         title, _, _ = MEASURES[m]
         for xi, k in zip(x, groups):
-            color = cond_color(conds.index(k if isinstance(k, str) else k[0]), chan_of(m))
-            v = pick(rep, k)[m].dropna().to_numpy()
+            color = cond_color(cidx(k if isinstance(k, str) else k[0]), chan_of(m))
+            sub = pick(rep, k).dropna(subset=[m])
+            v = sub[m].to_numpy()
             mean, sd = _stats(v)
+            tip = _bar_tip(_gname(k, split), L(title), mean, sd, len(v))
             if style == "bars":
-                ax.bar(xi, mean, width=0.6, color=color, edgecolor=INK, linewidth=1.5, zorder=1)
+                b = ax.bar(xi, mean, width=0.6, color=color, edgecolor=INK, linewidth=1.5, zorder=1)
+                mark(b.patches[0], "bar", tip)
             else:
-                ax.plot([xi - 0.24, xi + 0.24], [mean, mean], color=INK, lw=2.5, solid_capstyle="butt", zorder=3)
+                ln, = ax.plot([xi - 0.24, xi + 0.24], [mean, mean], color=INK, lw=2.5, solid_capstyle="butt", zorder=3)
+                mark(ln, "bar", tip)
             ax.errorbar(xi, mean, yerr=sd, color=INK, capsize=7, elinewidth=ERR, capthick=ERR, zorder=3,
                         fmt="none")
             jit = rng.uniform(-0.13, 0.13, len(v))
-            ax.scatter(xi + jit, v, s=42, marker="o", color="white" if style == "bars" else color,
-                       edgecolor=INK, linewidth=1, zorder=4)
-            table.append({"measure": title, "group": k if isinstance(k, str) else "".join(k) if split == "sample"
-                          else " ".join(k), "n": len(v), "mean": round(mean, 3), "sd": round(sd, 3),
-                          "values": ", ".join(f"{a:.3g}" for a in v)})
-        ax.set_ylabel(title)
+            for j, (_, r) in enumerate(sub.iterrows()):
+                _dot(ax, xi + jit[j], r[m], r, m, s=42, marker="o", color="white" if style == "bars" else color,
+                     edgecolor=INK, linewidth=1, zorder=4)
+            table.append({"measure": L(title), "group": _gname(k, split), "n": len(v), "mean": round(mean, 3),
+                          "sd": round(sd, 3), "values": ", ".join(f"{a:.3g}" for a in v)})
+        ax.set_ylabel(L(title))
         ax.set_xticks(x, labels)
-        ax.set_xlabel("Sample" if split == "sample" else "Condition")
-        ax.set_ylim(bottom=0)
+        ax.set_xlabel(L("Sample" if split == "sample" else "Condition"))
+        _yaxis(ax)
         ax.set_xlim(x[0] - 0.6, x[-1] + 0.6)
     one, many = _what(unit, split)
     note = (f"Each dot is one {one}. {'Bar' if style == 'bars' else 'Line'}: mean; error bars: SD between {many}. "
@@ -212,38 +339,37 @@ def paired(rows, measures="area", unit="sample", split=False):
     groups, labels, pick = _groups(rep, split)
     x = _x(groups, split)
     bw = 0.38
-    fig, ax = plt.subplots(figsize=(max(PANEL[0], 0.8 * len(groups) + 1.8), PANEL[1]))
+    fig, ax = plt.subplots(figsize=(panel_w(max(PANEL[0], 0.8 * len(groups) + 1.8)), size()[1]))
     rng = np.random.default_rng(0)
     table = []
     names = {"area": ("live", "dead"), "cells": ("green", "red")}[measures]
-    conds = sorted(rep["condition"].unique())
-    seen = set()
+    leg = {}
     for j, (m, chan, name) in enumerate(((live, "live", names[0]), (dead, "dead", names[1]))):
         off = (j - 0.5) * bw
         for xi, k in zip(x, groups):
             c = k if isinstance(k, str) else k[0]
-            v = pick(rep, k)[m].dropna().to_numpy()
+            sub = pick(rep, k).dropna(subset=[m])
+            v = sub[m].to_numpy()
             mean, sd = _stats(v)
-            lab = f"{c} {name}"
-            ax.bar(xi + off, mean, width=bw, color=cond_color(conds.index(c), chan), edgecolor=INK, linewidth=1.5,
-                   zorder=1, label=None if lab in seen else lab)
-            seen.add(lab)
+            b = ax.bar(xi + off, mean, width=bw, color=cond_color(cidx(c), chan), edgecolor=INK, linewidth=1.5,
+                       zorder=1)
+            leg.setdefault((c, j), b.patches[0])
+            mark(b.patches[0], "bar", _bar_tip(f"{_gname(k, split)} {name}", L(MEASURES[m][0]), mean, sd, len(v)))
             ax.errorbar(xi + off, mean, yerr=sd, color=INK, capsize=5, elinewidth=ERR, capthick=ERR, zorder=3,
                         fmt="none")
-            ax.scatter(xi + off + rng.uniform(-0.08, 0.08, len(v)), v, s=30, color="white", edgecolor=INK,
-                       linewidth=1, zorder=4)
-            table.append({"measure": MEASURES[m][0], "group": k if isinstance(k, str) else "".join(k)
-                          if split == "sample" else " ".join(k), "n": len(v), "mean": round(mean, 3),
-                          "sd": round(sd, 3), "values": ", ".join(f"{a:.3g}" for a in v)})
+            jit = rng.uniform(-0.08, 0.08, len(v))
+            for i, (_, r) in enumerate(sub.iterrows()):
+                _dot(ax, xi + off + jit[i], r[m], r, m, s=30, color="white", edgecolor=INK, linewidth=1, zorder=4)
+            table.append({"measure": L(MEASURES[m][0]), "group": _gname(k, split), "n": len(v),
+                          "mean": round(mean, 3), "sd": round(sd, 3), "values": ", ".join(f"{a:.3g}" for a in v)})
     ax.set_xticks(x, labels)
-    ax.set_xlabel("Sample" if split == "sample" else "Condition")
-    ax.set_ylabel("Area, % of image" if measures == "area" else "Colonies per capture")
-    ax.set_ylim(bottom=0)
+    ax.set_xlabel(L("Sample" if split == "sample" else "Condition"))
+    ax.set_ylabel(L("Area, % of image" if measures == "area" else "Colonies per capture"))
+    _yaxis(ax)
     ax.set_xlim(x[0] - 0.6, x[-1] + 0.6)
-    h, lab = ax.get_legend_handles_labels()
-    order = sorted(range(len(lab)), key=lambda i: (lab[i].split()[0], lab[i].split()[1] != names[0]))
-    ax.legend([h[i] for i in order], [lab[i] for i in order], loc="lower left", bbox_to_anchor=(0, 1.01),
-              ncol=min(4, len(lab)), borderaxespad=0, handlelength=1.2, columnspacing=1.2)
+    keys = sorted(leg, key=lambda cj: (corder(list({c for c, _ in leg})).index(cj[0]), cj[1]))
+    ax.legend([leg[k] for k in keys], [f"{nm(c)} {names[j]}" for c, j in keys], loc="lower left",
+              bbox_to_anchor=(0, 1.01), ncol=min(4, len(keys)), borderaxespad=0, handlelength=1.2, columnspacing=1.2)
     one, many = _what(unit, split)
     _note(fig, f"Each dot is one {one}. Bar: mean; error bars: SD between {many}. n per bar is in the table.", -0.06)
     fig.tight_layout()
@@ -289,26 +415,32 @@ def profile(out_root, rows, bands=8, units="um", unit="sample", panels=None):
     width = float(rows["width_px"].median())
     scale = float(rows["um_per_px"].median()) if units == "um" else 1.0
     centers = (np.arange(bands) + 0.5) / bands * width * scale
-    conds = sorted(rep["condition"].unique())
+    conds = corder(rep["condition"].unique())
     chans = [c for c in ("live", "dead") if panels is None or c in panels]
-    fig, axes = plt.subplots(1, len(chans), figsize=(PANEL[0] * len(chans), PANEL[1]), squeeze=False)
+    fig, axes = plt.subplots(1, len(chans), figsize=(panel_w(PANEL[0]) * len(chans), size()[1]), squeeze=False)
     table = []
+    ux = "µm" if units == "um" else "px"
     for ax, chan in zip(axes[0], chans):
-        for i, c in enumerate(conds):
+        for c in conds:
+            i = cidx(c)
             g = rep[rep["condition"] == c].groupby("band")[chan]
             mean, sd, n = g.mean().to_numpy(), g.std(ddof=1).fillna(0).to_numpy(), int(g.size().iloc[0])
             col = cond_color(i, chan)
             ls = LINESTYLES[(i // len(CONDITION_COLORS)) % len(LINESTYLES)]  # only past 4 conditions
             ax.fill_between(centers, np.maximum(mean - sd, 0), mean + sd, color=col, alpha=0.15, lw=0)
-            ax.plot(centers, mean, ls=ls, color=col, marker="o", markeredgecolor=INK,
-                    markeredgewidth=1, label=f"{c} (n={n})")
+            ax.plot(centers, mean, ls=ls, color=col, label=f"{nm(c)} (n={n})", zorder=2)
             for b in range(bands):
-                table.append({"area": chan, "condition": c, "band_center": round(centers[b], 1),
+                pt = ax.scatter([centers[b]], [mean[b]], s=49, color=col, edgecolor=INK, linewidth=1, zorder=3)
+                mark(pt, "dot", f"{nm(c)}, {centers[b]:.0f} {ux}\n{chan} area {mean[b]:.3g} % of band\nSD {sd[b]:.3g}, n {n}")
+                table.append({"area": chan, "condition": nm(c), "band_center": round(centers[b], 1),
                               "n": n, "mean_pct_of_band": round(mean[b], 4), "sd": round(sd[b], 4)})
-        ax.set_ylabel(f"{'Live' if chan == 'live' else 'Dead'} area (% of band)")
-        ax.set_xlabel(f"Distance from center side ({'µm' if units == 'um' else 'px'})")
+        ax.set_ylabel(L(f"{'Live' if chan == 'live' else 'Dead'} area (% of band)"))
+        ax.set_xlabel(L(f"Distance from center side ({ux})"))
         ax.set_xlim(0, width * scale)
-        ax.set_ylim(bottom=0)
+        _yaxis(ax)
+        h, lab = ax.get_legend_handles_labels()
+        for hh in h:  # the key shows the line with its point marker
+            hh.set_marker("o"); hh.set_markeredgecolor(INK); hh.set_markeredgewidth(1)
         ax.legend(loc="upper right", handlelength=2.4)
     _note(fig, f"Each capture split into {bands} bands from the tube center side (left) to the outer "
           f"side (right). Dead = red pixels; live = green pixels with no red. Line: mean of {unit}s; band: SD.", -0.07)
@@ -330,29 +462,28 @@ def scatter(out_root, rows, by="condition", folder=None, units="px", fixed=True,
     s = cells["um"] if units == "um" else 1.0
     cells["x"] = cells["X"] * s
     cells["a"] = cells["Area"] * (s ** 2)
-    keys = sorted(cells["condition"].unique()) if by == "condition" else list(rows["file"])
+    keys = corder(cells["condition"].unique()) if by == "condition" else list(rows["file"])
     keys = [k for k in keys if panels is None or k in panels]
     ncol = min(4, len(keys))
     nrow = int(np.ceil(len(keys) / ncol))
-    fig, axes = plt.subplots(nrow, ncol, figsize=(PANEL[0] * ncol, PANEL[1] * nrow), squeeze=False,
+    fig, axes = plt.subplots(nrow, ncol, figsize=(panel_w(PANEL[0]) * ncol, size()[1] * nrow), squeeze=False,
                              sharex=True, sharey=True)
     width = float(rows["width_px"].median()) * (float(rows["um_per_px"].median()) if units == "um" else 1)
     table = []
-    conds = sorted(rows["condition"].unique())
     for ax, k in zip(axes.flat, keys):
         d = cells[cells["condition" if by == "condition" else "file"] == k]
-        ci = conds.index(k if by == "condition" else d["condition"].iloc[0]) if len(d) else 0
+        ci = cidx(k if by == "condition" else d["condition"].iloc[0]) if len(d) else 0
         for chan in ("live", "dead"):
             col = cond_color(ci, chan)
             e = d[d["channel"] == chan]
             ax.scatter(e["x"], e["a"], s=14, marker="o", color=col, alpha=1, linewidth=0,
                        label="Green (all stained)" if chan == "live" else "Red (dead)",
                        rasterized=True)  # points as a picture: small SVG
-            table.append({"panel": k, "cells": chan, "n": len(e), "median_area": round(e["a"].median(), 2)
+            table.append({"panel": nm(k) if by == "condition" else k, "cells": chan, "n": len(e), "median_area": round(e["a"].median(), 2)
                           if len(e) else None})
         nl, nd = (d["channel"] == "live").sum(), (d["channel"] == "dead").sum()
         if by == "condition":   # each condition has its own shades, so each panel has its own key, above the box
-            ax.set_title(f"{k}: {nl:,} green, {nd:,} red", fontsize=12, loc="left")
+            ax.set_title(f"{nm(k)}: {nl:,} green, {nd:,} red", fontsize=12, loc="left")
             h1, _ = ax.get_legend_handles_labels()
             ax.legend(h1, ["Green", "Red"], loc="lower right", bbox_to_anchor=(1, 1.0), ncol=2, fontsize=10,
                       markerscale=1.8, handletextpad=0.1, columnspacing=0.8, borderaxespad=0.2)
@@ -375,18 +506,40 @@ def scatter(out_root, rows, by="condition", folder=None, units="px", fixed=True,
                handletextpad=0.2)
     _note(fig, note + "Each mark is one colony from the captures used.", -0.04)
     for ax in axes[-1]:
-        ax.set_xlabel(f"X position, center side to outer ({unit_x})")
+        ax.set_xlabel(L(f"X position, center side to outer ({unit_x})"))
     for ax in axes[:, 0]:
-        ax.set_ylabel(f"Area ({unit_a})")
+        ax.set_ylabel(L(f"Area ({unit_a})"))
     fig.tight_layout()
     return fig, pd.DataFrame(table)
 
 
-def make(out_root, p, only=None, panels=None):
+def rc(p):
+    """Text sizes from the chosen font size (14 pt by default, as the lab style)."""
+    try:
+        f = min(28.0, max(6.0, float(p.get("font", 14))))
+    except (TypeError, ValueError):
+        f = 14.0
+    return plt.rc_context({"font.size": f, "axes.labelsize": f, "axes.titlesize": f, "xtick.labelsize": f - 2,
+                           "ytick.labelsize": f - 2, "legend.fontsize": f - 3})
+
+
+def _title(fig):
+    t = (CTX.get("titles") or {}).get(CTX.get("stem") or "")
+    if not t:
+        return
+    bb = fig.get_tightbbox(fig.canvas.get_renderer())
+    fig.text(bb.x0 / fig.get_figwidth(), bb.y1 / fig.get_figheight() + 0.015, t, ha="left", va="bottom",
+             fontsize=plt.rcParams["font.size"] + 2)
+
+
+def make(out_root, p, only=None, panels=None, fig_settings=None):
     """Build the plot described by p (dict of options); panels picks some of its panels.
-    Returns (figure, table, info)."""
+    Call inside rc(p) and _lock. Returns (figure, table, info)."""
+    _start(p, fig_settings, file_stem(p))
     rows, done = load(out_root, only)
     if rows.empty:
+        if CTX.get("hidden"):
+            raise ValueError("Every saved folder is left out of the plots. Turn some back on above.")
         raise ValueError("No folder is saved yet. Save some on step 4 first.")
     kind = p.get("kind", "compare")
     if kind == "compare":
@@ -401,7 +554,10 @@ def make(out_root, p, only=None, panels=None):
                          p.get("fixed", True) not in (False, "0", "false"), panels)
     else:
         raise ValueError(f"unknown plot {kind}")
-    return fig, t, {"folders": done, "n_captures": len(rows)}
+    _title(fig)
+    return fig, t, {"folders": done, "n_captures": len(rows), "hidden": CTX.get("hidden", []),
+                    "labels": list(CTX["used_labels"]), "marks": list(CTX["marks"]),
+                    "left_out": [list(x) for x in CTX["left_out"]]}
 
 
 def to_svg(fig):
@@ -429,18 +585,21 @@ def signature(out_root):
     return tuple(sorted((ri, os.path.getmtime(ri)) for ri in glob.glob(os.path.join(out_root, "*", "run_info.json"))))
 
 
-def render(out_root, p, only=None):
-    """SVG, table and info for the plot, cached until the options or the finished folders change."""
-    key = (out_root, json.dumps(p, sort_keys=True), signature(out_root), tuple(sorted(only)) if only is not None else None)
+def render(out_root, p, only=None, fig_settings=None):
+    """SVG, table and info for the plot, cached until the options, figure settings or the finished
+    folders change."""
+    key = (out_root, json.dumps(p, sort_keys=True), json.dumps(fig_settings or {}, sort_keys=True),
+           signature(out_root), tuple(sorted(only)) if only is not None else None)
     if key not in _cache:
-        fig, t, info = make(out_root, p, only)
-        _cache[key] = (to_svg(fig), t, info)
+        with _lock, rc(p):
+            fig, t, info = make(out_root, p, only, fig_settings=fig_settings)
+            _cache[key] = (to_svg(fig), t, info)
         while len(_cache) > 40:
             _cache.pop(next(iter(_cache)))
     return _cache[key]
 
 
-def panel_ids(out_root, p, only=None):
+def panel_ids(out_root, p, only=None, fig_settings=None):
     """The panels of a plot, each saved on its own as well: [(id for the file name, panel key)]."""
     kind = p.get("kind", "compare")
     if kind == "compare":
@@ -449,33 +608,45 @@ def panel_ids(out_root, p, only=None):
         return [(m.replace("_pct", ""), m) for m in SETS[p.get("measures", "area")]]
     if kind == "profile":
         return [("live", "live"), ("dead", "dead")]
+    _start(p, fig_settings, file_stem(p))
     rows, _ = load(out_root, only)
     if p.get("by", "condition") == "capture":
         keys = list(rows[rows["folder"] == p.get("folder")]["file"])
     else:
-        keys = sorted(rows["condition"].unique())
+        keys = corder(rows["condition"].unique())
     return [("".join(ch if ch.isalnum() else "_" for ch in str(k)), k) for k in keys]
 
 
-def save(out_root, p, only=None):
-    """The whole figure, and each of its panels on its own (PNG and SVG), plus the CSV and options."""
-    fig, t, info = make(out_root, p, only)
-    d = os.path.join(out_root, "plots")
-    os.makedirs(d, exist_ok=True)
-    stem = os.path.join(d, file_stem(p))
-    fig.savefig(stem + ".png", dpi=500)  # rasterized points are drawn at 500 dpi in the SVG too
-    fig.savefig(stem + ".svg", dpi=500)
-    plt.close(fig)
-    out = [stem + e for e in (".png", ".svg")]
-    ids = panel_ids(out_root, p, only)
-    if len(ids) > 1:
-        for name, key in ids:
-            f1, _, _ = make(out_root, p, only, panels=[key])
-            for e in (".png", ".svg"):
-                f1.savefig(f"{stem}__{name}{e}", dpi=500)
-                out.append(f"{stem}__{name}{e}")
-            plt.close(f1)
+EXPORTS = (".png", ".svg", ".pdf")
+
+
+def save(out_root, p, only=None, fig_settings=None):
+    """The whole figure, and each of its panels on its own (PNG, SVG and PDF), plus the CSV of the
+    numbers, a CSV of the captures left out (if any) and the options."""
+    with _lock, rc(p):
+        fig, t, info = make(out_root, p, only, fig_settings=fig_settings)
+        d = os.path.join(out_root, "plots")
+        os.makedirs(d, exist_ok=True)
+        stem = os.path.join(d, file_stem(p))
+        out = []
+        for e in EXPORTS:  # rasterized points are drawn at 500 dpi in the SVG and PDF too
+            fig.savefig(stem + e, dpi=500)
+            out.append(stem + e)
+        plt.close(fig)
+        ids = panel_ids(out_root, p, only, fig_settings)
+        if len(ids) > 1:
+            for name, key in ids:
+                f1, _, _ = make(out_root, p, only, panels=[key], fig_settings=fig_settings)
+                for e in EXPORTS:
+                    f1.savefig(f"{stem}__{name}{e}", dpi=500)
+                    out.append(f"{stem}__{name}{e}")
+                plt.close(f1)
     t.to_csv(stem + ".csv", index=False)
+    out.append(stem + ".csv")
+    if info["left_out"]:
+        pd.DataFrame(info["left_out"], columns=["capture", "reason"]).to_csv(stem + "__left_out.csv", index=False)
+        out.append(stem + "__left_out.csv")
     with open(stem + ".json", "w") as fh:
-        json.dump({"options": p, **info}, fh, indent=2)
-    return [os.path.relpath(x, out_root) for x in out + [stem + ".csv", stem + ".json"]]
+        json.dump({"options": p, "figure": fig_settings or {},
+                   **{k: v for k, v in info.items() if k not in ("marks", "labels")}}, fh, indent=2)
+    return [os.path.relpath(x, out_root) for x in out + [stem + ".json"]]
