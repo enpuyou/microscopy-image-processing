@@ -61,7 +61,7 @@ def install(root=ROOT):
             elif os.path.isfile(os.path.join(root, p)):
                 os.remove(os.path.join(root, p))
     except OSError as e:
-        print(f"The update couldn't be installed ({e}).")
+        print(f"The update couldn't be installed ({e}).", flush=True)
         undo(root)
         return False
     shutil.rmtree(new, ignore_errors=True)
@@ -92,15 +92,15 @@ def run(args, root=ROOT):
 
 def main(args, root=ROOT, run=run):
     if undo(root):
-        print("The last update didn't finish, so the previous version was put back.")
+        print("The last update didn't finish, so the previous version was put back.", flush=True)
     while True:
         code = run(args, root)
         if code == RESTART:
-            print("Installing the update...")
+            print("Installing the update...", flush=True)
             if install(root):
-                print("Starting the new version...")
+                print("Starting the new version...", flush=True)
         elif undo(root):
-            print("The new version didn't start, so the previous version was put back. Starting it...")
+            print("The new version didn't start, so the previous version was put back. Starting it...", flush=True)
         else:
             return code
         args = [*[a for a in args if a != "--no-browser"], "--no-browser"]   # the open page reloads itself

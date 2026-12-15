@@ -38,6 +38,7 @@ header nav a{color:var(--soft);line-height:40px}
 header nav a:hover,header nav a[aria-current]{color:var(--ink);text-decoration:none}
 #exp{max-width:40ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #mode{margin:0 -9px 0 -12px}
+#upd{color:var(--live);font-weight:500}
 .icon{display:grid;place-items:center;width:36px;height:36px;border-radius:8px;color:var(--soft)}
 .icon:hover{background:var(--tint);color:var(--ink);text-decoration:none}
 

@@ -197,6 +197,13 @@ Automates the lab's manual Fiji processing of Nikon confocal `.nd2` scans (tube 
   - Rejected: squeezing the legend into the same figure width, which shrinks the panels
 - **Result:** works for live+dead bars, center to outer, and position and size; kept with saved plots and in the suggested name; 31 tests pass
 
+### 2026-12-15 · Update button and releases
+- **Asked:** an easier way than git or a new ZIP for colleagues to get updates
+- **Decision:** an Update button that installs GitHub releases: full ZIP with a file list and checksums, swapped in by start.py while the app is stopped, undone if the new version doesn't start
+  - Why: one click, only released versions reach people, and everyone on a version has the same files
+  - Rejected: updating at every start (could change the app mid-experiment); downloading only changed files (the whole app is about 195 KB)
+- **Result:** tested on an installed copy: a good update, a damaged download and a version that doesn't start; not tried on Windows; 43 tests
+
 ## Known issues
 - [ ] JZ2_019 can't be processed: no red (TRITC) channel, 5 captures in a line instead of 4 per cut, and names like FI_D3_r1 aren't split into condition and replicate. Waiting on how the line is laid out.
 - [x] Results folder isn't tied to its scan folder: changing only the scan folder can mix experiments or replace results with the same folder names.
