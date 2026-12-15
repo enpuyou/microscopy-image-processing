@@ -28,7 +28,7 @@ import numpy as np
 import pandas as pd
 from PIL import Image
 
-from cellpipe import core, pipeline
+from cellpipe import core, pipeline, updates
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(HERE, "web")
@@ -518,6 +518,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not inside(f, WEB) or not os.path.isfile(f):
                     return self.fail(404, "not found")
                 return self.send(200, open(f, "rb").read(), mimetypes.guess_type(f)[0] or "text/plain")
+            if p == "/api/update":
+                return self.send(200, updates.status(now=q.get("now") == "1"))
             if p == "/api/state":
                 with lock:
                     j = dict(job)
@@ -613,6 +615,25 @@ class Handler(BaseHTTPRequestHandler):
         p = urlparse(self.path).path
         try:
             b = self.body()
+            if p == "/api/update":
+                # JSON only: a page from another site can't send that to this app
+                if "application/json" not in (self.headers.get("Content-Type") or ""):
+                    return self.fail(400, "not allowed")
+                if updates.can_update():
+                    return self.fail(400, updates.can_update())
+                with lock:
+                    if job["running"]:
+                        return self.fail(409, "Wait until processing has finished, then update.")
+                try:
+                    v = updates.download()
+                except ValueError as e:
+                    return self.fail(502, str(e))
+                with lock:
+                    if job["running"]:
+                        return self.fail(409, "Wait until processing has finished, then update.")
+                    self.server.code = updates.RESTART
+                threading.Timer(0.4, self.server.shutdown).start()   # start.py installs it and starts again
+                return self.send(200, {"to": v})
             if p == "/api/config":
                 inp = os.path.expanduser(b.get("input", config["input"]) or "").rstrip("/")
                 out = os.path.expanduser(b.get("output", config["output"]) or "").rstrip("/")
@@ -821,14 +842,27 @@ def main():
         webbrowser.open(url)
         return
     print(f"THB Confocal Process is running at {url}\nKeep this window open while you use it. Press Ctrl+C to stop.")
-    threading.Thread(target=lambda: __import__("cellpipe.plots"), daemon=True).start()  # load matplotlib early
+    srv.code = 0
+
+    def warm():   # load matplotlib early; a new version counts as working once this and the page are up
+        try:
+            __import__("cellpipe.plots")
+        except Exception:
+            traceback.print_exc()
+            if updates.trying():
+                os._exit(1)     # start.py puts the previous version back
+            return
+        updates.confirm()
+    threading.Thread(target=warm, daemon=True).start()
     if "--no-browser" not in sys.argv:
         threading.Timer(0.6, lambda: webbrowser.open(url)).start()
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
         print("\nStopped.")
+    srv.server_close()
+    return srv.code
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

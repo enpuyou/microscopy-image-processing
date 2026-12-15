@@ -5,3 +5,4 @@
 /preview_orientation.py export-ignore
 /.gitignore             export-ignore
 /.gitattributes         export-ignore
+/release.py             export-ignore

@@ -12,8 +12,8 @@ Everything runs on your own computer. The scans are only read, never changed.
 You need a Mac or a Windows PC and an internet connection the first time. Nothing else: the app uses
 [uv](https://docs.astral.sh/uv/), which installs the right Python and libraries inside this folder only.
 
-1. Download this repository: the green **Code** button on GitHub, then **Download ZIP**, and unzip it somewhere
-   you'll find it again (for example `Documents`). Or `git clone` it.
+1. **[Download the app](https://github.com/enpuyou/thb-confocal-process/releases/latest/download/thb-confocal-process.zip)**
+   and unzip it somewhere you'll find it again (for example `Documents`).
 2. **Mac:** double-click **`Start.command`**. If macOS says it can't be opened, right-click it, choose **Open**,
    then **Open** again (only the first time). If `uv` is missing, the window offers to install it: type `y`.
 3. **Windows:** install uv first (open PowerShell and run
@@ -21,6 +21,19 @@ You need a Mac or a Windows PC and an internet connection the first time. Nothin
    **`Start.bat`**.
 
 The first start takes a minute or two while it sets up. Later starts take a few seconds.
+
+## Update
+
+When there's a new version, **Update available** appears at the top of the page. Click it to see what's new, then
+**Update**: the app downloads the new version, restarts, and the page reloads. You can also look yourself with *Check
+for updates* at the bottom of the page. Scans, results and the folders you chose aren't touched. If the new version
+doesn't start, the app goes back to the one you had.
+
+The app asks GitHub for the newest version number when you open it, and sends nothing about you or your data. Changes
+you made to the app's own code are replaced by an update. A `git clone` doesn't update itself; use `git pull`.
+
+Copies downloaded before version 1.0.0 don't have the button: download the app once more with the link above. To keep
+the folders you chose, copy `app_config.json` from the old app folder to the new one.
 
 ## Use it
 
@@ -149,6 +162,9 @@ In the results folder itself: `experiment_summary.csv` (all saved folders' summa
 | `cellpipe/particles_ij.py` | the same through real Fiji (pyimagej) |
 | `cellpipe/plots.py` | the plots (matplotlib) |
 | `cellpipe/methods.py` | the methods text on step 4 |
+| `start.py` | starts the app and installs updates (`Start.command` and `Start.bat` run it) |
+| `cellpipe/updates.py` | looks for a new release and downloads it |
+| `release.py` | makes a release (only in a `git clone`) |
 | `tests/` | automated tests |
 | `compare_engines.py` | checks that both engines agree |
 | `preview_orientation.py` | older orientation contact sheet (the app's step 2 replaces it) |
@@ -163,6 +179,18 @@ They cover orientation and retakes, counting, processing and saving, recognising
 the methods text. They run on copies in a temporary folder, never on your results. Tests that need real scans use
 `sample_image/`, which isn't in the repository, and are skipped without it. The tests are only in a `git clone`, not in
 the ZIP download, which leaves out what the app doesn't need to run (see `.gitattributes`).
+
+### Releases
+
+People get a new version only when you make a release; ordinary pushes don't reach them. In a `git clone`, with
+everything committed:
+
+```
+uv run --no-project python release.py 1.1.0 "What's new, in a short line" "Another line"
+uv run --no-project python release.py --publish
+```
+
+The first sets the version, runs the tests and builds the files in `dist/`; the second pushes and publishes them.
 
 ## How it works
 

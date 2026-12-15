@@ -424,7 +424,7 @@ addEventListener('pointerover',e=>{if(e.pointerType==='mouse')tip(e)});addEventL
 addEventListener('resize',()=>requestAnimationFrame(point));
 const root=document.documentElement;try{const m=localStorage.getItem('mode');if(m)root.dataset.mode=m}catch(e){}
 $('#mode').onclick=()=>{const cs=getComputedStyle(root).colorScheme,dark=cs==='dark'||cs!=='light'&&matchMedia('(prefers-color-scheme:dark)').matches;root.dataset.mode=dark?'light':'dark';try{localStorage.setItem('mode',root.dataset.mode)}catch(e){}};
-$('#foot').innerHTML='Runs on this computer only. <kbd>←</kbd> <kbd>→</kbd> move between folders.';
+$('#foot').innerHTML='Runs on this computer only. <kbd>←</kbd> <kbd>→</kbd> move between folders. <span id="ver"></span>';
 refresh().then(()=>{if(job.running)watch()});
 // ---------- saving plots: a name, the formats, and whether each panel gets its own file too.
 // The list of saved plots comes from plots/ in the results folder, so it shows what's really there.
@@ -559,4 +559,36 @@ function hookFigure(){const fig=$('.figure'),r=plotRes;if(!fig||!r?.marks?.lengt
   fig.onpointerleave=()=>{cur=null;t.hidden=true;fig.style.cursor='';ms.forEach(x=>x.el.classList.remove('hot'))};
   fig.onclick=()=>{if(cur?.open){t.hidden=true;location.hash='images-'+encodeURIComponent(cur.open)}}}
 
+
+// ---------- updates: the app looks for a newer release on GitHub, and installs it when asked.
+let U=null,updating=false;
+async function checkUpdate(now){
+  try{U=await api('/api/update'+(now?'?now=1':''))}catch(e){return}
+  $('#upd').hidden=!U.newer;
+  $('#ver').innerHTML=`Version ${esc(U.version)}.${U.clone?'':` <button class="text" id="updcheck">Check for updates</button>`}`;
+  let seen='';try{seen=localStorage.getItem('updseen')}catch(e){}
+  const l=U.last,key=l?`${l.from}>${l.to}:${l.state}`:'';
+  if(l&&key!==seen&&l.state!=='trying'){try{localStorage.setItem('updseen',key)}catch(e){}
+    say(l.state==='done'?`Updated to version ${l.to}`:`Version ${l.to} didn't start, so the app went back to version ${U.version}`,8000)}
+  if(now)U.newer?showUpdate():say(U.error?"Couldn't reach GitHub. Check the internet connection.":'You have the newest version',5000)}
+function showUpdate(msg){const d=$('#update');
+  d.innerHTML=`<h2 id="update-t" style="margin-bottom:4px">Version ${esc(U.latest)} is available</h2><p class="small soft">You have version ${esc(U.version)}.</p>
+  ${U.notes.length?`<ul class="small">${U.notes.map(n=>`<li>${esc(n)}</li>`).join('')}</ul>`:''}
+  <p class="small soft">Your scans, results and chosen folders stay as they are. The app restarts and this page reloads by itself.</p>
+  <p class="small" id="updmsg" role="status">${msg?`<span class="warn">${esc(msg)}</span>`:U.blocked?esc(U.blocked):''}</p>
+  <div class="actions"><button class="btn" id="updgo" ${U.blocked?'disabled':''}>Update</button><button class="text" id="updno">Not now</button></div>`;
+  if(!d.open)d.showModal()}
+async function runUpdate(){if(updating)return;updating=true;const from=U.version,m=$('#updmsg');
+  $('#updgo').disabled=true;$('#updno').hidden=true;m.textContent='Downloading…';
+  try{await api('/api/update',{})}catch(e){updating=false;return showUpdate(e.message)}
+  m.textContent='Restarting. This can take a minute if libraries changed…';
+  const t=Date.now();let down=false;
+  const wait=async()=>{let u=null;try{u=await api('/api/update')}catch(e){down=true}
+    if(u&&u.last?.state!=='trying'&&(u.version!==from||down))return location.reload();
+    if(Date.now()-t>180000)m.textContent="This is taking longer than usual. Look at the app's terminal window; if it has closed, start the app again.";
+    setTimeout(wait,1000)};setTimeout(wait,1500)}
+$('#update').addEventListener('cancel',e=>{if(updating)e.preventDefault()});
+document.addEventListener('click',e=>{const t=e.target.closest('#upd,#updcheck,#updgo,#updno');if(!t)return;
+  if(t.id==='upd')showUpdate();else if(t.id==='updcheck'){say('Checking…',0);checkUpdate(true)}else if(t.id==='updgo')runUpdate();else $('#update').close()});
+checkUpdate();
 }

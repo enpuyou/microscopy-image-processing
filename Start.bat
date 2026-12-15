@@ -7,5 +7,5 @@ where uv >nul 2>nul || (
   exit /b 1
 )
 echo Starting (the first start sets things up and takes a minute)...
-uv run app.py
-pause
+rem One line on purpose: an update can replace this file while it runs.
+uv run --no-project python start.py & pause & exit /b

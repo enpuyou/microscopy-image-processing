@@ -13,5 +13,5 @@ if ! command -v uv >/dev/null 2>&1; then
   fi
 fi
 echo "Starting (the first start sets things up and takes a minute)..."
-uv run app.py
+uv run --no-project python start.py
 read -r -p "Stopped. Press Enter to close."

@@ -42,7 +42,8 @@ class App:
             json.dump({"input": self.scans, "output": self.out, "recent": []}, fh)
         self.log = open(os.path.join(self.dir, "server.log"), "w")
         self.proc = subprocess.Popen([sys.executable, os.path.join(ROOT, "app.py"), "--no-browser"], cwd=ROOT,
-                                     env={**os.environ, "CELLPIPE_CONFIG": cfg, "CELLPIPE_PORT": str(self.port)},
+                                     env={**os.environ, "CELLPIPE_CONFIG": cfg, "CELLPIPE_PORT": str(self.port),
+                                          "CELLPIPE_UPDATE_URL": "http://127.0.0.1:9"},
                                      stdout=self.log, stderr=self.log)
         for _ in range(120):
             try:

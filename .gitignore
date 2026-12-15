@@ -4,6 +4,8 @@ app_config.json
 __pycache__/
 .pytest_cache/
 .DS_Store
+.update/
+dist/
 .claude/
 
 # data and outputs: never commit scans or results
