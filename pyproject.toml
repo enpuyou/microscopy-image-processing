@@ -1,0 +1,26 @@
+[project]
+name = "fiji-cell-processing"
+version = "0.1.0"
+description = "THB Confocal Process: Nikon Captured*.nd2 scans of stained colonies -> oriented images, live/dead areas, colony counts and plots"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "nd2>=0.12",
+    "numpy>=2.0",
+    "scipy>=1.13",
+    "pillow>=10",
+    "tifffile>=2024.1",
+    "pandas>=2.2",
+    "opencv-python-headless>=4.9",  # red/green/yellow pixel counts (port of count_rgy_pixel.ipynb)
+    "matplotlib>=3.9",
+]
+
+[project.optional-dependencies]
+# Optional Fiji engine (gives the same results as the default Python engine): uv run --extra fiji app.py
+# Needs Java 21 (on Apple Silicon: brew install openjdk@21).
+fiji = ["pyimagej>=1.8"]
+
+[tool.uv]
+# Scripts run from the project root (process.py, preview_orientation.py, compare_engines.py);
+# cellpipe/ is imported from there, so the project itself is not installed as a package.
+package = false
