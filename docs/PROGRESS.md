@@ -123,6 +123,12 @@ Automates the lab's manual Fiji processing of Nikon confocal `.nd2` scans (tube 
   - Why: Pressed option is bold and the long labels wrapped the controls onto a second row.
 - **Result:** Controls stay on one row at 1000 px wide; all plot types rendered and checked.
 
+### 2026-12-14 · Ready to share: README, optional Fiji, public repo
+- **Asked:** Wrap up: clear instructions for colleagues using the Python engine, final review, publish to a new GitHub repo.
+- **Decision:** README rewritten for lab users (install, five steps, expected folder layout, troubleshooting); Fiji engine moved to an optional extra (uv run --extra fiji) so a normal install needs no Java; olive/rose plot palette (A live #545A1F, B live #BCC282, A dead #A83A55, B dead #ECB0BC); repo public at github.com/enpuyou/thb-confocal-process.
+  - Rejected: Publishing old_scripts/ and sample_image/: colleague's paths and lab data stay local (gitignored).
+- **Result:** Fresh clone installed with uv sync, processed A3_P1 from the command line, app started and drew the plots; 21 files published, no personal paths.
+
 ## Known issues
 - [x] Build per-capture brightness/contrast with staged output saved at step 4
 - [ ] 16-bit threshold option and min-size comparison
