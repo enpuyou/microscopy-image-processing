@@ -275,3 +275,5 @@ td b{white-space:nowrap}
 .pwarn p{margin:0 0 6px}
 .pwarn .acts{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:12px}
 @media(max-width:700px){.pwarn{margin-left:0}}
+.fgbar{display:flex;align-items:baseline;gap:12px;margin-top:16px}
+.fgbar button{font-size:14px}

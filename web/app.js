@@ -444,10 +444,15 @@ function figPanels(done,r,seg){
     ${P.kind!=='scatter'&&P.ymode==='fixed'?`<label class="f">From<input type="number" data-pp="ymin" value="${esc(P.ymin)}" step="any" style="width:96px"></label><label class="f">To<input type="number" data-pp="ymax" value="${esc(P.ymax)}" step="any" style="width:96px"></label>`:''}
     ${num('w','Panel width (in)','auto','0.1')}${num('h','Panel height (in)','4.8','0.1')}${num('font','Text size (pt)','14','1')}</div>
     <p class="small soft" style="margin:10px 0 0">${P.kind==='scatter'?'This plot sets its own axes (above). ':'A fixed range is the same for every panel, so figures can share a scale. '}Empty fields use the lab style: 4.6 × 4.8 in panels, 14 pt text.</p></details>`;
-  return `<div class="fgps">${what}${lab}${ax}</div>`}
+  // all three sit behind one button; what's been changed shows next to it, so nothing is hidden silently
+  const nLo=hide.size+hideC.size+Object.keys(lo).length,changed=[nLo?`${nLo} left out`:'',Object.keys(names).length||(f.order||[]).length?'conditions renamed or reordered':'',
+    Object.keys(L).length?plural(Object.keys(L).length,'label')+' changed':'',T[r?.stem]?'title':'',P.kind!=='scatter'&&P.ymode!=='zero'?{fit:'y axis fit to the data',fixed:'fixed y axis',log:'log y axis'}[P.ymode]:'',
+    P.w||P.h||P.font?'custom size':''].filter(Boolean),on=openP('all');
+  return `<div class="fgbar"><button class="text" data-fgall aria-expanded="${on}">${on?'Hide plot options':'Plot options'}</button>${changed.length?`<span class="small soft">${esc(changed.join(', '))}</span>`:''}</div>${on?`<div class="fgps">${what}${lab}${ax}</div>`:''}`}
 function leaveOut(name,file){const k=`${name}/${file}`,lo=FG().leave_out||{};
   if(k in lo)return `<div><h3>Plots</h3><p class="small warn">Left out of the plots${lo[k]?`: ${esc(lo[k])}`:''}.</p><p class="small"><button class="text" data-fg="back" data-k="${esc(k)}">Put it back</button></p></div>`;
   return `<div class="loask"><h3>Plots</h3><p class="small"><button class="text" data-fg="leave" data-k="${esc(k)}">Leave this capture out of the plots</button></p></div>`}
+main.addEventListener('click',e=>{if(!e.target.closest('[data-fgall]'))return;try{const o=JSON.parse(localStorage.getItem('plotopen')||'{}');o.all=!o.all;localStorage.setItem('plotopen',JSON.stringify(o))}catch(err){};draw()});
 main.addEventListener('click',e=>{const t=e.target.closest('[data-fg]');if(!t||t.tagName==='INPUT')return;const d=t.dataset,f=structuredClone(FG());
   if(d.fg==='folder'){const h=new Set(f.hide||[]);h.has(d.f)?h.delete(d.f):h.add(d.f);f.hide=[...h];saveFG(f)}
   else if(d.fg==='move'){const done=F.filter(x=>x.saved==='saved'),o=condsOf(done),i=o.indexOf(d.c),j=i+(+d.d);if(j<0||j>=o.length)return;[o[i],o[j]]=[o[j],o[i]];f.order=o;saveFG(f)}
