@@ -418,10 +418,16 @@ let SAVED=null,savingNow=false;const SV={open:false,name:'',del:'',...(()=>{try{
 SV.fmts=SV.fmts||{png:true,svg:false,pdf:false};SV.panels=!!SV.panels;
 const keepSV=()=>{try{localStorage.setItem('saveopts',JSON.stringify({fmts:SV.fmts,panels:SV.panels}))}catch(e){}};
 async function loadSaved(){try{SAVED=await api('/api/plots/saved')}catch(e){SAVED=[]}if(route()[0]==='plots')draw()}
-function defaultName(){const o=plotOpts(P.kind),t=(FG().titles||{})[plotRes?.stem];if(t)return t;
-  const parts={compare:['Conditions',o.measures==='cells'?'colonies':'area',o.split==='sample'?'per sample':o.split?'per position':'',o.unit==='folder'?'each folder':'',{dots:'dots',bars:'bars',paired:'live and dead'}[o.style]],
-    profile:['Center to outer',`${o.bands} bands`,o.unit==='folder'?'each folder':''],scatter:['Position and size',o.by==='capture'?o.folder:'by condition']}[o.kind];
-  return parts.filter(Boolean).join(' - ')}
+// The suggested name spells out the plot's settings, so two saves of the same plot with different
+// choices never get the same name: e.g. "Conditions - area - dot per sample - bars for condition - dots".
+function defaultName(){const o=plotOpts(P.kind),t=(FG().titles||{})[plotRes?.stem],num=v=>String(+(+v).toFixed(2));
+  const y=o.ymode==='fit'?'y fit':o.ymode==='log'?'y log':o.ymode==='fixed'?`y ${num(o.ymin)} to ${num(o.ymax)}`:'',
+    size=o.w||o.h?`${o.w?num(o.w):'auto'} x ${num(o.h||4.8)} in`:'',font=o.font?`${num(o.font)} pt`:'';
+  const parts={compare:['Conditions',o.measures==='cells'?'colonies':'area',`dot per ${o.unit==='folder'?'folder':'sample'}`,
+      `bars for ${o.split==='sample'?'sample':o.split?'position':'condition'}`,{dots:'dots',bars:'bars',paired:'live and dead'}[o.style]],
+    profile:['Center to outer',`${o.bands} bands`,`average over ${o.unit==='folder'?'folder':'sample'}`,o.units==='px'?'px':'µm'],
+    scatter:['Position and size',o.by==='capture'?o.folder:'by condition',o.units==='um'?'µm':'px',o.fixed?'area 0 to 800 px':'area fit']}[o.kind];
+  return [t,...parts,y,size,font].filter(Boolean).join(' - ')}
 const fileUrl=f=>'/out/'+f.split('/').map(encodeURIComponent).join('/');
 function saveBox(r){const a=r.saved_as,taken=n=>(SAVED||[]).some(e=>e.name===n.trim());
   const status=!a?'<span class="soft">Not saved yet.</span>':a.state==='saved'?`Saved as <b>${esc(a.name)}</b>, ${esc(day(a.saved))}.`:`<span class="warn">Changed since it was saved as <b>${esc(a.name)}</b> (${esc(day(a.saved))}).</span>`;
