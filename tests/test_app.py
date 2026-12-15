@@ -42,6 +42,47 @@ def test_changed_settings_need_processing_again(app):
     assert app.folder()["status"] == "outdated"
 
 
+def work(app):
+    return os.path.join(app.out, ".cellpipe_work", "A3_P1")
+
+
+def contents(d):
+    return {os.path.relpath(p, d): open(p, "rb").read() for p in glob.glob(d + "/**", recursive=True) if os.path.isfile(p)}
+
+
+def test_saving_removes_the_working_copy(app):
+    assert not os.path.exists(work(app))                      # saved by the fixture
+    name = app.get("/api/folder/A3_P1")["summary"][0]["file"]
+    saved = contents(os.path.join(app.out, "A3_P1"))
+    d = app.post("/api/adjust", folder="A3_P1", file=name, ranges={"FITC": [300, 2500], "TRITC": [1000, 3100]})
+    assert d["saved"] == "unsaved" and d["adjusted"] == 1
+    assert contents(os.path.join(app.out, "A3_P1")) == saved  # the saved results don't change until Save
+    draft = contents(work(app))
+    assert app.post("/api/save", folders=["A3_P1"])["saved"] == ["A3_P1"]
+    f = app.folder()
+    assert f["saved"] == "saved" and f["adjusted"] == 1
+    assert os.listdir(os.path.dirname(work(app))) == []
+    now = contents(os.path.join(app.out, "A3_P1"))
+    draft.pop("run_info.json"), now.pop("run_info.json")      # gets the time it was saved
+    assert now == draft
+
+
+def test_failed_save_keeps_the_working_copy(app, monkeypatch):
+    from cellpipe import pipeline
+    final = os.path.join(app.out, "A3_P1")
+    pipeline.copy_results(final, work(app))
+    draft, saved = contents(work(app)), contents(final)
+    copy = pipeline.copy_results
+
+    def bad_copy(a, b):
+        copy(a, b)
+        os.remove(os.path.join(b, "summary.csv"))
+    monkeypatch.setattr(pipeline, "copy_results", bad_copy)
+    with pytest.raises(OSError, match="was not saved"):
+        pipeline.save_folder(work(app), final, "x")
+    assert contents(work(app)) == draft and contents(final) == saved
+
+
 # ---------- recognising scans
 
 def test_new_file_dates_dont_count_as_changed(app):

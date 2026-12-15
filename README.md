@@ -113,7 +113,8 @@ downloaded on first use into `~/.jgo` / `~/.m2`.
 ## Output
 
 Processing writes a working copy to `<results>/.cellpipe_work/<folder>/` (hidden); steps 2–3 show and adjust it.
-Saving on step 4 copies it to `<results>/<folder>/` (the turned TIFFs are hard-linked, so they take no extra space).
+Saving on step 4 copies it to `<results>/<folder>/`, checks the copy, and then removes the working copy. Adjusting a
+saved folder makes a new one.
 Per-capture brightness/contrast is kept in `<results>/cellpipe_adjustments.json` and applied again when a folder is
 processed again. Because the threshold is picked on the displayed image, an adjustment changes that capture's counts
 and areas; `summary.csv` records each capture's ranges (`green_display_lo/hi`, `red_display_lo/hi`, `display_adjusted`).
@@ -155,12 +156,13 @@ In the results folder itself: `experiment_summary.csv` (all saved folders' summa
 ### Tests
 
 ```
-uv run pytest
+uv run --group dev pytest
 ```
 
 They cover orientation and retakes, counting, processing and saving, recognising scans, plots, results-only mode and
 the methods text. They run on copies in a temporary folder, never on your results. Tests that need real scans use
-`sample_image/`, which isn't in the repository, and are skipped without it.
+`sample_image/`, which isn't in the repository, and are skipped without it. The tests are only in a `git clone`, not in
+the ZIP download, which leaves out what the app doesn't need to run (see `.gitattributes`).
 
 ## How it works
 

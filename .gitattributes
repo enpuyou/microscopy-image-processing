@@ -1,0 +1,7 @@
+# Left out of GitHub's "Download ZIP": not needed to run the app. A git clone still has them.
+/tests                  export-ignore
+/docs                   export-ignore
+/compare_engines.py     export-ignore
+/preview_orientation.py export-ignore
+/.gitignore             export-ignore
+/.gitattributes         export-ignore

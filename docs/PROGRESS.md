@@ -183,6 +183,13 @@ Automates the lab's manual Fiji processing of Nikon confocal `.nd2` scans (tube 
   - Rejected: Mocked results (would miss format changes); writing the text from the current settings (may differ from what was run).
 - **Result:** 25 tests pass in about 20 s; 4 deliberate breaks were each caught. A2_P1's 8 manual rotations are now a test. Working copies shared the raw TIFFs by hard link, so removing them freed about 100 MB, not 987 MB.
 
+### 2026-12-14 · Save removes the working copy; smaller ZIP
+- **Asked:** Remove working copies once saved, leave unneeded files out of the ZIP, don't install the test tool for colleagues.
+- **Decision:** Save compares the copy byte for byte, swaps it in, then removes the working copy; .gitattributes export-ignore for tests, docs and developer scripts; uv default-groups is empty.
+  - Why: A failed save must never lose the reviewed version; colleagues install from the ZIP.
+  - Rejected: A signed Mac/Windows installer (too much upkeep for a few colleagues).
+- **Result:** 27 tests pass, including a failed save. A fresh unzip has 19 files (186 KB), starts and has no pytest.
+
 ## Known issues
 - [ ] JZ2_019 can't be processed: no red (TRITC) channel, 5 captures in a line instead of 4 per cut, and names like FI_D3_r1 aren't split into condition and replicate. Waiting on how the line is laid out.
 - [x] Results folder isn't tied to its scan folder: changing only the scan folder can mix experiments or replace results with the same folder names.

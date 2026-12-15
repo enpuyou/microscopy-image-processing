@@ -437,7 +437,7 @@ def engine(S):
 
 
 def ensure_work(name):
-    """A working copy to adjust. A folder that was only saved gets one copied from its results."""
+    """A working copy to adjust. Saving removes it, so a saved folder gets a new one from its results."""
     w = work_dir(name)
     if not os.path.exists(os.path.join(w, "run_info.json")):
         src = out_dir(name)
@@ -445,7 +445,7 @@ def ensure_work(name):
             raise ValueError("Process this folder first.")
         shutil.rmtree(w, ignore_errors=True)
         os.makedirs(os.path.dirname(w), exist_ok=True)
-        shutil.copytree(src, w)
+        pipeline.copy_results(src, w)
     return w
 
 

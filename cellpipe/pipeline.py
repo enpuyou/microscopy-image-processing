@@ -17,6 +17,7 @@ Output, in <dest>/:
     run_info.json                 settings, versions, input files; written last, so its presence
                                   means the folder finished
 """
+import filecmp
 import glob
 import json
 import os
@@ -293,15 +294,9 @@ def _adjusted(summary):
             for r in summary.itertuples() if str(r.display_adjusted) == "True"}
 
 
-def save_folder(work, final, stamp):
-    """Copy a reviewed working folder into the results folder. The turned raw TIFFs never change
-    after processing, so they are hard-linked (no extra disk space) where the disk allows it."""
-    parent = os.path.dirname(final)
-    tmp = os.path.join(os.path.dirname(work), "." + os.path.basename(final) + ".saving")
-    old = os.path.join(os.path.dirname(work), "." + os.path.basename(final) + ".old")
-    for d in (tmp, old):
-        shutil.rmtree(d, ignore_errors=True)
-
+def copy_results(src, dest):
+    """Copy a processed folder. The turned raw TIFFs never change after processing, so they are
+    hard-linked (no extra disk space) where the disk allows it."""
     def link_or_copy(a, b):
         if os.sep + "raw_oriented" + os.sep in a:
             try:
@@ -309,15 +304,49 @@ def save_folder(work, final, stamp):
             except OSError:
                 pass
         return shutil.copy2(a, b)
-    shutil.copytree(work, tmp, copy_function=link_or_copy)
+    shutil.copytree(src, dest, copy_function=link_or_copy, ignore=shutil.ignore_patterns(".DS_Store"))
+
+
+def same_contents(a, b):
+    """Do two folders hold the same files with the same bytes? (.DS_Store is ignored.)"""
+    def files(d):
+        return {os.path.relpath(os.path.join(r, f), d) for r, _, fs in os.walk(d) for f in fs if f != ".DS_Store"}
+    fa = files(a)
+    return fa == files(b) and all(
+        os.path.samefile(os.path.join(a, f), os.path.join(b, f)) or
+        filecmp.cmp(os.path.join(a, f), os.path.join(b, f), shallow=False) for f in fa)
+
+
+def save_folder(work, final, stamp):
+    """Move a reviewed working folder into the results folder: copy it, compare the copy with the
+    original, swap it in for any earlier save, and only then remove the working copy. If anything
+    fails before the swap, the working copy and the earlier save are left as they were."""
+    base = os.path.join(os.path.dirname(work), "." + os.path.basename(final))
+    tmp, old, done = base + ".saving", base + ".old", base + ".done"
+    for d in (tmp, old, done):
+        shutil.rmtree(d, ignore_errors=True)
+    copy_results(work, tmp)
+    if not same_contents(work, tmp):
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise OSError(f"{os.path.basename(final)} was not saved: the copy doesn't match. The working copy is kept.")
     info = json.load(open(os.path.join(tmp, "run_info.json")))
     info.update(saved=datetime.now().isoformat(timespec="seconds"), saved_token=stamp)
     _write_info(tmp, info)
-    os.makedirs(parent, exist_ok=True)
+    os.makedirs(os.path.dirname(final), exist_ok=True)
     if os.path.exists(final):
         os.rename(final, old)
-    os.rename(tmp, final)
+    try:
+        os.rename(tmp, final)
+    except OSError:
+        if os.path.exists(old):
+            os.rename(old, final)
+        raise
     shutil.rmtree(old, ignore_errors=True)
+    try:
+        os.rename(work, done)   # in one step, so a half-removed working copy is never shown
+        shutil.rmtree(done, ignore_errors=True)
+    except OSError:
+        pass                    # a file is open (Windows): harmless, it matches what was saved
 
 
 def work_token(info):

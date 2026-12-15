@@ -28,6 +28,8 @@ dev = ["pytest>=8"]
 testpaths = ["tests"]
 
 [tool.uv]
+# Starting the app doesn't install the test tools; use `uv run --group dev pytest` for the tests.
+default-groups = []
 # Scripts run from the project root (process.py, preview_orientation.py, compare_engines.py);
 # cellpipe/ is imported from there, so the project itself is not installed as a package.
 package = false
