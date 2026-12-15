@@ -267,7 +267,7 @@ const views={
     <p class="small soft" style="margin-top:${r.missing.length?6:22}px">Point at a dot or bar to see its numbers. Click a dot to open that folder on step 3.</p>
     <figure class="figure">${r.svg}</figure>
     ${saveBox(r)}
-    <details class="part" style="margin-top:20px" open><summary class="small" style="cursor:pointer;padding:6px 0">The numbers in this plot</summary><div class="scroll"><table class="small"><thead><tr>${Object.keys(r.table[0]||{}).map(k=>`<th>${esc(k.replace(/_/g,' '))}</th>`).join('')}</tr></thead><tbody>${r.table.map(t=>`<tr>${Object.values(t).map(v=>`<td class="num">${esc(v??'–')}</td>`).join('')}</tr>`).join('')}</tbody></table></div></details>${savedList()}`}`;
+    <details class="part" data-k="numbers" ${openP('numbers')?'open':''} style="margin-top:20px"><summary class="small" style="cursor:pointer;padding:6px 0">The numbers in this plot</summary><div class="scroll"><table class="small"><thead><tr>${Object.keys(r.table[0]||{}).map(k=>`<th>${esc(k.replace(/_/g,' '))}</th>`).join('')}</tr></thead><tbody>${r.table.map(t=>`<tr>${Object.values(t).map(v=>`<td class="num">${esc(v??'–')}</td>`).join('')}</tr>`).join('')}</tbody></table></div></details>${savedList()}`}`;
   },
   settings(){
     const s=S.settings,d=S.defaults;
@@ -535,7 +535,7 @@ main.addEventListener('change',e=>{const t=e.target,d=t.dataset;
   if(d.fg==='cond'){const h=new Set(f.hide_conditions||[]);t.checked?h.delete(d.c):h.add(d.c);f.hide_conditions=[...h]}
   else if(d.fg==='name')put('names',d.c,t.value);else if(d.fg==='label')put('labels',d.t,t.value);else if(d.fg==='title')put('titles',d.s,t.value);else return;
   saveFG(f)});
-main.addEventListener('toggle',e=>{const k=e.target.dataset?.k;if(!k||!e.target.matches('details.fgp'))return;try{const o=JSON.parse(localStorage.getItem('plotopen')||'{}');o[k]=e.target.open;localStorage.setItem('plotopen',JSON.stringify(o))}catch(err){}},true);
+main.addEventListener('toggle',e=>{const k=e.target.dataset?.k;if(!k||!e.target.matches('details[data-k]'))return;try{const o=JSON.parse(localStorage.getItem('plotopen')||'{}');o[k]=e.target.open;localStorage.setItem('plotopen',JSON.stringify(o))}catch(err){}},true);
 // Hover and click on the plot: each dot, bar and line point carries an id in the SVG, and the
 // server says what it is. The nearest dot within 12 px wins, then a bar under the pointer.
 // Step 4: a methods paragraph written from the saved results. Cleared when what's saved changes.
