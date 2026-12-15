@@ -207,6 +207,9 @@ dl.small dd{color:var(--soft);margin-bottom:6px}
 .pctl select{width:auto;min-width:160px}
 .figure{margin:20px 0 0;background:#fff;border-radius:8px;padding:20px;overflow-x:auto}
 .figure svg{max-width:100%;height:auto}
+.figure{scroll-margin:110px 0 20px}
+.drawing .figure,.drawing .figure~*{opacity:.35;transition:opacity .2s .15s}
+@starting-style{.drawing .figure,.drawing .figure~*{opacity:1}}
 .tabs{display:flex;gap:26px;margin:26px 0 24px;border-bottom:1px solid var(--line);overflow-x:auto;scrollbar-width:none}
 .tabs a{flex:none;line-height:42px;color:var(--soft)}
 .tabs a:hover{color:var(--ink);text-decoration:none}

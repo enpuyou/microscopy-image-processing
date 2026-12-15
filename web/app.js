@@ -18,7 +18,8 @@ const STEPS=[
   {id:'images',n:3,name:'Check images and counts'},
   {id:'files',n:4,name:'Output files'},
   {id:'plots',n:5,name:'Plots'}];
-let P={kind:'compare',measures:'area',unit:'sample',split:false,style:'dots',bands:8,units:'um',by:'condition',folder:'',fixed:true,sunits:'px',ymode:'zero',ymin:'',ymax:'',w:'',h:'',font:'',legend:''},plotRes=null,plotKey='';
+let P={kind:'compare',measures:'area',unit:'sample',split:false,style:'dots',bands:8,units:'um',by:'condition',folder:'',fixed:true,sunits:'px',ymode:'zero',ymin:'',ymax:'',w:'',h:'',font:'',legend:''},plotRes=null,plotKey='',
+  oldRes=null;  // the plot before this one: shown faded while the new one is drawn, so the page keeps its height and place
 try{Object.assign(P,JSON.parse(localStorage.getItem('plot2')||'{}'))}catch(e){}
 // Plots are kept once drawn (per options and per set of finished folders), and the other tabs are fetched in the background.
 const plotCache={};
@@ -36,7 +37,7 @@ function fetchPlot(o){const key=plotKeyOf(o);
   return plotCache[key]||=api('/api/plot?p='+encodeURIComponent(JSON.stringify(o))).then(r=>(r.opts=o,r),e=>{delete plotCache[key];return {error:e.message}})}
 async function plot(){
   const o=plotOpts(P.kind),key=plotKeyOf(o);if(key===plotKey)return;plotKey=key;
-  const p=fetchPlot(o);let r=null;p.then(x=>r=x);await null;if(!r){plotRes=null;draw()}
+  const p=fetchPlot(o);let r=null;p.then(x=>r=x);await null;if(!r){if(plotRes&&!plotRes.error)oldRes={...plotRes,out:S.config.output};plotRes=null;draw()}
   r=await p;if(key!==plotKey)return;plotRes=r;if(route()[0]==='plots')draw();
   ['compare','profile','scatter'].filter(k=>k!==P.kind).forEach(k=>fetchPlot(plotOpts(k)))}
 let S=null,F=[],D={},job={},sel=new Set(),layer='outlines',zoom=false,lastDone='';
@@ -256,18 +257,18 @@ const views={
     const ctl={compare:[seg('measures',[['area','Area'],['cells','Colonies']],'Measure'),seg('unit',[['sample','Sample'],['folder','Scan folder']],'Each dot is a'),seg('split',[[false,'Condition'],[true,'Position'],['sample','Sample']],'Bars for'),seg('style',[['dots','Dots'],['bars','Bars'],['paired','Live + dead']],'Style')],
       profile:[seg('bands',[[4,'4'],[8,'8'],[16,'16']],'Bands across the image'),seg('unit',[['sample','Sample'],['folder','Scan folder']],'Average over'),seg('units',[['um','µm'],['px','Pixels']],'Units')],
       scatter:[seg('by',[['condition','One panel per condition'],['capture','One folder, panel per capture']],'Panels'),P.by==='capture'?`<label class="f">Folder<select id="pfolder">${done.map(f=>`<option ${f.name===P.folder?'selected':''}>${esc(f.name)}</option>`).join('')}</select></label>`:'',seg('sunits',[['px','Pixels'],['um','µm']],'Units'),seg('fixed',[[true,'Fixed, area 0 to 800 px'],[false,'Fit to the data']],'Axes')]}[P.kind];
-    const r=plotRes;
+    const wait=!plotRes,r=plotRes||(oldRes?.out===S.config.output?oldRes:null);
     return `<div class="bar"><span>Step 5, ${done.length} of ${plural(F.length,'folder')} saved</span></div><h1 class="say"><span>Plots</span>${{compare:'How do the conditions compare?',profile:'Where are live and dead areas, from the tube center to the outer layer?',scatter:'Where is each colony, and how big is it?'}[P.kind]}</h1>
     <nav class="tabs" aria-label="Plot">${[['compare','Conditions compared'],['profile','Center to outer'],['scatter','Position and size']].map(([k,t])=>`<a href="#plots" data-p="kind" data-v='"${k}"' ${P.kind===k?'aria-current="page"':''}>${t}</a>`).join('')}</nav>
     <div class="pctl">${ctl.join('')}</div>
     ${figPanels(done,r,seg)}
     ${P.kind!=='scatter'?`<p class="small soft" style="margin-top:12px;max-width:80ch">${P.unit==='sample'?`<b style="color:var(--ink)">Sample</b> is the number in the folder name: A3_P1 is condition A, sample 3, position P1. A sample's positions (A3_P1, A3_P2, A3_P3) are averaged into one dot, because they come from the same tube and aren't independent.`:`<b style="color:var(--ink)">Scan folder</b>: every folder (A3_P1, A3_P2, …) is its own dot. Positions of the same sample count as separate, so the error bars can look smaller than they really are.`}</p>`:''}
-    ${r?.error?`<p class="warn part" style="margin-top:28px">${esc(r.error)}</p>`:!r?'<p class="soft part" style="margin-top:28px">Drawing…</p>':`
+    <div ${wait?'class="drawing" inert aria-busy="true"':''}>${r?.error?`<p class="warn part" style="margin-top:28px">${esc(r.error)}</p>`:!r?'<p class="soft part" style="margin-top:28px">Drawing…</p>':`
     ${r.missing.length?`<p class="small soft" style="margin-top:22px">Uses the ${plural(r.folders.length,'folder')} saved so far. Not in it yet: ${esc(r.missing.join(', '))}.</p>`:''}
-    <p class="small soft" style="margin-top:${r.missing.length?6:22}px">Point at a dot or bar to see its numbers. Click a dot to open that folder on step 3.</p>
+    <p class="small soft" style="margin-top:${r.missing.length?6:22}px">${wait?'Drawing…':'Point at a dot or bar to see its numbers. Click a dot to open that folder on step 3.'}</p>
     <figure class="figure">${r.svg}</figure>
     ${saveBox(r)}
-    <details class="part" data-k="numbers" ${openP('numbers')?'open':''} style="margin-top:20px"><summary class="small" style="cursor:pointer;padding:6px 0">The numbers in this plot</summary><div class="scroll"><table class="small"><thead><tr>${Object.keys(r.table[0]||{}).map(k=>`<th>${esc(k.replace(/_/g,' '))}</th>`).join('')}</tr></thead><tbody>${r.table.map(t=>`<tr>${Object.values(t).map(v=>`<td class="num">${esc(v??'–')}</td>`).join('')}</tr>`).join('')}</tbody></table></div></details>${savedList()}`}`;
+    <details class="part" data-k="numbers" ${openP('numbers')?'open':''} style="margin-top:20px"><summary class="small" style="cursor:pointer;padding:6px 0">The numbers in this plot</summary><div class="scroll"><table class="small"><thead><tr>${Object.keys(r.table[0]||{}).map(k=>`<th>${esc(k.replace(/_/g,' '))}</th>`).join('')}</tr></thead><tbody>${r.table.map(t=>`<tr>${Object.values(t).map(v=>`<td class="num">${esc(v??'–')}</td>`).join('')}</tr>`).join('')}</tbody></table></div></details>${savedList()}`}</div>`;
   },
   settings(){
     const s=S.settings,d=S.defaults;
@@ -467,7 +468,7 @@ main.addEventListener('click',async e=>{const b=e.target.closest('[data-sv],[dat
     SV.open=false;say(`Saved ${plural(r.files.length,'file')} in plots/`,5000);delete plotCache[plotKeyOf(plotRes.opts)];plotKey='';await loadSaved();plot()}
   else if(d.svo!==undefined){const x=SAVED.find(s=>s.name===d.svo);if(!x)return;const o=x.options;
     Object.assign(P,{ymode:'zero',ymin:'',ymax:'',w:'',h:'',font:'',legend:''},o);if(o.kind==='scatter'&&o.units)P.sunits=o.units;if(o.kind!=='scatter'&&o.units)P.units=o.units;
-    try{localStorage.setItem('plot2',JSON.stringify(P))}catch(err){};plot();scrollTo({top:0});say(`Opened ${x.name}`,3000)}
+    try{localStorage.setItem('plot2',JSON.stringify(P))}catch(err){};plot().then(()=>$('.figure')?.scrollIntoView({block:'nearest'}));say(`Opened ${x.name}`,3000)}
   else if(d.svr!==undefined){const x=SAVED.find(s=>s.name===d.svr);if(x)await api('/api/reveal',{path:'plots/'+x.files[0]})}
   else if(d.svd!==undefined){if(d.yes){await api('/api/plots/delete',{name:d.svd});SV.del='';say(`Moved ${d.svd} to the Trash`,4000);delete plotCache[plotKeyOf(plotRes.opts)];plotKey='';await loadSaved();plot()}else{SV.del=d.svd;draw()}}
   }catch(err){say(err.message,6000)}finally{if(d.sv==='go')savingNow=false}});
@@ -495,7 +496,7 @@ function figPanels(done,r,seg){
   const labs=r&&!r.error?r.labels||[]:[],L=f.labels||{},T=f.titles||{};
   const rows=[...labs].sort((a,b)=>(a.where[0]==='Y'?0:1)-(b.where[0]==='Y'?0:1)||a.where.localeCompare(b.where,undefined,{numeric:true})),
     lrow=(where,std,input)=>`<tr><td>${where}</td><td class="soft">${std}</td><td>${input}</td></tr>`;
-  const lab=`<details class="fgp" data-k="labels" ${openP('labels')?'open':''}><summary>Labels and title</summary>
+  const lab=`<details class="fgp" data-k="labels" ${plotRes?'':'inert'} ${openP('labels')?'open':''}><summary>Labels and title</summary>
     <table class="fgt fglt"><thead><tr><th>Where</th><th>Standard text</th><th>Your text</th></tr></thead><tbody>
     ${lrow('Title','none',`<input data-fg="title" data-s="${esc(r?.stem||'')}" value="${esc(T[r?.stem]||'')}" placeholder="Type a title" aria-label="Title of this plot">`)}
     ${rows.map(u=>lrow(esc(u.where),esc(u.text),`<input data-fg="label" data-t="${esc(u.text)}" value="${esc(L[u.text]||'')}" placeholder="Keep the standard text" aria-label="${esc(u.where)}: your text">`)).join('')}
