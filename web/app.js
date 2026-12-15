@@ -225,7 +225,7 @@ const views={
       return `${folderNav('files',name)}<h1 class="say"><span>${esc(name)}</span>${saved?`Saved: ${plural(d.files.length,'file')}, ready for plotting.`:f.saved==='unsaved'?'Changes not saved yet.':'Not saved yet.'}</h1>
       ${saved?'':`<p class="lede">Saving copies these ${plural(d.files.length,'file')} into <code>${esc(S.config.output)}/${esc(name)}</code>${f.saved==='unsaved'?', replacing the earlier save':''}. Until then they are a working copy that the plots don't use.${f.adjusted?` ${plural(f.adjusted,'capture')} with adjusted brightness and contrast.`:''}</p>`}
       <div class="actions">${saved?'':`<button class="btn" data-store="${esc(name)}">Save ${esc(name)}</button>`}<button class="btn quiet" data-reveal="${esc(where)}">Show in ${S.platform==='Darwin'?'Finder':'folder'}</button><button class="text" data-reveal="${esc(where)}/summary.csv">Show summary.csv</button></div>
-      <div class="two part" style="margin-top:28px"><div class="facts"><div><h3>Processed</h3><p>${esc(day(ri.finished))}${ri.edited?`, adjusted ${esc(day(ri.edited))}`:''}</p></div><div><h3>Settings</h3><dl><dt>Engine</dt><dd>${ri.settings.engine==='imagej'?'Fiji':'Python'}</dd><dt>Smallest particle</dt><dd>${ri.settings.min_size||'any'}${ri.settings.min_size?' px':''}</dd><dt>Green display</dt><dd>${ri.settings.display.FITC.join(' to ')}</dd><dt>Red display</dt><dd>${ri.settings.display.TRITC.join(' to ')}</dd></dl></div><div><h3>Versions</h3><dl>${Object.entries(ri.versions).map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl></div></div>
+      <div class="two part" style="margin-top:28px"><div class="facts"><div><h3>When</h3><dl><dt>Processed</dt><dd>${esc(day(ri.finished))}${ri.edited?`, adjusted ${esc(day(ri.edited))}`:''}</dd><dt>Positions checked</dt><dd>${f.checks.positions?(f.checked_at?.positions?esc(day(f.checked_at.positions)):'yes, time not recorded'):'not yet'}</dd><dt>Images checked</dt><dd>${f.checks.images?(f.checked_at?.images?esc(day(f.checked_at.images)):'yes, time not recorded'):'not yet'}</dd><dt>Saved</dt><dd>${saved?(ri.saved?esc(day(ri.saved)):'yes'):'not yet'}</dd></dl></div><div><h3>Settings</h3><dl><dt>Engine</dt><dd>${ri.settings.engine==='imagej'?'Fiji':'Python'}</dd><dt>Smallest particle</dt><dd>${ri.settings.min_size||'any'}${ri.settings.min_size?' px':''}</dd><dt>Green display</dt><dd>${ri.settings.display.FITC.join(' to ')}</dd><dt>Red display</dt><dd>${ri.settings.display.TRITC.join(' to ')}</dd></dl></div><div><h3>Versions</h3><dl>${Object.entries(ri.versions).map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl></div></div>
       <div class="facts"><div><h3>What's in it</h3><dl><dt>summary.csv</dt><dd>one row per capture: layout, live and dead area, colony counts, quality</dd><dt>area_profile.csv</dt><dd>live and dead pixels in 16 bands from the tube-center side to the outer side</dd><dt>particles/</dt><dd>one CSV per capture and channel, Fiji's columns</dd><dt>images/</dt><dd>composite, channels, brightfield, outlines</dd><dt>raw_oriented/</dt><dd>16-bit TIFFs, turned, to reopen in Fiji</dd><dt>run_info.json</dt><dd>settings, versions and input files</dd></dl></div>${ri.warnings.length?`<div><h3>Notes from processing</h3><ul class="small">${ri.warnings.map(w=>`<li>${esc(w)}</li>`).join('')}</ul></div>`:''}</div></div>
       <section class="part"><h2>Files</h2>${Object.entries(g).map(([k,a])=>`<details ${k===''?'open':''}><summary class="small" style="cursor:pointer;padding:6px 0">${k?esc(k)+'/':'This folder'} (${a.length})</summary><div class="tree">${a.map(p=>/\.(png|jpg)$/.test(p)?`<div><a href="/rev/${enc(name)}/${enc(p)}" target="_blank">${esc(k?p.slice(k.length+1):p)}</a></div>`:`<div><button class="text" style="color:inherit" data-reveal="${esc(where)}/${esc(p)}">${esc(k?p.slice(k.length+1):p)}</button></div>`).join('')}</div></details>`).join('')}</section>`;
     }
@@ -254,8 +254,8 @@ const views={
     ${r.missing.length?`<p class="small soft" style="margin-top:22px">Uses the ${plural(r.folders.length,'folder')} saved so far. Not in it yet: ${esc(r.missing.join(', '))}.</p>`:''}
     <p class="small soft" style="margin-top:${r.missing.length?6:22}px">Point at a dot or bar to see its numbers. Click a dot to open that folder on step 3.</p>
     <figure class="figure">${r.svg}</figure>
-    <div class="actions"><button class="btn" id="psave">Save to the results folder</button><span class="small soft">Saves <code>plots/${esc(r.stem)}</code> as PNG (500 dpi), SVG and PDF, each panel on its own too, and a CSV of the numbers shown.</span></div>
-    <details class="part" style="margin-top:20px" open><summary class="small" style="cursor:pointer;padding:6px 0">The numbers in this plot</summary><div class="scroll"><table class="small"><thead><tr>${Object.keys(r.table[0]||{}).map(k=>`<th>${esc(k.replace(/_/g,' '))}</th>`).join('')}</tr></thead><tbody>${r.table.map(t=>`<tr>${Object.values(t).map(v=>`<td class="num">${esc(v??'–')}</td>`).join('')}</tr>`).join('')}</tbody></table></div></details>`}`;
+    ${saveBox(r)}
+    <details class="part" style="margin-top:20px" open><summary class="small" style="cursor:pointer;padding:6px 0">The numbers in this plot</summary><div class="scroll"><table class="small"><thead><tr>${Object.keys(r.table[0]||{}).map(k=>`<th>${esc(k.replace(/_/g,' '))}</th>`).join('')}</tr></thead><tbody>${r.table.map(t=>`<tr>${Object.values(t).map(v=>`<td class="num">${esc(v??'–')}</td>`).join('')}</tr>`).join('')}</tbody></table></div></details>${savedList()}`}`;
   },
   settings(){
     const s=S.settings,d=S.defaults;
@@ -354,7 +354,6 @@ main.addEventListener('click',async e=>{
     else if('adjall' in d){commitAdj(true)}
     else if('adjresetall' in d){resetAdj(true)}
     else if(d.p){P[d.p]=JSON.parse(d.v);try{localStorage.setItem('plot2',JSON.stringify(P))}catch(e){};plot();if(t.tagName==='A')e.preventDefault()}
-    else if(t.id==='psave'){const r=await api('/api/plot/save',plotRes.opts);say(`Saved ${r.files.length} files in plots/`,5000);await api('/api/reveal',{path:r.files[0]})}
     else if(d.reveal!==undefined){await api('/api/reveal',{path:d.reveal})}
     else if(d.store){const names=d.store==='*'?F.filter(f=>f.status==='done'&&f.saved!=='saved').map(f=>f.name):[d.store];say('Saving…',0);const r=await api('/api/save',{folders:names});F=r.folders;names.forEach(n=>delete D[n]);plotKey='';say(r.saved.length?`Saved ${plural(r.saved.length,'folder')}${r.skipped.length?`; ${r.skipped.length} not ready`:''}`:'Nothing to save',5000);draw()}
     else if(d.engine){if(!t.disabled){document.querySelectorAll('[data-engine]').forEach(b=>b.setAttribute('aria-pressed',b===t))}}
@@ -413,6 +412,51 @@ const root=document.documentElement;try{const m=localStorage.getItem('mode');if(
 $('#mode').onclick=()=>{const cs=getComputedStyle(root).colorScheme,dark=cs==='dark'||cs!=='light'&&matchMedia('(prefers-color-scheme:dark)').matches;root.dataset.mode=dark?'light':'dark';try{localStorage.setItem('mode',root.dataset.mode)}catch(e){}};
 $('#foot').innerHTML='Runs on this computer only. <kbd>←</kbd> <kbd>→</kbd> move between folders.';
 refresh().then(()=>{if(job.running)watch()});
+// ---------- saving plots: a name, the formats, and whether each panel gets its own file too.
+// The list of saved plots comes from plots/ in the results folder, so it shows what's really there.
+let SAVED=null,savingNow=false;const SV={open:false,name:'',del:'',...(()=>{try{return JSON.parse(localStorage.getItem('saveopts')||'{}')}catch(e){return {}}})()};
+SV.fmts=SV.fmts||{png:true,svg:false,pdf:false};SV.panels=!!SV.panels;
+const keepSV=()=>{try{localStorage.setItem('saveopts',JSON.stringify({fmts:SV.fmts,panels:SV.panels}))}catch(e){}};
+async function loadSaved(){try{SAVED=await api('/api/plots/saved')}catch(e){SAVED=[]}if(route()[0]==='plots')draw()}
+function defaultName(){const o=plotOpts(P.kind),t=(FG().titles||{})[plotRes?.stem];if(t)return t;
+  const parts={compare:['Conditions',o.measures==='cells'?'colonies':'area',o.split==='sample'?'per sample':o.split?'per position':'',o.unit==='folder'?'each folder':'',{dots:'dots',bars:'bars',paired:'live and dead'}[o.style]],
+    profile:['Center to outer',`${o.bands} bands`,o.unit==='folder'?'each folder':''],scatter:['Position and size',o.by==='capture'?o.folder:'by condition']}[o.kind];
+  return parts.filter(Boolean).join(' - ')}
+const fileUrl=f=>'/out/'+f.split('/').map(encodeURIComponent).join('/');
+function saveBox(r){const a=r.saved_as,taken=n=>(SAVED||[]).some(e=>e.name===n.trim());
+  const status=!a?'<span class="soft">Not saved yet.</span>':a.state==='saved'?`Saved as <b>${esc(a.name)}</b>, ${esc(day(a.saved))}.`:`<span class="warn">Changed since it was saved as <b>${esc(a.name)}</b> (${esc(day(a.saved))}).</span>`;
+  if(!SV.open)return `<div class="actions"><button class="btn" data-sv="open">${a?'Save again…':'Save…'}</button><span class="small">${status}</span></div>`;
+  const panels=!(P.kind==='compare'&&P.style==='paired');
+  return `<div class="svform part"><p class="small" style="margin:0 0 12px">${status}</p>
+    <div class="svgrid"><label for="pname" class="soft">Name</label><input id="pname" value="${esc(SV.name)}" spellcheck="false" aria-describedby="pname-note">
+    <span class="soft">Formats</span><div class="svck">${['png','svg','pdf'].map(f=>`<label><input type="checkbox" data-svf="${f}" ${SV.fmts[f]?'checked':''}>${f.toUpperCase()}</label>`).join('')}
+      ${panels?`<label><input type="checkbox" data-svp ${SV.panels?'checked':''}>Each panel on its own too</label>`:''}</div></div>
+    <p class="small soft" id="pname-note" style="margin:10px 0 12px">${taken(SV.name)?'<span class="warn">A saved plot already has this name. Saving replaces it.</span>':'Saves to <code>plots/</code> in the results folder, with a CSV of the numbers.'}</p>
+    <div class="acts"><button class="btn" data-sv="go">${taken(SV.name)?'Replace':'Save'}</button><button class="text" data-sv="cancel">Cancel</button></div></div>`}
+function savedList(){if(SAVED===null){loadSaved();return ''}
+  return `<section class="part saved"><h3>Saved plots</h3>${!SAVED.length?'<p class="small soft">None yet. Saved plots go to <code>plots/</code> in the results folder.</p>':
+    SAVED.map(e=>`<div class="srow">${e.preview?`<img src="${fileUrl('plots/'+e.preview)}" alt="" loading="lazy">`:'<span class="noimg">PDF</span>'}
+      <div><b>${esc(e.name)}</b><div class="small soft">${esc((e.formats||[]).map(f=>f.toUpperCase()).join(', '))}${e.panels?', each panel too':''}, ${esc(day(e.saved))}${e.old?', saved before names':''}</div></div>
+      <div class="sacts">${e.options?`<button class="text" data-svo="${esc(e.name)}">Open</button>`:''}<button class="text" data-svr="${esc(e.name)}">Show in Finder</button>${SV.del===e.name?`<button class="text warn" data-svd="${esc(e.name)}" data-yes="1">Move to Trash</button><button class="text" data-svd="" >Keep</button>`:`<button class="text" data-svd="${esc(e.name)}">Delete</button>`}</div></div>`).join('')}</section>`}
+main.addEventListener('click',async e=>{const b=e.target.closest('[data-sv],[data-svo],[data-svr],[data-svd]');if(!b)return;const d=b.dataset;
+  try{
+  if(d.sv==='open'){SV.open=true;SV.name=(plotRes?.saved_as&&!plotRes.saved_as.old?plotRes.saved_as.name:'')||defaultName();draw();$('#pname')?.focus()}
+  else if(d.sv==='cancel'){SV.open=false;draw()}
+  else if(d.sv==='go'){if(savingNow)return;const name=$('#pname').value.trim();if(!name)return say('Give the plot a name first',4000);
+    const formats=Object.keys(SV.fmts).filter(f=>SV.fmts[f]);if(!formats.length)return say('Choose at least one format',4000);
+    savingNow=true;say('Saving…',0);const r=await api('/api/plot/save',{opts:plotRes.opts,name,formats,panels:SV.panels&&!(P.kind==='compare'&&P.style==='paired')});
+    SV.open=false;say(`Saved ${plural(r.files.length,'file')} in plots/`,5000);delete plotCache[plotKeyOf(plotRes.opts)];plotKey='';await loadSaved();plot()}
+  else if(d.svo!==undefined){const x=SAVED.find(s=>s.name===d.svo);if(!x)return;const o=x.options;
+    Object.assign(P,{ymode:'zero',ymin:'',ymax:'',w:'',h:'',font:''},o);if(o.kind==='scatter'&&o.units)P.sunits=o.units;if(o.kind!=='scatter'&&o.units)P.units=o.units;
+    try{localStorage.setItem('plot2',JSON.stringify(P))}catch(err){};plot();scrollTo({top:0});say(`Opened ${x.name}`,3000)}
+  else if(d.svr!==undefined){const x=SAVED.find(s=>s.name===d.svr);if(x)await api('/api/reveal',{path:'plots/'+x.files[0]})}
+  else if(d.svd!==undefined){if(d.yes){await api('/api/plots/delete',{name:d.svd});SV.del='';say(`Moved ${d.svd} to the Trash`,4000);delete plotCache[plotKeyOf(plotRes.opts)];plotKey='';await loadSaved();plot()}else{SV.del=d.svd;draw()}}
+  }catch(err){say(err.message,6000)}finally{if(d.sv==='go')savingNow=false}});
+main.addEventListener('input',e=>{if(e.target.id!=='pname')return;SV.name=e.target.value;const taken=(SAVED||[]).some(x=>x.name===SV.name.trim()),n=$('#pname-note'),g=$('[data-sv="go"]');
+  if(n)n.innerHTML=taken?'<span class="warn">A saved plot already has this name. Saving replaces it.</span>':'Saves to <code>plots/</code> in the results folder, with a CSV of the numbers.';if(g)g.textContent=taken?'Replace':'Save'});
+main.addEventListener('keydown',e=>{if(e.target.id==='pname'&&e.key==='Enter'){e.preventDefault();$('[data-sv="go"]')?.click()}});
+main.addEventListener('change',e=>{const t=e.target;if(t.dataset.svf){SV.fmts[t.dataset.svf]=t.checked;keepSV()}else if(t.dataset.svp!==undefined){SV.panels=t.checked;keepSV()}});
+
 // ---------- figure settings: condition names and order, folders and captures left out, labels and
 // titles. Kept in the results folder (cellpipe_figure.json), so every plot and every save uses them.
 const FG=()=>S.figure||(S.figure={});

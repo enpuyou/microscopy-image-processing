@@ -102,6 +102,25 @@ def claim_results():
             json.dump({"input": config["input"], "name": os.path.basename(config["input"])}, fh, indent=2)
 
 
+def trash(path):
+    """Move a file to the Trash (Recycle Bin on Windows) instead of deleting it."""
+    if platform.system() == "Windows":
+        subprocess.run(["powershell", "-NoProfile", "-Command",
+                        "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile("
+                        f"'{path}', 'OnlyErrorDialogs', 'SendToRecycleBin')"], check=True)
+        return
+    if platform.system() != "Darwin" and shutil.which("gio"):
+        subprocess.run(["gio", "trash", path], check=True)
+        return
+    bin_ = os.path.expanduser("~/.Trash" if platform.system() == "Darwin" else "~/.local/share/Trash/files")
+    os.makedirs(bin_, exist_ok=True)
+    base, ext = os.path.splitext(os.path.basename(path))
+    dest, i = os.path.join(bin_, base + ext), 1
+    while os.path.exists(dest):
+        dest, i = os.path.join(bin_, f"{base} {i}{ext}"), i + 1
+    shutil.move(path, dest)
+
+
 def load_figure():
     try:
         f = json.load(open(os.path.join(config["output"], FIGURE)))
@@ -248,6 +267,7 @@ def folder_row(name, path):
     marks = load_checks().get(name, {}) if config["output"] else {}
     row["checks"] = {k: bool(marks.get(k)) and marks.get(k) == check_token(k, path, info)
                      for k in ("positions", "images")}
+    row["checked_at"] = {k: marks.get(k + "_at") if row["checks"][k] else None for k in ("positions", "images")}
     seen = marks.get("seen") or {}
     # captures opened on step 3; they belong to one processing run and clear when it's processed again
     row["seen"] = seen.get("files", []) if info and seen.get("token") == check_token("images", path, info) else []
@@ -472,8 +492,14 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError as e:
                     return self.fail(400, str(e))
                 missing = [n for n in scan_folders() if n not in info["folders"] and n not in info["hidden"]]
+                saved = plots.saved_state(plots.saved_list(config["output"]), opts, load_figure(), info["data"])
                 return self.send(200, dict(svg=svg, table=table.replace({np.nan: None}).to_dict("records"),
-                                           stem=plots.file_stem(opts), missing=missing, **info))
+                                           stem=plots.file_stem(opts), missing=missing, saved_as=saved, **info))
+            if p == "/api/plots/saved":
+                if not config["output"]:
+                    return self.send(200, [])
+                from cellpipe import plots
+                return self.send(200, plots.saved_list(config["output"]))
             if p == "/api/dirs":
                 return self.send(200, list_dirs(q.get("path")))
             if p.startswith("/rev/"):
@@ -590,7 +616,9 @@ class Handler(BaseHTTPRequestHandler):
                     return self.fail(400, "Process this folder first.")
                 with lock:
                     c = load_checks()
-                    c.setdefault(name, {})[step] = check_token(step, path, info) if b.get("on", True) else None
+                    on = b.get("on", True)
+                    c.setdefault(name, {})[step] = check_token(step, path, info) if on else None
+                    c[name][step + "_at"] = time.strftime("%Y-%m-%dT%H:%M:%S") if on else None
                     os.makedirs(config["output"], exist_ok=True)
                     with open(os.path.join(config["output"], CHECKS), "w") as fh:
                         json.dump(c, fh, indent=2)
@@ -660,9 +688,21 @@ class Handler(BaseHTTPRequestHandler):
                     S = exp_settings()
                     saved = [n for n, path in scan_folders().items()
                              if pipeline.folder_status(path, out_dir(n), S)[0] == "done"]
-                    return self.send(200, {"files": plots.save(config["output"], b, saved, load_figure())})
+                    opts = b.get("opts", b)
+                    files = plots.save(config["output"], opts, saved, load_figure(), name=b.get("name"),
+                                       formats=["." + f for f in b.get("formats", ["png"])], panels=bool(b.get("panels")))
+                    return self.send(200, {"files": files})
                 except ValueError as e:
                     return self.fail(400, str(e))
+            if p == "/api/plots/delete":
+                if not config["output"]:
+                    return self.fail(400, "Choose a results folder first.")
+                from cellpipe import plots
+                e = plots.saved_entry(config["output"], b.get("name"))
+                if not e:
+                    return self.fail(404, "That saved plot isn't there any more.")
+                plots.remove_files(config["output"], e, trash=trash)
+                return self.send(200, {"removed": e["name"]})
             if p == "/api/figure":
                 if not config["output"]:
                     return self.fail(400, "Choose a results folder first.")

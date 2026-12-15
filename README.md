@@ -34,7 +34,7 @@ The first start takes a minute or two while it sets up. Later starts take a few 
 | 2 Check positions | For each cut of the tube: where the scans were taken and each one after turning. The tube center should be on the left in every image. |
 | 3 Check images and counts | Each capture large, with the counted colonies outlined. Switch layers with the buttons (outlines, composite, green, red, brightfield, as scanned). On the right: live and dead area, colonies, thresholds and quality flags. Adjust **Brightness** and **Contrast** for green or red if a capture needs it; the counts update when you let go of the slider. |
 | 4 Save | Nothing is written to the results folder until you save here. **Save** copies every checked folder into the results folder and updates `experiment_summary.csv`. |
-| 5 Plots | Compare conditions, see live and dead area from the tube center to the outer layer, or each colony's position and size. **Save to the results folder** writes the plot (PNG at 500 dpi and SVG, each panel also on its own) and a CSV of the numbers to `<results>/plots/`. |
+| 5 Plots | Compare conditions, see live and dead area from the tube center to the outer layer, or each colony's position and size. **Save…** asks for a name and the formats (PNG at 500 dpi, SVG, PDF; each panel on its own if you like) and writes them, with a CSV of the numbers, to `<results>/plots/`. The list at the bottom shows every saved plot. |
 
 Tips:
 - The bar at the top has one mark per scan folder: black = done, blue = to look at, orange = a problem, grey = not yet.
@@ -175,7 +175,13 @@ In the results folder itself: `experiment_summary.csv` (all saved folders' summa
   the current plot a title. *Axes, size and text* sets the y axis (start at 0, fit, a fixed range
   or log), the panel size and the text size. All of these only change the plots, never the results. They are kept in
   `cellpipe_figure.json` in the results folder. Saved plots list what was left out (in the note under the figure and
-  in `<plot>__left_out.csv`) and are written as PNG, SVG and PDF.
+  in `<name> - left out.csv`).
+- **Saving plots.** You name each plot (it starts from what the plot shows, e.g. *Conditions - area - dots*, or its
+  title) and tick the formats. Files are `<name>.png`, `<name> - Live area.png` for single panels, and `<name>.csv`.
+  Saving under a name that's taken replaces that plot. Next to the save button the page says whether the plot on
+  screen is saved, or has changed since (new data, names, labels or axes). *Saved plots* at the bottom lists every
+  saved plot with a preview: *Open* brings back its settings, *Delete* moves its files to the Trash. What each plot
+  is (its options, names and data) is kept in `plots/.cellpipe/`.
 - Style follows the lab's `research_publication.mplstyle`: full black box, no grid, black outward ticks on the left and bottom, outlined bars, black capped error bars. Colours: olive for live, rose for dead; dark for condition A (`#545A1F`, `#A83A55`), light for B (`#BCC282`, `#ECB0BC`), then `#888E50`/`#CA7588` and `#DFE2C0`/`#F6D8DE` for a third and fourth. Panels are 4.6 × 4.8 in.
 
 ## Possible next steps

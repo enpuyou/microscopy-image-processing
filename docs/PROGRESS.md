@@ -160,6 +160,13 @@ Automates the lab's manual Fiji processing of Nikon confocal `.nd2` scans (tube 
   - Why: The old fields showed the standard text twice (as field name and placeholder); the pop-up didn't match the app.
 - **Result:** Tested on a test copy: renaming a Y label shows in the plot; all three warning buttons do what they say.
 
+### 2026-12-14 · Plot saving reworked; check times on step 4
+- **Asked:** Saving wrote every format at once with messy names, and there was no way to see what was saved. Step 4 should show when the images were checked.
+- **Decision:** Save opens a form: a name (from the plot or its title), PNG/SVG/PDF tick boxes and an each-panel option, remembered between saves. Files are '<name>.<ext>' and '<name> - <panel>.<ext>'. A note in plots/.cellpipe records each plot's options, figure settings and a data signature, so the page can say saved / changed since / not saved and list every saved plot (Open, Show in Finder, Delete to Trash). Older saves are listed by their old names. Check marks now record their time, shown on step 4 with processed and saved times.
+  - Why: One-click export of everything filled the folder; the user wants control and a record of what's done.
+  - Rejected: Dated subfolders per save: harder to find the latest figure.
+- **Result:** Tested on a test copy: named save with PNG+PDF+panels wrote 9 files; renaming a condition showed 'Changed since it was saved'; delete moved files to the Trash; Open restored the plot; step 4 showed the images-checked time.
+
 ## Known issues
 - [ ] JZ2_019 can't be processed: no red (TRITC) channel, 5 captures in a line instead of 4 per cut, and names like FI_D3_r1 aren't split into condition and replicate. Waiting on how the line is laid out.
 - [x] Results folder isn't tied to its scan folder: changing only the scan folder can mix experiments or replace results with the same folder names.

@@ -561,7 +561,7 @@ def make(out_root, p, only=None, panels=None, fig_settings=None):
     else:
         raise ValueError(f"unknown plot {kind}")
     _title(fig)
-    return fig, t, {"folders": done, "n_captures": len(rows), "hidden": CTX.get("hidden", []),
+    return fig, t, {"folders": done, "data": _data_sig(out_root, done), "n_captures": len(rows), "hidden": CTX.get("hidden", []),
                     "labels": list(CTX["used_labels"]), "marks": list(CTX["marks"]),
                     "left_out": [list(x) for x in CTX["left_out"]]}
 
@@ -586,6 +586,16 @@ def file_stem(p):
 _cache = {}
 
 
+def _data_sig(out_root, folders):
+    """Changes when any folder in the plot is processed or saved again."""
+    import hashlib
+    parts = []
+    for f in sorted(folders):
+        ri = os.path.join(out_root, f, "run_info.json")
+        parts.append([f, os.path.getmtime(ri) if os.path.exists(ri) else 0])
+    return hashlib.sha1(json.dumps(parts).encode()).hexdigest()[:12]
+
+
 def signature(out_root):
     """Changes whenever a folder finishes processing again."""
     return tuple(sorted((ri, os.path.getmtime(ri)) for ri in glob.glob(os.path.join(out_root, "*", "run_info.json"))))
@@ -605,54 +615,138 @@ def render(out_root, p, only=None, fig_settings=None):
     return _cache[key]
 
 
+PANEL_NAMES = {"live_density_pct": "Live area", "dead_density_pct": "Dead area", "dead_fraction_pct": "Dead share",
+               "green_count": "Green colonies", "red_count": "Red colonies", "live": "Live", "dead": "Dead"}
+
+
+def clean_name(name):
+    """A file name people can read: no path characters, no leading dot, at most 120 characters."""
+    bad = '/\\:*?"<>|'
+    n = "".join("-" if ch in bad or ord(ch) < 32 else ch for ch in str(name or "")).strip().lstrip(".").strip()
+    return " ".join(n.split())[:120]
+
+
 def panel_ids(out_root, p, only=None, fig_settings=None):
-    """The panels of a plot, each saved on its own as well: [(id for the file name, panel key)]."""
+    """The panels of a plot, each of which can be saved on its own: [(name for the file, panel key)]."""
     kind = p.get("kind", "compare")
     if kind == "compare":
         if p.get("style") == "paired":
             return []
-        return [(m.replace("_pct", ""), m) for m in SETS[p.get("measures", "area")]]
+        return [(PANEL_NAMES[m], m) for m in SETS[p.get("measures", "area")]]
     if kind == "profile":
-        return [("live", "live"), ("dead", "dead")]
+        return [("Live", "live"), ("Dead", "dead")]
     _start(p, fig_settings, file_stem(p))
     rows, _ = load(out_root, only)
     if p.get("by", "condition") == "capture":
         keys = list(rows[rows["folder"] == p.get("folder")]["file"])
     else:
         keys = corder(rows["condition"].unique())
-    return [("".join(ch if ch.isalnum() else "_" for ch in str(k)), k) for k in keys]
+    return [(clean_name(nm(k) if p.get("by", "condition") != "capture" else k), k) for k in keys]
 
 
 EXPORTS = (".png", ".svg", ".pdf")
+META = ".cellpipe"   # in plots/: what each saved plot is (options, figure settings, data), so the app knows it
 
 
-def save(out_root, p, only=None, fig_settings=None):
-    """The whole figure, and each of its panels on its own (PNG, SVG and PDF), plus the CSV of the
-    numbers, a CSV of the captures left out (if any) and the options."""
+def save(out_root, p, only=None, fig_settings=None, name=None, formats=(".png",), panels=False):
+    """Save the plot as <name>.<format> for each chosen format, and (if panels) each panel on its
+    own as "<name> - <panel>.<format>"; always a CSV of the numbers, and a CSV of what was left out
+    if anything was. Saving under a name that exists replaces that plot's files."""
+    name = clean_name(name) or file_stem(p)
+    formats = [e for e in EXPORTS if e in formats] or [".png"]
+    d = os.path.join(out_root, "plots")
+    os.makedirs(os.path.join(d, META), exist_ok=True)
+    old = saved_entry(out_root, name)
     with _lock, rc(p):
         fig, t, info = make(out_root, p, only, fig_settings=fig_settings)
-        d = os.path.join(out_root, "plots")
-        os.makedirs(d, exist_ok=True)
-        stem = os.path.join(d, file_stem(p))
+        if old:
+            remove_files(out_root, old)
+        stem = os.path.join(d, name)
         out = []
-        for e in EXPORTS:  # rasterized points are drawn at 500 dpi in the SVG and PDF too
+        for e in formats:  # rasterized points are drawn at 500 dpi in the SVG and PDF too
             fig.savefig(stem + e, dpi=500)
             out.append(stem + e)
         plt.close(fig)
-        ids = panel_ids(out_root, p, only, fig_settings)
+        ids = panel_ids(out_root, p, only, fig_settings) if panels else []
         if len(ids) > 1:
-            for name, key in ids:
+            for pname, key in ids:
                 f1, _, _ = make(out_root, p, only, panels=[key], fig_settings=fig_settings)
-                for e in EXPORTS:
-                    f1.savefig(f"{stem}__{name}{e}", dpi=500)
-                    out.append(f"{stem}__{name}{e}")
+                for e in formats:
+                    f1.savefig(f"{stem} - {pname}{e}", dpi=500)
+                    out.append(f"{stem} - {pname}{e}")
                 plt.close(f1)
     t.to_csv(stem + ".csv", index=False)
     out.append(stem + ".csv")
     if info["left_out"]:
-        pd.DataFrame(info["left_out"], columns=["capture", "reason"]).to_csv(stem + "__left_out.csv", index=False)
-        out.append(stem + "__left_out.csv")
-    with open(stem + ".json", "w") as fh:
-        json.dump({"options": p, "figure": fig_settings or {},
-                   **{k: v for k, v in info.items() if k not in ("marks", "labels")}}, fh, indent=2)
-    return [os.path.relpath(x, out_root) for x in out + [stem + ".json"]]
+        pd.DataFrame(info["left_out"], columns=["capture", "reason"]).to_csv(stem + " - left out.csv", index=False)
+        out.append(stem + " - left out.csv")
+    import datetime
+    meta = {"name": name, "saved": datetime.datetime.now().isoformat(timespec="seconds"), "options": p,
+            "figure": fig_settings or {}, "data": info["data"], "formats": [e[1:] for e in formats],
+            "panels": len(ids) > 1, "files": [os.path.relpath(x, d) for x in out],
+            **{k: v for k, v in info.items() if k in ("folders", "n_captures", "hidden", "left_out")}}
+    with open(os.path.join(d, META, name + ".json"), "w") as fh:
+        json.dump(meta, fh, indent=2)
+    return [os.path.relpath(x, out_root) for x in out]
+
+
+def saved_list(out_root):
+    """Saved plots, newest first. Plots saved before names were chosen (a <stem>.json with the
+    options next to the images) are listed too, marked old."""
+    d = os.path.join(out_root, "plots")
+    out = []
+    for m in glob.glob(os.path.join(d, META, "*.json")):
+        try:
+            e = json.load(open(m))
+        except (OSError, ValueError):
+            continue
+        e["files"] = [f for f in e.get("files", []) if os.path.exists(os.path.join(d, f))]
+        if e["files"]:
+            out.append(e)
+    for m in glob.glob(os.path.join(d, "*.json")):
+        try:
+            e = json.load(open(m))
+        except (OSError, ValueError):
+            continue
+        if "options" not in e:
+            continue
+        stem = os.path.splitext(os.path.basename(m))[0]
+        files = sorted(f for f in (os.path.basename(x) for x in glob.glob(os.path.join(d, glob.escape(stem) + "*")))
+                       if (f.startswith(stem + ".") or f.startswith(stem + "__")) and not f.endswith(".json"))
+        import datetime
+        out.append({"name": stem, "old": True, "options": e["options"], "figure": e.get("figure"),
+                    "saved": datetime.datetime.fromtimestamp(os.path.getmtime(m)).isoformat(timespec="seconds"),
+                    "formats": sorted({os.path.splitext(f)[1][1:] for f in files if f.startswith(stem + ".")} - {"csv"}),
+                    "panels": any(f.startswith(stem + "__") for f in files), "files": files + [os.path.basename(m)]})
+    for e in out:
+        imgs = [f for f in e["files"] if f in (e["name"] + ".png", e["name"] + ".svg")]
+        e["preview"] = imgs[0] if imgs else None
+    return sorted(out, key=lambda e: e["saved"], reverse=True)
+
+
+def saved_entry(out_root, name):
+    return next((e for e in saved_list(out_root) if e["name"] == name), None)
+
+
+def remove_files(out_root, e, trash=None):
+    """Remove a saved plot's files (and its note in plots/.cellpipe). trash(path) moves a file to
+    the Trash; without it the files are deleted (used when a save replaces them)."""
+    d = os.path.join(out_root, "plots")
+    paths = [os.path.join(d, f) for f in e["files"]]
+    if not e.get("old"):
+        paths.append(os.path.join(d, META, e["name"] + ".json"))
+    for f in paths:
+        if os.path.exists(f):
+            (trash or os.remove)(f)
+
+
+def saved_state(entries, p, fig_settings, data):
+    """Is the plot on screen saved? The newest saved plot with the same options: 'saved' if its
+    figure settings and data are the same too, else 'changed'."""
+    key = json.dumps(p, sort_keys=True)
+    for e in entries:
+        if json.dumps(e.get("options"), sort_keys=True) == key:
+            same = (e.get("old") or json.dumps(e.get("figure") or {}, sort_keys=True) == json.dumps(fig_settings or {}, sort_keys=True)) \
+                and (e.get("old") or e.get("data") == data)
+            return {"name": e["name"], "saved": e["saved"], "state": "saved" if same else "changed", "old": bool(e.get("old"))}
+    return None
