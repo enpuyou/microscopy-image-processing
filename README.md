@@ -171,3 +171,7 @@ In the results folder itself: `experiment_summary.csv` (all saved folders' summa
     alternative if counts must be strictly comparable between images.
   - Total area / pixel counts are more stable than particle counts.
 - **Overrides** in the app, e.g. correcting a rotation or excluding a capture by hand.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
