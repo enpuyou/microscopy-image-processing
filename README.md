@@ -65,6 +65,12 @@ Tips:
   newer one is used. Anything that doesn't fit is flagged on step 1 and 2 instead of guessed.
 - Channels: FITC = green (all stained), TRITC = red (dead), TD = brightfield.
 
+### Methods text for a paper
+
+On step 4, *Write methods text* gives a paragraph built from the settings and software versions recorded with the
+saved folders. Fill in the parts in [brackets] (microscope, objective, stain), which the results don't record. It
+warns when folders were processed with different settings or had brightness and contrast adjusted by hand.
+
 ### Sharing results with a colleague
 
 Send the whole results folder; it holds the results, settings, checks, adjustments, plot choices and saved plots.
@@ -141,8 +147,20 @@ In the results folder itself: `experiment_summary.csv` (all saved folders' summa
 | `cellpipe/particles_py.py` | Python port of Fiji's threshold and Analyze Particles |
 | `cellpipe/particles_ij.py` | the same through real Fiji (pyimagej) |
 | `cellpipe/plots.py` | the plots (matplotlib) |
+| `cellpipe/methods.py` | the methods text on step 4 |
+| `tests/` | automated tests |
 | `compare_engines.py` | checks that both engines agree |
 | `preview_orientation.py` | older orientation contact sheet (the app's step 2 replaces it) |
+
+### Tests
+
+```
+uv run pytest
+```
+
+They cover orientation and retakes, counting, processing and saving, recognising scans, plots, results-only mode and
+the methods text. They run on copies in a temporary folder, never on your results. Tests that need real scans use
+`sample_image/`, which isn't in the repository, and are skipped without it.
 
 ## How it works
 

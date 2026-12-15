@@ -176,6 +176,13 @@ Automates the lab's manual Fiji processing of Nikon confocal `.nd2` scans (tube 
 - **Fix:** Fill empty layout cells with defaults.
 - **Result:** Tested: dates reset still Done with marks kept, older marks still count, a missing scan is still caught; results-only shows images, counts and plots and refuses process/check/save. Step 1 also says when the results or scan folder isn't found.
 
+### 2026-12-14 · Automated tests and methods text
+- **Asked:** Add tests for the basic features and a methods paragraph; remove the JZ2_019 leftovers and the JZ2_017 working copies.
+- **Decision:** Tests run the real app on temporary copies of one sample folder; the methods text is built from run_info.json and summary.csv of saved folders, with bracketed gaps for what isn't recorded.
+  - Why: End-to-end tests catch breaks in the server and the pipeline together; recorded settings can't drift from what was actually run.
+  - Rejected: Mocked results (would miss format changes); writing the text from the current settings (may differ from what was run).
+- **Result:** 25 tests pass in about 20 s; 4 deliberate breaks were each caught. A2_P1's 8 manual rotations are now a test. Working copies shared the raw TIFFs by hard link, so removing them freed about 100 MB, not 987 MB.
+
 ## Known issues
 - [ ] JZ2_019 can't be processed: no red (TRITC) channel, 5 captures in a line instead of 4 per cut, and names like FI_D3_r1 aren't split into condition and replicate. Waiting on how the line is laid out.
 - [x] Results folder isn't tied to its scan folder: changing only the scan folder can mix experiments or replace results with the same folder names.

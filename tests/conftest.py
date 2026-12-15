@@ -1,0 +1,122 @@
+"""Shared test setup. Nothing here touches your own results or app settings: everything runs on
+copies in a temporary folder, with its own config file and port.
+
+Tests that need real scans use sample_image/ (not in the repository) and are skipped without it.
+"""
+import glob
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+SCAN = os.path.join(ROOT, "sample_image", "origin_scan", "A3_P1")
+MANUAL = os.path.join(ROOT, "sample_image", "processed", "A2_P1")
+
+
+def need(path):
+    if not glob.glob(os.path.join(path, "Captured*.nd2")):
+        pytest.skip("needs the sample scans in sample_image/")
+
+
+class App:
+    """The real app, running on a test copy."""
+
+    def __init__(self, folder):
+        self.dir = str(folder)
+        self.scans, self.out = os.path.join(self.dir, "scans"), os.path.join(self.dir, "results")
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            self.port = s.getsockname()[1]
+        cfg = os.path.join(self.dir, "config.json")
+        with open(cfg, "w") as fh:
+            json.dump({"input": self.scans, "output": self.out, "recent": []}, fh)
+        self.log = open(os.path.join(self.dir, "server.log"), "w")
+        self.proc = subprocess.Popen([sys.executable, os.path.join(ROOT, "app.py"), "--no-browser"], cwd=ROOT,
+                                     env={**os.environ, "CELLPIPE_CONFIG": cfg, "CELLPIPE_PORT": str(self.port)},
+                                     stdout=self.log, stderr=self.log)
+        for _ in range(120):
+            try:
+                self.get("/api/state")
+                return
+            except OSError:
+                time.sleep(0.25)
+        self.stop()
+        raise RuntimeError("the app didn't start: " + open(self.log.name).read()[-2000:])
+
+    def stop(self):
+        self.proc.terminate()
+        self.proc.wait(10)
+        self.log.close()
+
+    def call(self, path, body=None):
+        """(status, reply)"""
+        data = None if body is None else json.dumps(body).encode()
+        req = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", data=data,
+                                     headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=120) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read())
+
+    def get(self, path, **query):
+        status, reply = self.call(path + ("?" + urllib.parse.urlencode(query) if query else ""))
+        assert status == 200, reply
+        return reply
+
+    def post(self, path, **body):
+        status, reply = self.call(path, body)
+        assert status == 200, reply
+        return reply
+
+    def folder(self, name="A3_P1"):
+        return next(f for f in self.get("/api/folders") if f["name"] == name)
+
+    def plot(self, **opts):
+        return self.get("/api/plot", p=json.dumps(opts))
+
+
+@pytest.fixture(scope="session")
+def processed(tmp_path_factory):
+    """One sample folder, processed and saved once through the app: {scans/, results/}."""
+    need(SCAN)
+    d = tmp_path_factory.mktemp("processed")
+    os.makedirs(d / "scans" / "A3_P1")
+    for f in glob.glob(os.path.join(SCAN, "Captured*.nd2")):
+        shutil.copy2(f, d / "scans" / "A3_P1")
+    os.makedirs(d / "results")
+    app = App(d)
+    try:
+        assert app.folder()["status"] == "new"
+        app.post("/api/process", folders=["A3_P1"])
+        for _ in range(600):
+            job = app.get("/api/state")["job"]
+            if not job["running"]:
+                break
+            time.sleep(0.5)
+        assert not job["running"] and not job.get("errors"), job
+        assert app.folder()["saved"] == "none"      # processing alone must not touch the saved results
+        assert app.post("/api/save", folders=["A3_P1"])["saved"] == ["A3_P1"]
+    finally:
+        app.stop()
+    return d
+
+
+@pytest.fixture
+def app(processed, tmp_path):
+    """The app on a fresh copy of the processed folder, so tests can't affect each other."""
+    for d in ("scans", "results"):
+        shutil.copytree(processed / d, tmp_path / d)
+    a = App(tmp_path)
+    yield a
+    a.stop()

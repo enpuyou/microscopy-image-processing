@@ -239,7 +239,7 @@ def results_layout(name):
     v = lambda x, d: d if x is None or (isinstance(x, float) and np.isnan(x)) else x
     ori = {r["file"]: dict(cut=int(v(r["cut"], -1)), rot=int(v(r["rotation_ccw_deg"], 0)), angle=0.0, exact=0.0,
                            dx=0.0, dy=0.0, use=bool(r["use"]), retake_of=str(v(r["retake_of"], "")),
-                           flags=[f for f in str(v(r["layout_flags"], "")).split("; ") if f])
+                           flags=str(v(r["layout_flags"], "")))
            for r in s.to_dict("records")}
     return ori, list(info.get("layout_warnings") or []), len(s)
 
@@ -558,6 +558,17 @@ class Handler(BaseHTTPRequestHandler):
                 saved = plots.saved_state(plots.saved_list(config["output"]), opts, load_figure(), info["data"])
                 return self.send(200, dict(svg=svg, table=table.replace({np.nan: None}).to_dict("records"),
                                            stem=plots.file_stem(opts), missing=missing, saved_as=saved, **info))
+            if p == "/api/methods":
+                if not config["output"]:
+                    return self.fail(400, "Choose a results folder first.")
+                from cellpipe import methods
+                S = exp_settings()
+                names = [n for n, path in scan_folders().items()
+                         if pipeline.folder_status(path, out_dir(n), S)[0] == "done"]
+                try:
+                    return self.send(200, methods.write(config["output"], names))
+                except ValueError as e:
+                    return self.fail(400, str(e))
             if p == "/api/plots/saved":
                 if not config["output"]:
                     return self.send(200, [])

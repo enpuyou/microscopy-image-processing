@@ -242,7 +242,7 @@ const views={
     <p class="lede">Processing and your adjustments stay in a working copy until you save. Saving copies a folder into <code>${esc(c.output)}</code>, one subfolder per scan folder, and updates <code>experiment_summary.csv</code>. Plots use saved folders only.</p>
     <div class="actions">${ready.length&&!RO()?`<button class="btn" data-store="*">Save ${plural(ready.length,'folder')}</button>`:''}<button class="btn quiet" data-reveal="">Show in ${S.platform==='Darwin'?'Finder':'folder'}</button>${saved.length?'<button class="text" data-reveal="experiment_summary.csv">Show experiment_summary.csv</button>':''}</div>
     ${unchecked?`<p class="small warn" style="margin-top:10px">${plural(unchecked,'folder')} of these ${unchecked===1?'is':'are'} not checked on step 3 yet.</p>`:''}
-    <div class="scroll part" style="margin-top:20px"><table><thead><tr><th>Folder</th><th>Processing</th><th>Positions</th><th>Images and counts</th><th>Adjusted</th><th>Saved</th></tr></thead><tbody>${F.map(f=>`<tr class="go" data-open="files-${esc(f.name)}"><td><b>${esc(f.name)}</b></td><td>${statusText(f)}</td>${['positions','images'].map(s=>`<td><span class="st">${icon(state(s,f))}${{done:'Checked',live:'Not checked',fix:'Look again',ahead:'–'}[state(s,f)]}</span>${state(s,f)==='done'&&f.checked_at?.[s]?`<small>${esc(day(f.checked_at[s]))}</small>`:''}</td>`).join('')}<td class="num small">${f.adjusted?plural(f.adjusted,'capture'):'–'}</td><td>${savedText(f)}</td></tr>`).join('')}</tbody></table></div>`;
+    <div class="scroll part" style="margin-top:20px"><table><thead><tr><th>Folder</th><th>Processing</th><th>Positions</th><th>Images and counts</th><th>Adjusted</th><th>Saved</th></tr></thead><tbody>${F.map(f=>`<tr class="go" data-open="files-${esc(f.name)}"><td><b>${esc(f.name)}</b></td><td>${statusText(f)}</td>${['positions','images'].map(s=>`<td><span class="st">${icon(state(s,f))}${{done:'Checked',live:'Not checked',fix:'Look again',ahead:'–'}[state(s,f)]}</span>${state(s,f)==='done'&&f.checked_at?.[s]?`<small>${esc(day(f.checked_at[s]))}</small>`:''}</td>`).join('')}<td class="num small">${f.adjusted?plural(f.adjusted,'capture'):'–'}</td><td>${savedText(f)}</td></tr>`).join('')}</tbody></table></div>${saved.length?methodsBox():''}`;
   },
   plots(){
     const done=F.filter(f=>f.saved==='saved');
@@ -533,6 +533,16 @@ main.addEventListener('change',e=>{const t=e.target,d=t.dataset;
 main.addEventListener('toggle',e=>{const k=e.target.dataset?.k;if(!k||!e.target.matches('details.fgp'))return;try{const o=JSON.parse(localStorage.getItem('plotopen')||'{}');o[k]=e.target.open;localStorage.setItem('plotopen',JSON.stringify(o))}catch(err){}},true);
 // Hover and click on the plot: each dot, bar and line point carries an id in the SVG, and the
 // server says what it is. The nearest dot within 12 px wins, then a bar under the pointer.
+// Step 4: a methods paragraph written from the saved results. Cleared when what's saved changes.
+let MT=null;
+const mtKey=()=>S.config.output+F.map(f=>f.name+f.saved+(f.saved_at||'')).join();
+function methodsBox(){const m=MT&&MT.key===mtKey()?MT:null;
+  return `<section class="part methods"><h2>Methods text</h2><p class="small soft">A paragraph for a paper, written from the settings and versions recorded with the saved folders. Fill in the parts in [brackets], which the results don't record.</p>
+  ${!m?'<div class="actions"><button class="btn quiet" data-mt="write">Write methods text</button></div>':`${m.notes.map(n=>`<p class="small warn">${esc(n)}</p>`).join('')}
+  <div class="mtext">${m.text.split('\n\n').map(p=>`<p>${esc(p).replace(/\[[^\]]+\]/g,'<mark>$&</mark>')}</p>`).join('')}</div><div class="actions"><button class="btn quiet" data-mt="copy">Copy text</button></div>`}</section>`}
+main.addEventListener('click',async e=>{const b=e.target.closest('[data-mt]');if(!b)return;
+  try{if(b.dataset.mt==='copy'){await navigator.clipboard.writeText(MT.text);return say('Methods text copied')}
+    const key=mtKey();MT={...await api('/api/methods'),key};draw()}catch(err){say(err.message,5000)}});
 function hookFigure(){const fig=$('.figure'),r=plotRes;if(!fig||!r?.marks?.length)return;
   const ms=r.marks.map(m=>({...m,el:fig.querySelector('#'+CSS.escape(m.id))})).filter(m=>m.el),t=$('#tip');let cur=null;
   const find=(x,y)=>{let best=null,bd=12;for(const m of ms)if(m.kind==='dot'){const b=m.el.getBoundingClientRect(),dd=Math.hypot(x-b.left-b.width/2,y-b.top-b.height/2);if(dd<bd){bd=dd;best=m}}

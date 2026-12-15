@@ -289,3 +289,8 @@ td b{white-space:nowrap}
 .srow img,.srow .noimg{width:72px;height:54px;object-fit:contain;background:#fff;border-radius:4px}
 .srow .noimg{display:flex;align-items:center;justify-content:center;font-size:11px;color:#555}
 .sacts{display:flex;gap:14px;align-items:center}
+
+.methods h2{margin-bottom:6px}
+.mtext{max-width:78ch;margin:14px 0}
+.mtext p{margin:0 0 12px;line-height:1.6}
+.mtext mark{background:none;color:var(--warn,inherit);text-decoration:underline dotted}

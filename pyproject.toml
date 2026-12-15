@@ -21,6 +21,12 @@ dependencies = [
 # Needs Java 21 (on Apple Silicon: brew install openjdk@21).
 fiji = ["pyimagej>=1.8"]
 
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
 [tool.uv]
 # Scripts run from the project root (process.py, preview_orientation.py, compare_engines.py);
 # cellpipe/ is imported from there, so the project itself is not installed as a package.
