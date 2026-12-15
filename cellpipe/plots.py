@@ -575,7 +575,9 @@ def _title(fig):
     if not t:
         return
     bb = fig.get_tightbbox(fig.canvas.get_renderer())
-    fig.text(bb.x0 / fig.get_figwidth(), bb.y1 / fig.get_figheight() + 0.015, t, ha="left", va="bottom",
+    ps = [ax.get_position() for ax in fig.axes if ax.get_visible()]   # centered over the panels, not the legend
+    fig.text((min(q.x0 for q in ps) + max(q.x1 for q in ps)) / 2, bb.y1 / fig.get_figheight() + 0.015, t,
+             ha="center", va="bottom",
              fontsize=plt.rcParams["font.size"] + 2)
 
 
