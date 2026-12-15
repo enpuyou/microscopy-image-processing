@@ -2,6 +2,7 @@
 import glob
 import json
 import os
+import re
 import shutil
 
 import pandas as pd
@@ -114,6 +115,15 @@ def test_check_and_undo(app):
 def test_plot_draws(app, opts):
     r = app.plot(**opts)
     assert "<svg" in r["svg"] and r["folders"] == ["A3_P1"] and r["table"]
+
+
+@pytest.mark.parametrize("opts", [dict(kind="compare", style="paired"), dict(kind="profile"), dict(kind="scatter"),
+                                  dict(kind="scatter", by="capture", folder="A3_P1")],
+                         ids=["paired", "profile", "scatter", "captures"])
+def test_legend_on_the_side_widens_the_figure(app, opts):
+    def width(**o):
+        return float(re.search(r'<svg[^>]*? width="([\d.]+)pt"', app.plot(**o)["svg"]).group(1))
+    assert width(**opts, legend="side") > width(**opts) + 20
 
 
 def test_save_plot_in_chosen_formats(app):

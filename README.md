@@ -205,8 +205,9 @@ the ZIP download, which leaves out what the app doesn't need to run (see `.gitat
   figures (A → Control) and sets their order. To leave out one capture, open it on step 3 and choose *Leave this
   capture out of the plots*, with a reason if you like. *Labels and title* lists each label by where it sits (Y axis of
   each panel, X axis) next to its standard text: type your own text to change it in every plot that has it, or give
-  the current plot a title. *Axes, size and text* sets the y axis (start at 0, fit, a fixed range
-  or log), the panel size and the text size. All of these only change the plots, never the results. They are kept in
+  the current plot a title. *Axes, legend, size and text* sets the y axis (start at 0, fit, a fixed range
+  or log), where the legend goes (in a row on top, or in a column on the side; the panels keep their size), the panel
+  size and the text size. All of these only change the plots, never the results. They are kept in
   `cellpipe_figure.json` in the results folder. Saved plots list what was left out (in the note under the figure and
   in `<name> - left out.csv`).
 - **Saving plots.** You name each plot (it starts from what the plot shows, e.g. *Conditions - area - dots*, or its

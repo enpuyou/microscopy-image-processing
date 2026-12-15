@@ -18,7 +18,7 @@ const STEPS=[
   {id:'images',n:3,name:'Check images and counts'},
   {id:'files',n:4,name:'Output files'},
   {id:'plots',n:5,name:'Plots'}];
-let P={kind:'compare',measures:'area',unit:'sample',split:false,style:'dots',bands:8,units:'um',by:'condition',folder:'',fixed:true,sunits:'px',ymode:'zero',ymin:'',ymax:'',w:'',h:'',font:''},plotRes=null,plotKey='';
+let P={kind:'compare',measures:'area',unit:'sample',split:false,style:'dots',bands:8,units:'um',by:'condition',folder:'',fixed:true,sunits:'px',ymode:'zero',ymin:'',ymax:'',w:'',h:'',font:'',legend:''},plotRes=null,plotKey='';
 try{Object.assign(P,JSON.parse(localStorage.getItem('plot2')||'{}'))}catch(e){}
 // Plots are kept once drawn (per options and per set of finished folders), and the other tabs are fetched in the background.
 const plotCache={};
@@ -26,7 +26,11 @@ function plotOpts(kind){
   const o={kind};({compare:['measures','unit','split','style'],profile:['bands','unit','units'],scatter:['by','fixed','folder']})[kind].forEach(k=>o[k]=P[k]);if(kind==='scatter')o.units=P.sunits;if(o.by!=='capture')delete o.folder;
   if(kind==='scatter'&&P.by==='capture'&&!o.folder)o.folder=P.folder=(F.find(f=>f.saved==='saved')||{}).name;
   if(kind!=='scatter'&&P.ymode&&P.ymode!=='zero'){o.ymode=P.ymode;if(P.ymode==='fixed'){o.ymin=+P.ymin||0;o.ymax=+P.ymax||0}}
-  ['w','h','font'].forEach(k=>{if(P[k]!==''&&P[k]!=null&&+P[k]>0)o[k]=+P[k]});return o}
+  ['w','h','font'].forEach(k=>{if(P[k]!==''&&P[k]!=null&&+P[k]>0)o[k]=+P[k]});
+  if(P.legend==='side'&&(kind!=='compare'||P.style==='paired')||P.legend==='top'&&kind==='profile')o.legend=P.legend;
+  return o}
+// Which plots have a legend, and where it can go ('' is the plot's standard place).
+const legendPlaces=()=>P.kind==='profile'?[['','Inside'],['top','On top'],['side','On the side']]:P.kind==='scatter'||P.style==='paired'?[[P.legend==='top'?'top':'','On top'],['side','On the side']]:null;
 const plotKeyOf=o=>JSON.stringify(o)+JSON.stringify(S.figure||{})+F.map(f=>f.saved+f.version).join();
 function fetchPlot(o){const key=plotKeyOf(o);
   return plotCache[key]||=api('/api/plot?p='+encodeURIComponent(JSON.stringify(o))).then(r=>(r.opts=o,r),e=>{delete plotCache[key];return {error:e.message}})}
@@ -431,12 +435,12 @@ async function loadSaved(){try{SAVED=await api('/api/plots/saved')}catch(e){SAVE
 // choices never get the same name: e.g. "Conditions - area - dot per sample - bars for condition - dots".
 function defaultName(){const o=plotOpts(P.kind),t=(FG().titles||{})[plotRes?.stem],num=v=>String(+(+v).toFixed(2));
   const y=o.ymode==='fit'?'y fit':o.ymode==='log'?'y log':o.ymode==='fixed'?`y ${num(o.ymin)} to ${num(o.ymax)}`:'',
-    size=o.w||o.h?`${o.w?num(o.w):'auto'} x ${num(o.h||4.8)} in`:'',font=o.font?`${num(o.font)} pt`:'';
+    size=o.w||o.h?`${o.w?num(o.w):'auto'} x ${num(o.h||4.8)} in`:'',font=o.font?`${num(o.font)} pt`:'',leg=o.legend?`legend ${o.legend==='top'?'on top':'on the side'}`:'';
   const parts={compare:['Conditions',o.measures==='cells'?'colonies':'area',`dot per ${o.unit==='folder'?'folder':'sample'}`,
       `bars for ${o.split==='sample'?'sample':o.split?'position':'condition'}`,{dots:'dots',bars:'bars',paired:'live and dead'}[o.style]],
     profile:['Center to outer',`${o.bands} bands`,`average over ${o.unit==='folder'?'folder':'sample'}`,o.units==='px'?'px':'µm'],
     scatter:['Position and size',o.by==='capture'?o.folder:'by condition',o.units==='um'?'µm':'px',o.fixed?'area 0 to 800 px':'area fit']}[o.kind];
-  return [t,...parts,y,size,font].filter(Boolean).join(' - ')}
+  return [t,...parts,y,leg,size,font].filter(Boolean).join(' - ')}
 const fileUrl=f=>'/out/'+f.split('/').map(encodeURIComponent).join('/');
 function saveBox(r){const a=r.saved_as,taken=n=>(SAVED||[]).some(e=>e.name===n.trim());
   const status=!a?'<span class="soft">Not saved yet.</span>':a.state==='saved'?`Saved as <b>${esc(a.name)}</b>, ${esc(day(a.saved))}.`:`<span class="warn">Changed since it was saved as <b>${esc(a.name)}</b> (${esc(day(a.saved))}).</span>`;
@@ -462,7 +466,7 @@ main.addEventListener('click',async e=>{const b=e.target.closest('[data-sv],[dat
     savingNow=true;say('Saving…',0);const r=await api('/api/plot/save',{opts:plotRes.opts,name,formats,panels:SV.panels&&!(P.kind==='compare'&&P.style==='paired')});
     SV.open=false;say(`Saved ${plural(r.files.length,'file')} in plots/`,5000);delete plotCache[plotKeyOf(plotRes.opts)];plotKey='';await loadSaved();plot()}
   else if(d.svo!==undefined){const x=SAVED.find(s=>s.name===d.svo);if(!x)return;const o=x.options;
-    Object.assign(P,{ymode:'zero',ymin:'',ymax:'',w:'',h:'',font:''},o);if(o.kind==='scatter'&&o.units)P.sunits=o.units;if(o.kind!=='scatter'&&o.units)P.units=o.units;
+    Object.assign(P,{ymode:'zero',ymin:'',ymax:'',w:'',h:'',font:'',legend:''},o);if(o.kind==='scatter'&&o.units)P.sunits=o.units;if(o.kind!=='scatter'&&o.units)P.units=o.units;
     try{localStorage.setItem('plot2',JSON.stringify(P))}catch(err){};plot();scrollTo({top:0});say(`Opened ${x.name}`,3000)}
   else if(d.svr!==undefined){const x=SAVED.find(s=>s.name===d.svr);if(x)await api('/api/reveal',{path:'plots/'+x.files[0]})}
   else if(d.svd!==undefined){if(d.yes){await api('/api/plots/delete',{name:d.svd});SV.del='';say(`Moved ${d.svd} to the Trash`,4000);delete plotCache[plotKeyOf(plotRes.opts)];plotKey='';await loadSaved();plot()}else{SV.del=d.svd;draw()}}
@@ -498,15 +502,16 @@ function figPanels(done,r,seg){
     </tbody></table>
     <p class="small soft" style="margin:10px 0 0">A changed label is used in every plot that has it. The title is for this plot only.</p></details>`;
   const num=(k,l,ph,st)=>`<label class="f">${l}<input type="number" data-pp="${k}" value="${esc(P[k])}" placeholder="${ph}" step="${st}" min="0" style="width:96px"></label>`;
-  const ax=`<details class="fgp" data-k="axes" ${openP('axes')?'open':''}><summary>Axes, size and text</summary><div class="pctl" style="margin-top:12px">
+  const ax=`<details class="fgp" data-k="axes" ${openP('axes')?'open':''}><summary>Axes, legend, size and text</summary><div class="pctl" style="margin-top:12px">
     ${P.kind!=='scatter'?seg('ymode',[['zero','Start at 0'],['fit','Fit to the data'],['fixed','Fixed range'],['log','Log']],'Y axis'):''}
     ${P.kind!=='scatter'&&P.ymode==='fixed'?`<label class="f">From<input type="number" data-pp="ymin" value="${esc(P.ymin)}" step="any" style="width:96px"></label><label class="f">To<input type="number" data-pp="ymax" value="${esc(P.ymax)}" step="any" style="width:96px"></label>`:''}
+    ${legendPlaces()?seg('legend',legendPlaces(),'Legend'):''}
     ${num('w','Panel width (in)','auto','0.1')}${num('h','Panel height (in)','4.8','0.1')}${num('font','Text size (pt)','14','1')}</div>
     <p class="small soft" style="margin:10px 0 0">${P.kind==='scatter'?'This plot sets its own axes (above). ':'A fixed range is the same for every panel, so figures can share a scale. '}Empty fields use the lab style: 4.6 × 4.8 in panels, 14 pt text.</p></details>`;
   // all three sit behind one button; what's been changed shows next to it, so nothing is hidden silently
   const nLo=hide.size+hideC.size+Object.keys(lo).length,changed=[nLo?`${nLo} left out`:'',Object.keys(names).length||(f.order||[]).length?'conditions renamed or reordered':'',
     Object.keys(L).length?plural(Object.keys(L).length,'label')+' changed':'',T[r?.stem]?'title':'',P.kind!=='scatter'&&P.ymode!=='zero'?{fit:'y axis fit to the data',fixed:'fixed y axis',log:'log y axis'}[P.ymode]:'',
-    P.w||P.h||P.font?'custom size':''].filter(Boolean),on=openP('all');
+    r?.opts?.legend?`legend ${r.opts.legend==='top'?'on top':'on the side'}`:'',P.w||P.h||P.font?'custom size':''].filter(Boolean),on=openP('all');
   return `<div class="fgbar"><button class="text" data-fgall aria-expanded="${on}">${on?'Hide plot options':'Plot options'}</button>${changed.length?`<span class="small soft">${esc(changed.join(', '))}</span>`:''}</div>${on?`<div class="fgps">${what}${lab}${ax}</div>`:''}`}
 function leaveOut(name,file){const k=`${name}/${file}`,lo=FG().leave_out||{};
   if(k in lo)return `<div><h3>Plots</h3><p class="small warn">Left out of the plots${lo[k]?`: ${esc(lo[k])}`:''}.</p><p class="small"><button class="text" data-fg="back" data-k="${esc(k)}">Put it back</button></p></div>`;

@@ -190,6 +190,13 @@ Automates the lab's manual Fiji processing of Nikon confocal `.nd2` scans (tube 
   - Rejected: A signed Mac/Windows installer (too much upkeep for a few colleagues).
 - **Result:** 27 tests pass, including a failed save. A fresh unzip has 19 files (186 KB), starts and has no pytest.
 
+### 2026-12-15 · Legend position option for plots
+- **Asked:** choose whether the plot legend is horizontal on top or vertical on the side
+- **Decision:** a Legend choice in the plot options (top or side; center to outer also keeps Inside); the figure widens for a side legend
+  - Why: panels keep their size, so figures with different legend places still match
+  - Rejected: squeezing the legend into the same figure width, which shrinks the panels
+- **Result:** works for live+dead bars, center to outer, and position and size; kept with saved plots and in the suggested name; 31 tests pass
+
 ## Known issues
 - [ ] JZ2_019 can't be processed: no red (TRITC) channel, 5 captures in a line instead of 4 per cut, and names like FI_D3_r1 aren't split into condition and replicate. Waiting on how the line is laid out.
 - [x] Results folder isn't tied to its scan folder: changing only the scan folder can mix experiments or replace results with the same folder names.

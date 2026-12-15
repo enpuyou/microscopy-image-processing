@@ -132,6 +132,31 @@ def _yaxis(ax):
         ax.set_ylim(bottom=0)
 
 
+def legend_at():
+    """Where the legend goes: 'top' (in a row above the panel), 'side' (a column to its right), or
+    '' for the plot's standard place."""
+    v = (CTX.get("p") or {}).get("legend")
+    return v if v in ("top", "side") else ""
+
+
+def _legend_top(fig, ax, h, lab, **kw):
+    """Legend in a row above the panel, in fewer columns if the row would be wider than the panel."""
+    for n in range(min(4, len(h)), 0, -1):
+        leg = ax.legend(h, lab, loc="lower left", bbox_to_anchor=(0, 1.01), ncol=n, borderaxespad=0,
+                        columnspacing=1.2, **kw)
+        r = fig.canvas.get_renderer()
+        if leg.get_window_extent(r).width <= ax.get_window_extent(r).width:
+            break
+
+
+def _legend_side(fig, ax, h, lab, **kw):
+    """Legend in a column to the right of the panel. The figure is widened by the legend's
+    width, so the panels keep their size. Call before _note, which wraps to the figure's width."""
+    leg = ax.legend(h, lab, loc="upper left", bbox_to_anchor=(1.03, 1), ncol=1, borderaxespad=0, **kw)
+    w = leg.get_window_extent(fig.canvas.get_renderer()).width / fig.dpi + 0.15
+    fig.set_figwidth(fig.get_figwidth() + w)
+
+
 def _note(fig, text, y):
     """A grey note under the figure, wrapped to the figure's width so it never widens the image."""
     import textwrap
@@ -374,8 +399,12 @@ def paired(rows, measures="area", unit="sample", split=False):
     _yaxis(ax)
     ax.set_xlim(x[0] - 0.6, x[-1] + 0.6)
     keys = sorted(leg, key=lambda cj: (corder(list({c for c, _ in leg})).index(cj[0]), cj[1]))
-    ax.legend([leg[k] for k in keys], [f"{nm(c)} {names[j]}" for c, j in keys], loc="lower left",
-              bbox_to_anchor=(0, 1.01), ncol=min(4, len(keys)), borderaxespad=0, handlelength=1.2, columnspacing=1.2)
+    h, lab = [leg[k] for k in keys], [f"{nm(c)} {names[j]}" for c, j in keys]
+    if legend_at() == "side":
+        _legend_side(fig, ax, h, lab, handlelength=1.2)
+    else:
+        ax.legend(h, lab, loc="lower left", bbox_to_anchor=(0, 1.01), ncol=min(4, len(keys)), borderaxespad=0,
+                  handlelength=1.2, columnspacing=1.2)
     one, many = _what(unit, split)
     _note(fig, f"Each dot is one {one}. Bar: mean; error bars: SD between {many}. n per bar is in the table.", -0.06)
     fig.tight_layout()
@@ -447,7 +476,12 @@ def profile(out_root, rows, bands=8, units="um", unit="sample", panels=None):
         h, lab = ax.get_legend_handles_labels()
         for hh in h:  # the key shows the line with its point marker
             hh.set_marker("o"); hh.set_markeredgecolor(INK); hh.set_markeredgewidth(1)
-        ax.legend(loc="upper right", handlelength=2.4)
+        if legend_at() == "top":
+            _legend_top(fig, ax, h, lab, handlelength=2.4)
+        elif legend_at() == "side":
+            _legend_side(fig, ax, h, lab, handlelength=2.4)   # each panel has its own, and widens the figure
+        else:
+            ax.legend(h, lab, loc="upper right", handlelength=2.4)
     _note(fig, f"Each capture split into {bands} bands from the tube center side (left) to the outer "
           f"side (right). Dead = red pixels; live = green pixels with no red. Line: mean of {unit}s; band: SD.", -0.07)
     fig.tight_layout()
@@ -476,6 +510,7 @@ def scatter(out_root, rows, by="condition", folder=None, units="px", fixed=True,
                              sharex=True, sharey=True)
     width = float(rows["width_px"].median()) * (float(rows["um_per_px"].median()) if units == "um" else 1)
     table = []
+    side = {}   # legend beside the panels: one for the whole figure
     for ax, k in zip(axes.flat, keys):
         d = cells[cells["condition" if by == "condition" else "file"] == k]
         ci = cidx(k if by == "condition" else d["condition"].iloc[0]) if len(d) else 0
@@ -491,8 +526,11 @@ def scatter(out_root, rows, by="condition", folder=None, units="px", fixed=True,
         if by == "condition":   # each condition has its own shades, so each panel has its own key, above the box
             ax.set_title(f"{nm(k)}: {nl:,} green, {nd:,} red", fontsize=12, loc="left")
             h1, _ = ax.get_legend_handles_labels()
-            ax.legend(h1, ["Green", "Red"], loc="lower right", bbox_to_anchor=(1, 1.0), ncol=2, fontsize=10,
-                      markerscale=1.8, handletextpad=0.1, columnspacing=0.8, borderaxespad=0.2)
+            if legend_at() == "side":
+                side.update({(f"{nm(k)} {c}" if len(keys) > 1 else c.capitalize()): hh for c, hh in zip(("green", "red"), h1)})
+            else:
+                ax.legend(h1, ["Green", "Red"], loc="lower right", bbox_to_anchor=(1, 1.0), ncol=2, fontsize=10,
+                          markerscale=1.8, handletextpad=0.1, columnspacing=0.8, borderaxespad=0.2)
         else:
             ax.set_title(f"{k}: {nl:,} green, {nd:,} red", fontsize=12)
     for ax in axes.flat[len(keys):]:
@@ -507,7 +545,10 @@ def scatter(out_root, rows, by="condition", folder=None, units="px", fixed=True,
         if over:
             note = f"Area axis fixed at 0–{top:.0f} {'µm²' if units == 'um' else 'px'}: {over:,} larger colonies are off the top. "
     h, lab = axes[0, 0].get_legend_handles_labels()
-    if by != "condition":
+    if legend_at() == "side":
+        side = side or dict(zip(lab, h))
+        _legend_side(fig, axes[0, -1], list(side.values()), list(side), markerscale=1.8, handletextpad=0.2)
+    elif by != "condition":
         fig.legend(h, lab, loc="upper left", ncol=2, markerscale=1.8, bbox_to_anchor=(0, 1.07),
                handletextpad=0.2)
     _note(fig, note + "Each mark is one colony from the captures used.", -0.04)
