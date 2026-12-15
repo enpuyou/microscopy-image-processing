@@ -68,6 +68,13 @@ def find_scan_folders(root):
     return [d for d in subs if core.find_captures(d)]
 
 
+def same_files(a, b):
+    """Two input signatures describe the same scans: same file names and sizes. Modification times
+    are kept in the signature but not compared, because copying scans (a download, a zip, a cloud
+    drive) often resets them while the files are the same."""
+    return [list(x[:2]) for x in (a or [])] == [list(x[:2]) for x in (b or [])]
+
+
 def inputs_signature(folder):
     """Names, sizes and modification times of the input files (to detect changed inputs)."""
     sig = []
@@ -395,7 +402,8 @@ def process_folder(src, dest, settings=None, progress=None, ij=None, adjustments
 
 
 def folder_status(src, dest, settings=None):
-    """'done', 'outdated' (inputs or settings changed), or 'new' (not processed)."""
+    """'done', 'outdated' (inputs or settings changed), or 'new' (not processed). src None: the
+    scans aren't here (results only), so only settings and method are compared."""
     ri = os.path.join(dest, "run_info.json")
     if not os.path.exists(ri):
         return "new", None
@@ -404,7 +412,7 @@ def folder_status(src, dest, settings=None):
     except (OSError, ValueError):
         return "new", None
     S = settings_with_defaults(settings)
-    same_inputs = info.get("inputs") == inputs_signature(src)
+    same_inputs = src is None or same_files(info.get("inputs"), inputs_signature(src))
     same_settings = all(info["settings"].get(k) == S[k] for k in ("engine", "min_size", "threshold_on", "display"))
     same_version = info.get("versions", {}).get("pipeline") == PIPELINE_VERSION
     return ("done" if same_inputs and same_settings and same_version else "outdated"), info

@@ -169,24 +169,84 @@ def load_checks():
         return {}
 
 
+def _hash(x):
+    import hashlib
+    return hashlib.sha1(json.dumps(x).encode()).hexdigest()[:12]
+
+
 def check_token(step, path, info):
-    """A mark counts only for what was looked at: the same input files (positions)
-    or the same processing run (images and counts)."""
+    """A mark counts only for what was looked at: the same input files, by name and size
+    (positions), or the same processing run (images and counts). Without the scans (results
+    only) the files are the ones recorded when the folder was processed."""
     if step == "positions":
-        import hashlib
-        return hashlib.sha1(json.dumps(pipeline.inputs_signature(path)).encode()).hexdigest()[:12]
+        sig = pipeline.inputs_signature(path) if path else (info or {}).get("inputs") or []
+        return _hash([list(x[:2]) for x in sig])
     return (info or {}).get("finished")
+
+
+def check_ok(step, mark, path, info):
+    """Does a stored mark still count? Marks made before sizes-only tokens hashed the full
+    signature (with modification times); those still count while the files are unchanged."""
+    if not mark:
+        return False
+    if mark == check_token(step, path, info):
+        return True
+    if step == "positions":
+        sig = pipeline.inputs_signature(path) if path else (info or {}).get("inputs") or []
+        return mark == _hash(sig)
+    return False
 
 
 # ---------- scan folders
 
-def scan_folders():
+def scans():
+    """Scan folders in the input folder: {name: path}. Empty if there is none or it isn't connected."""
     if not config["input"] or not os.path.isdir(config["input"]):
         return {}
     return {os.path.basename(p.rstrip("/")): p for p in pipeline.find_scan_folders(config["input"])}
 
 
-def layout(path):
+def result_names():
+    """Folders the results folder has results for (saved, or a working copy)."""
+    if not config["output"] or not os.path.isdir(config["output"]):
+        return []
+    import glob
+    names = {os.path.basename(os.path.dirname(r)) for r in
+             glob.glob(os.path.join(config["output"], "*", "run_info.json")) +
+             glob.glob(os.path.join(config["output"], WORK, "*", "run_info.json"))}
+    return sorted(names, key=core.natural_key)
+
+
+def results_only():
+    """No scans to read (not chosen, not connected, or none found) but results to look at: the
+    app shows the results read-only and can't process, adjust, check or save."""
+    return not scans() and bool(result_names())
+
+
+def scan_folders():
+    """{name: path} of the folders the app works with. Results only: {name: None}."""
+    s = scans()
+    if s or not config["output"]:
+        return s
+    return {n: None for n in result_names()}
+
+
+def results_layout(name):
+    """What layout() gives, from a processed folder's own files (when the scans aren't here)."""
+    rd = review_dir(name)
+    s = pd.read_csv(os.path.join(rd, "summary.csv"))
+    info = read_info(rd) or {}
+    v = lambda x, d: d if x is None or (isinstance(x, float) and np.isnan(x)) else x
+    ori = {r["file"]: dict(cut=int(v(r["cut"], -1)), rot=int(v(r["rotation_ccw_deg"], 0)), angle=0.0, exact=0.0,
+                           dx=0.0, dy=0.0, use=bool(r["use"]), retake_of=str(v(r["retake_of"], "")),
+                           flags=[f for f in str(v(r["layout_flags"], "")).split("; ") if f])
+           for r in s.to_dict("records")}
+    return ori, list(info.get("layout_warnings") or []), len(s)
+
+
+def layout(path, name=None):
+    if path is None:
+        return results_layout(name)
     sig = json.dumps(pipeline.inputs_signature(path))
     key = (path, sig)
     if key not in layout_cache:
@@ -253,7 +313,7 @@ def saved_state(name, path, S, status, info):
 
 
 def folder_row(name, path):
-    ori, warnings, n = layout(path)
+    ori, warnings, n = layout(path, name)
     S = exp_settings()
     status, info = pipeline.folder_status(path, review_dir(name), S) if config["output"] else ("new", None)
     cond, sample, pos = parse_name(name)
@@ -265,8 +325,7 @@ def folder_row(name, path):
                saved=saved_state(name, path, S, status, info) if config["output"] else "none",
                adjusted=len((info or {}).get("adjusted") or {}))
     marks = load_checks().get(name, {}) if config["output"] else {}
-    row["checks"] = {k: bool(marks.get(k)) and marks.get(k) == check_token(k, path, info)
-                     for k in ("positions", "images")}
+    row["checks"] = {k: check_ok(k, marks.get(k), path, info) for k in ("positions", "images")}
     row["checked_at"] = {k: marks.get(k + "_at") if row["checks"][k] else None for k in ("positions", "images")}
     row["saved_at"] = (read_info(out_dir(name)) or {}).get("saved") if row["saved"] != "none" else None
     seen = marks.get("seen") or {}
@@ -284,7 +343,7 @@ def folder_row(name, path):
 
 
 def folder_detail(name, path):
-    ori, warnings, n = layout(path)
+    ori, warnings, n = layout(path, name)
     caps = []
     for f, o in ori.items():
         caps.append(dict(file=f, cut=o["cut"], rot=o["rot"], angle=round(o["angle"], 1), dx=round(o["dx"]),
@@ -463,6 +522,9 @@ class Handler(BaseHTTPRequestHandler):
                 with lock:
                     j = dict(job)
                 return self.send(200, dict(config=config, settings=exp_settings(), defaults=pipeline.DEFAULTS,
+                                           results_only=results_only(),
+                                           output_missing=bool(config["output"]) and not os.path.isdir(config["output"]),
+                                           input_missing=bool(config["input"]) and not os.path.isdir(config["input"]),
                                            figure=load_figure() if config["output"] else {},
                                            results_home=os.path.join(os.path.expanduser("~"), "Documents", "THB Confocal Process results"),
                                            java=java_available(), job=j, platform=platform.system()))
@@ -471,10 +533,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, rows)
             if p.startswith("/api/folder/"):
                 name = p[len("/api/folder/"):]
-                path = scan_folders().get(name)
-                if not path:
+                folders = scan_folders()
+                if name not in folders:
                     return self.fail(404, "no such folder")
-                return self.send(200, folder_detail(name, path))
+                return self.send(200, folder_detail(name, folders[name]))
             if p == "/api/preview":
                 path = scan_folders().get(q.get("folder", ""))
                 if not path:
@@ -579,6 +641,8 @@ class Handler(BaseHTTPRequestHandler):
             if p == "/api/process":
                 if not config["output"]:
                     return self.fail(400, "Choose an output folder first.")
+                if results_only():
+                    return self.fail(400, "The scans aren't here, so nothing can be processed. Connect them, or choose them on step 1.")
                 names = [n for n in b.get("folders", []) if n in scan_folders()]
                 claim_results()
                 with lock:

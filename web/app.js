@@ -101,7 +101,9 @@ function rawData(name,file){const k=`${name}/${file}/${row(name)?.version||''}`;
 function toBC(ch,r){const [l0,h0]=S.settings.display[ch],c0=(l0+h0)/2,w0=h0-l0,c=(r[0]+r[1])/2,w=r[1]-r[0];return [Math.round((c0-c)/w0*250),Math.round(100*Math.log(w0/w)/Math.log(2))]}
 function fromBC(ch,b,k){const [l0,h0]=S.settings.display[ch],c0=(l0+h0)/2,w0=h0-l0,c=c0-b/250*w0,w=w0/2**(k/100);const lo=Math.round(c-w/2),hi=Math.round(c+w/2);return [lo,Math.max(hi,lo+10)]}
 const sgn=v=>v>0?'+'+v:String(v);
-function adjRows(cur){const r=rangesOf(cur),d=S.settings.display,changed=['FITC','TRITC'].some(c=>r[c][0]!==d[c][0]||r[c][1]!==d[c][1]);
+// Results only: the scans aren't here, so nothing that changes results (process, adjust, check, save)
+const RO=()=>!!S?.results_only,roNote=what=>`<p class="small soft">Results only: ${what} needs the scans. Connect them and reload.</p>`;
+function adjRows(cur){if(RO())return `<tr><td colspan="3">${roNote('adjusting brightness and contrast')}</td></tr>`;const r=rangesOf(cur),d=S.settings.display,changed=['FITC','TRITC'].some(c=>r[c][0]!==d[c][0]||r[c][1]!==d[c][1]);
   const bc={FITC:toBC('FITC',r.FITC),TRITC:toBC('TRITC',r.TRITC)};
   const cell=(ch,k,lab)=>{const v=bc[ch][k==='b'?0:1];return `<td colspan="2"><div class="sl"><input type="range" min="-100" max="100" step="1" value="${Math.max(-100,Math.min(100,v))}" data-bc="${ch}" data-k="${k}" aria-label="${lab}"><output>${sgn(v)}</output></div></td>`};
   const tipB='Higher makes the image brighter. Because the threshold is picked on the image as shown, it also changes what counts as stained.',tipC='Higher makes bright and dark further apart.';
@@ -138,6 +140,7 @@ function folderNav(step,name){
 }
 function markBar(step,f,what){
   const on=f.checks[step];
+  if(RO())return `<div class="mark"><span class="small soft">${on?`Checked${f.checked_at?.[step]?' '+esc(day(f.checked_at[step])):''}.`:'Not checked.'} Results only, so marks can't be changed.</span></div>`;
   return `<div class="mark"><button class="btn ${on?'quiet':''}" data-check="${step}" data-f="${esc(f.name)}" data-on="${on?0:1}">${on?'Checked. Undo':`I checked the ${what}`}</button><span class="small soft">${on?'<kbd>Enter</kbd> next folder, <kbd>U</kbd> undo. Cleared if this folder is processed again.':'<kbd>Enter</kbd> marks it and opens the next folder. It records that someone looked and never changes a result.'}</span>${nextTodo(step,f.name)}</div>`;
 }
 function nextTodo(step,name){const i=F.findIndex(f=>f.name===name),n=[...F.slice(i+1),...F.slice(0,i)].find(f=>['live','fix'].includes(state(step,f)));return n?`<a class="text" style="margin-left:auto" href="#${step}-${esc(n.name)}">Next to look at: ${esc(n.name)}</a>`:''}
@@ -147,7 +150,11 @@ const need=(step,f)=>f.status==='new'?`<h1 class="say">${esc(f.name)} isn't proc
 const views={
   folders(){
     const c=S.config,n=F.reduce((a,f)=>a+f.n,0),rt=F.reduce((a,f)=>a+f.retakes,0),bad=F.filter(f=>f.layout_warnings.length),fresh=F.filter(f=>f.status!=='done'),q=job.queue||[];
-    const head=!c.input?`<h1 class="say">Which experiment? <span>Choose the folder that holds the scan folders (for example JZ2_017), or one scan folder (for example A3_P1).</span></h1>`
+    const rname=(c.output||'').split('/').pop();
+    const head=S.output_missing?`<h1 class="say">Results folder not found <span>${esc(c.output)} isn't there any more. It may have been moved or renamed: choose it again below.</span></h1>`
+      :RO()?`<h1 class="say"><span>${esc(rname)}</span>Results only: ${plural(F.length,'folder')}. <span>${c.input?`The scans at ${esc(c.input)} aren't connected`:'No scan folder is chosen'}, so you can look at the results, images and plots, but not process, adjust, check or save.</span></h1>`
+      :S.input_missing?`<h1 class="say">Scans not found <span>${esc(c.input)} isn't there. Connect the drive, or choose the scan folder again.</span></h1>`
+      :!c.input?`<h1 class="say">Which experiment? <span>Choose the folder that holds the scan folders (for example JZ2_017), or one scan folder (for example A3_P1).</span></h1>`
       :!F.length?`<h1 class="say">No scans found <span>This folder has no Captured*.nd2 files, in it or in its subfolders.</span></h1>`
       :`<h1 class="say"><span>${esc(c.input.split('/').pop())}</span>${plural(F.length,'scan folder')}, ${plural(n,'capture')}${rt?`, ${plural(rt,'retake')}`:''}. ${bad.length?`<em class="warn" style="font-style:normal">${plural(bad.length,'folder')} with a layout problem.</em>`:'Every layout looks right.'}</h1>`;
     return `<div class="bar"><span>Step 1</span></div>${head}
@@ -161,7 +168,7 @@ const views={
       <p class="small soft" style="margin:0 0 0 120px">The scans are only read. Every result goes to the results folder, one subfolder per scan folder.</p>
     </div>
     ${F.length?`<div class="part">${job.running?progress():''}
-      <div class="actions">${fresh.length?`<button class="btn" data-run="new">Process ${fresh.length===F.length?'all':'the'} ${plural(fresh.length,'folder')} not done</button>`:''}<button class="btn quiet" data-run="sel" ${sel.size?'':'disabled'}>Process ${sel.size?plural(sel.size,'selected folder'):'selected'}</button>${job.running?'<button class="text" data-cancel>Stop after this folder</button>':''}<span class="small soft">${!c.output?'<span class="warn">Choose a results folder first.</span>':`Engine: ${S.settings.engine==='imagej'?'Fiji':'Python'}, smallest particle ${S.settings.min_size||'any size'}${S.settings.min_size?' px':''}. <a href="#settings">Change</a>`}</span></div>
+      <div class="actions">${RO()?'':`${fresh.length?`<button class="btn" data-run="new">Process ${fresh.length===F.length?'all':'the'} ${plural(fresh.length,'folder')} not done</button>`:''}<button class="btn quiet" data-run="sel" ${sel.size?'':'disabled'}>Process ${sel.size?plural(sel.size,'selected folder'):'selected'}</button>${job.running?'<button class="text" data-cancel>Stop after this folder</button>':''}`}<span class="small soft">${!c.output?'<span class="warn">Choose a results folder first.</span>':`Engine: ${S.settings.engine==='imagej'?'Fiji':'Python'}, smallest particle ${S.settings.min_size||'any size'}${S.settings.min_size?' px':''}. <a href="#settings">Change</a>`}</span></div>
       <div class="scroll"><table><thead><tr><th><input type="checkbox" id="all" aria-label="Select all" ${sel.size===F.length?'checked':''}></th><th>Folder</th><th>Condition</th><th class="r">Captures</th><th class="r">Cuts</th><th>Layout</th><th>Processing</th><th class="r">Green per capture</th><th class="r">Red per capture</th></tr></thead>
       <tbody>${F.map(f=>`<tr><td><input type="checkbox" data-sel="${esc(f.name)}" ${sel.has(f.name)?'checked':''} aria-label="Select ${esc(f.name)}"></td><td><a href="#positions-${esc(f.name)}"><b>${esc(f.name)}</b></a></td><td>${esc(f.condition)}${f.sample?`<small>sample ${esc(f.sample)}${f.position?`, ${esc(f.position)}`:''}</small>`:''}</td>
         <td class="r num">${f.used}${f.retakes?`<small data-tip="${esc(f.retake_notes.join('. '))}. The older capture is kept but not used.">+${plural(f.retakes,'retake')}</small>`:''}</td><td class="r num">${f.cuts}</td>
@@ -172,6 +179,7 @@ const views={
   positions(name){
     const f=row(name);if(!f)return views.folders();const d=D[name];
     if(!d)return folderNav('positions',name)+loadingMsg(name);
+    if(RO())return folderNav('positions',name)+`<h1 class="say"><span>${esc(name)}</span>Positions need the scans.</h1>${roNote('the positions diagram')}<p><a href="#images-${esc(name)}">Look at the images and counts</a></p>`;
     const cuts=[...new Set(d.captures.map(c=>c.cut))].sort();
     return `${folderNav('positions',name)}<h1 class="say"><span>Is the tube center on the left of every scan?</span>${esc(name)}: ${plural(cuts.length,'cut')} of 4 scans${f.retakes?`, ${plural(f.retakes,'retake')} not used`:''}.</h1>
     <p class="lede">Each scan is turned by a multiple of 90° so the tube center is on the left and the outer layer on the right. The turn comes from where the microscope stage was for each scan, compared with the middle of its cut. Look at the brightfield: the center side should be on the left in all of them.</p>
@@ -224,7 +232,7 @@ const views={
       const saved=f.saved==='saved',where=saved?name:d.rel;
       return `${folderNav('files',name)}<h1 class="say"><span>${esc(name)}</span>${saved?`Saved: ${plural(d.files.length,'file')}, ready for plotting.`:f.saved==='unsaved'?'Changes not saved yet.':'Not saved yet.'}</h1>
       ${saved?'':`<p class="lede">Saving copies these ${plural(d.files.length,'file')} into <code>${esc(S.config.output)}/${esc(name)}</code>${f.saved==='unsaved'?', replacing the earlier save':''}. Until then they are a working copy that the plots don't use.${f.adjusted?` ${plural(f.adjusted,'capture')} with adjusted brightness and contrast.`:''}</p>`}
-      <div class="actions">${saved?'':`<button class="btn" data-store="${esc(name)}">Save ${esc(name)}</button>`}<button class="btn quiet" data-reveal="${esc(where)}">Show in ${S.platform==='Darwin'?'Finder':'folder'}</button><button class="text" data-reveal="${esc(where)}/summary.csv">Show summary.csv</button></div>
+      <div class="actions">${saved||RO()?'':`<button class="btn" data-store="${esc(name)}">Save ${esc(name)}</button>`}<button class="btn quiet" data-reveal="${esc(where)}">Show in ${S.platform==='Darwin'?'Finder':'folder'}</button><button class="text" data-reveal="${esc(where)}/summary.csv">Show summary.csv</button></div>
       <div class="two part" style="margin-top:28px"><div class="facts"><div><h3>When</h3><dl><dt>Processed</dt><dd>${esc(day(ri.finished))}${ri.edited?`, adjusted ${esc(day(ri.edited))}`:''}</dd><dt>Positions checked</dt><dd>${f.checks.positions?(f.checked_at?.positions?esc(day(f.checked_at.positions)):'yes, time not recorded'):'not yet'}</dd><dt>Images checked</dt><dd>${f.checks.images?(f.checked_at?.images?esc(day(f.checked_at.images)):'yes, time not recorded'):'not yet'}</dd><dt>Saved</dt><dd>${saved?(ri.saved?esc(day(ri.saved)):'yes'):'not yet'}</dd></dl></div><div><h3>Settings</h3><dl><dt>Engine</dt><dd>${ri.settings.engine==='imagej'?'Fiji':'Python'}</dd><dt>Smallest particle</dt><dd>${ri.settings.min_size||'any'}${ri.settings.min_size?' px':''}</dd><dt>Green display</dt><dd>${ri.settings.display.FITC.join(' to ')}</dd><dt>Red display</dt><dd>${ri.settings.display.TRITC.join(' to ')}</dd></dl></div><div><h3>Versions</h3><dl>${Object.entries(ri.versions).map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl></div></div>
       <div class="facts"><div><h3>What's in it</h3><dl><dt>summary.csv</dt><dd>one row per capture: layout, live and dead area, colony counts, quality</dd><dt>area_profile.csv</dt><dd>live and dead pixels in 16 bands from the tube-center side to the outer side</dd><dt>particles/</dt><dd>one CSV per capture and channel, Fiji's columns</dd><dt>images/</dt><dd>composite, channels, brightfield, outlines</dd><dt>raw_oriented/</dt><dd>16-bit TIFFs, turned, to reopen in Fiji</dd><dt>run_info.json</dt><dd>settings, versions and input files</dd></dl></div>${ri.warnings.length?`<div><h3>Notes from processing</h3><ul class="small">${ri.warnings.map(w=>`<li>${esc(w)}</li>`).join('')}</ul></div>`:''}</div></div>
       <section class="part"><h2>Files</h2>${Object.entries(g).map(([k,a])=>`<details ${k===''?'open':''}><summary class="small" style="cursor:pointer;padding:6px 0">${k?esc(k)+'/':'This folder'} (${a.length})</summary><div class="tree">${a.map(p=>/\.(png|jpg)$/.test(p)?`<div><a href="/rev/${enc(name)}/${enc(p)}" target="_blank">${esc(k?p.slice(k.length+1):p)}</a></div>`:`<div><button class="text" style="color:inherit" data-reveal="${esc(where)}/${esc(p)}">${esc(k?p.slice(k.length+1):p)}</button></div>`).join('')}</div></details>`).join('')}</section>`;
@@ -232,7 +240,7 @@ const views={
     const c=S.config,saved=F.filter(f=>f.saved==='saved'&&f.status==='done'),ready=F.filter(f=>f.status==='done'&&f.saved!=='saved'),unchecked=ready.filter(f=>!f.checks.images).length;
     return `<div class="bar"><span>Step 4</span></div><h1 class="say"><span>Save the results</span>${saved.length} of ${plural(F.length,'folder')} saved.</h1>
     <p class="lede">Processing and your adjustments stay in a working copy until you save. Saving copies a folder into <code>${esc(c.output)}</code>, one subfolder per scan folder, and updates <code>experiment_summary.csv</code>. Plots use saved folders only.</p>
-    <div class="actions">${ready.length?`<button class="btn" data-store="*">Save ${plural(ready.length,'folder')}</button>`:''}<button class="btn quiet" data-reveal="">Show in ${S.platform==='Darwin'?'Finder':'folder'}</button>${saved.length?'<button class="text" data-reveal="experiment_summary.csv">Show experiment_summary.csv</button>':''}</div>
+    <div class="actions">${ready.length&&!RO()?`<button class="btn" data-store="*">Save ${plural(ready.length,'folder')}</button>`:''}<button class="btn quiet" data-reveal="">Show in ${S.platform==='Darwin'?'Finder':'folder'}</button>${saved.length?'<button class="text" data-reveal="experiment_summary.csv">Show experiment_summary.csv</button>':''}</div>
     ${unchecked?`<p class="small warn" style="margin-top:10px">${plural(unchecked,'folder')} of these ${unchecked===1?'is':'are'} not checked on step 3 yet.</p>`:''}
     <div class="scroll part" style="margin-top:20px"><table><thead><tr><th>Folder</th><th>Processing</th><th>Positions</th><th>Images and counts</th><th>Adjusted</th><th>Saved</th></tr></thead><tbody>${F.map(f=>`<tr class="go" data-open="files-${esc(f.name)}"><td><b>${esc(f.name)}</b></td><td>${statusText(f)}</td>${['positions','images'].map(s=>`<td><span class="st">${icon(state(s,f))}${{done:'Checked',live:'Not checked',fix:'Look again',ahead:'–'}[state(s,f)]}</span>${state(s,f)==='done'&&f.checked_at?.[s]?`<small>${esc(day(f.checked_at[s]))}</small>`:''}</td>`).join('')}<td class="num small">${f.adjusted?plural(f.adjusted,'capture'):'–'}</td><td>${savedText(f)}</td></tr>`).join('')}</tbody></table></div>`;
   },
@@ -306,7 +314,7 @@ const LOADERR={};
 const loadingMsg=name=>LOADERR[name]?`<p class="warn">Couldn't load ${esc(name)}: ${esc(LOADERR[name])}</p><div class="actions"><button class="btn quiet" data-reload="${esc(name)}">Try again</button></div>`:'<p class="soft">Loading…</p>';
 async function load(name,quietly){if(loading[name])return;loading[name]=1;try{D[name]=await api('/api/folder/'+encodeURIComponent(name));delete LOADERR[name];if(!quietly||route()[1].split('/')[0]===name)draw()}catch(e){LOADERR[name]=e.message;if(!quietly||route()[1].split('/')[0]===name)draw()}finally{delete loading[name]}}
 async function refresh(){
-  try{S=await api('/api/state');job=S.job;F=S.config.input?await api('/api/folders'):[];D={};sel=new Set([...sel].filter(n=>row(n)));draw()}
+  try{S=await api('/api/state');job=S.job;F=S.config.input||S.config.output?await api('/api/folders'):[];D={};sel=new Set([...sel].filter(n=>row(n)));draw()}
   catch(e){main.innerHTML=`<h1 class="say">The app isn't answering <span>${esc(e.message)} Start it again with Start.command, then reload this page.</span></h1>`}
 }
 // while processing: poll; reload folder rows whenever a folder finishes
@@ -369,13 +377,14 @@ const unseen=name=>{const f=row(name),d=D[name];if(!f||!d?.summary)return [];con
 function capDots(name,s,file){const v=new Set(row(name)?.seen||[]),u=s.filter(r=>r.use),k=u.filter(r=>v.has(r.file)).length;
   const dots=s.map(r=>`<button class="cd${r.use?'':' off'}${v.has(r.file)?' seen':''}${r.file===file?' now':''}" data-open="images-${esc(name)}/${esc(r.file)}" aria-label="${esc(r.file)}${r.use?(v.has(r.file)?', looked at':', not looked at yet'):', retake, not used'}" data-tip="${esc(r.file)}${r.use?'':' (retake, not used)'}"></button>`).join('');
   return `<div class="cdots">${dots}<span class="small soft">${k===u.length?`All ${u.length} looked at`:`${k} of ${u.length} looked at, ${u.length-k} to go`}</span></div>`}
-function watchSeen(name,file){clearTimeout(seenTimer);if((row(name)?.seen||[]).includes(file))return;
+function watchSeen(name,file){clearTimeout(seenTimer);if(RO())return;if((row(name)?.seen||[]).includes(file))return;
   seenTimer=setTimeout(async()=>{const [v,arg]=route();if(v!=='images'||arg.split('/')[0]!==name)return;const cur=(arg.split('/')[1]||D[name]?.summary?.[0]?.file);if(cur!==file)return;
     try{const r=await api('/api/seen',{folder:name,file});const f=row(name);if(f)f.seen=r.seen;
       const el=document.querySelector('.cdots');if(el&&D[name]?.summary)el.outerHTML=capDots(name,D[name].summary,file)}catch(e){}},1000)}
 async function checkAndNext(){
   const [v,arg]=route(),name=arg.split('/')[0],f=row(name);if(!['positions','images'].includes(v)||!f)return;
   if(v!=='positions'&&f.status==='new')return say('Process this folder first');
+  if(RO())return say("Results only: marks can't be changed",4000);
   const left=v==='images'?unseen(name).length:0;
   let noted=false;
   try{if(!f.checks[v]){F[F.findIndex(x=>x.name===name)]=await api('/api/check',{folder:name,step:v,on:true});noted=left>0;say(left?`${name}: checked. ${left} ${left===1?'capture':'captures'} not looked at yet`:`${name}: checked`,left?5000:undefined)}

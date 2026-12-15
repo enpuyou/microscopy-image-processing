@@ -65,6 +65,17 @@ Tips:
   newer one is used. Anything that doesn't fit is flagged on step 1 and 2 instead of guessed.
 - Channels: FITC = green (all stained), TRITC = red (dead), TD = brightfield.
 
+### Sharing results with a colleague
+
+Send the whole results folder; it holds the results, settings, checks, adjustments, plot choices and saved plots.
+
+- **With the scans too:** they choose both folders on step 1 and everything is as you left it. Scans are recognised
+  by file names and sizes, so a download or zip that resets file dates doesn't count as a change. If their scans
+  sit at another path, choose "Use it anyway" when the app says the results belong to another scan folder.
+- **Results only:** they choose only the results folder (leave the scan folder empty). The app shows the folders,
+  images, counts, results and plots, read-only. Processing, positions, brightness and contrast, checks and saving
+  need the scans.
+
 ### If something goes wrong
 
 - **The page doesn't open:** open http://127.0.0.1:8765 yourself. If the window says the port is in use, the app
@@ -73,6 +84,8 @@ Tips:
 - **A folder shows a problem (orange):** open it on step 1 or 2; the message says what didn't fit (for example a
   missing scan). Its other results are still made.
 - **It says it needs uv:** see Install above.
+- **"Results folder not found":** it was moved or renamed. Choose it again on step 1.
+- **"Scans not found":** the drive with the scans isn't connected. Connect it, or choose the scan folder again.
 
 ## Command line
 

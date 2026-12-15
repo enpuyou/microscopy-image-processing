@@ -167,6 +167,15 @@ Automates the lab's manual Fiji processing of Nikon confocal `.nd2` scans (tube 
   - Rejected: Dated subfolders per save: harder to find the latest figure.
 - **Result:** Tested on a test copy: named save with PNG+PDF+panels wrote 9 files; renaming a condition showed 'Changed since it was saved'; delete moved files to the Trash; Open restored the plot; step 4 showed the images-checked time.
 
+### 2026-12-14 · Shared results: copied scans count, results-only mode
+- **Asked:** Make a results folder usable on a colleague's laptop, with or without the scans.
+- **Decision:** Compare scans by file names and sizes only; open a results folder with no scans read-only.
+  - Why: Downloads and zips reset modification times, which made copied scans look changed; colleagues often get only results.
+  - Rejected: Keeping modification times in the comparison (false 'changed' after any copy); a separate viewer app (duplicates the UI).
+- **Problem:** Results-only capture rows had empty cells, so the folder detail crashed (NaN to int).
+- **Fix:** Fill empty layout cells with defaults.
+- **Result:** Tested: dates reset still Done with marks kept, older marks still count, a missing scan is still caught; results-only shows images, counts and plots and refuses process/check/save. Step 1 also says when the results or scan folder isn't found.
+
 ## Known issues
 - [ ] JZ2_019 can't be processed: no red (TRITC) channel, 5 captures in a line instead of 4 per cut, and names like FI_D3_r1 aren't split into condition and replicate. Waiting on how the line is laid out.
 - [x] Results folder isn't tied to its scan folder: changing only the scan folder can mix experiments or replace results with the same folder names.
