@@ -35,6 +35,7 @@ WEB = os.path.join(HERE, "web")
 CONFIG = os.environ.get("CELLPIPE_CONFIG") or os.path.join(HERE, "app_config.json")   # last folders used on this computer
 EXP_SETTINGS = "cellpipe_settings.json"            # per experiment, in its output folder
 CHECKS = "cellpipe_checks.json"                    # which steps a person has looked at, per folder
+SOURCE = "cellpipe_source.json"                    # which scan folder a results folder belongs to
 FIGURE = "cellpipe_figure.json"                    # plot names, order, left-out folders and captures, labels
 ADJUST = "cellpipe_adjustments.json"               # per-capture display ranges, per folder
 WORK = ".cellpipe_work"                            # working copies, inside the output folder
@@ -69,6 +70,36 @@ def exp_settings():
         return pipeline.settings_with_defaults(json.load(open(os.path.join(config["output"], EXP_SETTINGS))))
     except (OSError, ValueError, TypeError):
         return pipeline.settings_with_defaults()
+
+
+def results_owner(out):
+    """The scan folder a results folder belongs to: from cellpipe_source.json, or else (results made
+    before that file existed) from where its processed folders came from. None if it has no results."""
+    try:
+        return json.load(open(os.path.join(out, SOURCE)))["input"]
+    except (OSError, ValueError, TypeError, KeyError):
+        pass
+    import glob
+    for ri in glob.glob(os.path.join(out, "*", "run_info.json")) + glob.glob(os.path.join(out, WORK, "*", "run_info.json")):
+        try:
+            src = json.load(open(ri)).get("source")
+        except (OSError, ValueError):
+            continue
+        if src:
+            return os.path.dirname(src.rstrip("/"))
+    return None
+
+
+def same_folder(a, b):
+    return os.path.realpath(os.path.expanduser(a)).rstrip("/") == os.path.realpath(os.path.expanduser(b)).rstrip("/")
+
+
+def claim_results():
+    """Note in the results folder which scan folder it is for."""
+    if config["input"] and config["output"]:
+        os.makedirs(config["output"], exist_ok=True)
+        with open(os.path.join(config["output"], SOURCE), "w") as fh:
+            json.dump({"input": config["input"], "name": os.path.basename(config["input"])}, fh, indent=2)
 
 
 def load_figure():
@@ -491,6 +522,10 @@ class Handler(BaseHTTPRequestHandler):
                     return self.fail(400, "The output folder can't be inside the input folder. Choose a separate folder.")
                 if inp and out and inside(inp, out):
                     return self.fail(400, "The input folder can't be inside the output folder.")
+                owner = results_owner(out) if inp and out and os.path.isdir(out) else None
+                if owner and not same_folder(owner, inp) and not b.get("force"):
+                    return self.send(409, {"error": f"This results folder has results from another scan folder: {owner}",
+                                           "owner": owner})
                 with lock:
                     if job["running"]:
                         return self.fail(409, "Wait for processing to finish before changing folders.")
@@ -499,6 +534,8 @@ class Handler(BaseHTTPRequestHandler):
                         config["recent"] = ([dict(input=inp, output=out)] +
                                             [r for r in config["recent"] if r["input"] != inp])[:6]
                     save_config()
+                    if inp and out and os.path.isdir(out):
+                        claim_results()
                 return self.send(200, config)
             if p == "/api/settings":
                 if not config["output"]:
@@ -516,6 +553,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not config["output"]:
                     return self.fail(400, "Choose an output folder first.")
                 names = [n for n in b.get("folders", []) if n in scan_folders()]
+                claim_results()
                 with lock:
                     job["queue"] += [n for n in names if n not in job["queue"] and n != job["current"]]
                     if not job["running"] and job["queue"]:

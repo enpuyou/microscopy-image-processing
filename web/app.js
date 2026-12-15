@@ -4,7 +4,7 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const plural=(n,w,ws)=>`${n} ${n===1?w:ws||w+'s'}`;
 let quiet;const say=(t,ms=2600)=>{clearTimeout(quiet);$('#say').textContent=t;if(ms)quiet=setTimeout(()=>{$('#say').textContent=''},ms)};
 const enc=p=>p.split('/').map(encodeURIComponent).join('/');
-const api=async(u,body)=>{const r=await fetch(u,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const j=await r.json().catch(()=>({error:'No answer from the app. Is it still running?'}));if(!r.ok)throw new Error(j.error||r.statusText);return j};
+const api=async(u,body)=>{const r=await fetch(u,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const j=await r.json().catch(()=>({error:'No answer from the app. Is it still running?'}));if(!r.ok)throw Object.assign(new Error(j.error||r.statusText),{status:r.status,data:j});return j};
 const day=t=>t?new Date(t).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'';
 
 const ICON={done:'<circle cx="8" cy="8" r="7" fill="currentColor"/><path d="M4.8 8.2l2.2 2.2 4.2-4.6" fill="none" stroke="var(--bg)" stroke-width="1.6"/>',live:'<circle cx="8" cy="8" r="6.2" fill="none" stroke="var(--live)" stroke-width="1.6"/><path d="M8 4.4a3.6 3.6 0 0 1 0 7.2z" fill="var(--live)"/>',fix:'<circle cx="8" cy="8" r="7" fill="var(--bad)"/><path d="M8 4.2v4.6M8 10.6v1.4" stroke="var(--bg)" stroke-width="1.7"/>',ahead:'<circle cx="8" cy="8" r="6.2" fill="none" stroke="var(--edge)" stroke-width="1.6"/>'};
@@ -320,10 +320,18 @@ async function browse(target,path){
   dlg.onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.go)browse(target,b.dataset.go);else if(b.dataset.use){$('#'+target).value=b.dataset.use;dlg.close();setPaths()}else if('close' in b.dataset)dlg.close()};
   if(!dlg.open)dlg.showModal();
 }
-async function setPaths(){
-  const input=$('#in').value.trim();let output=$('#out').value.trim();
-  if(input&&!output){output=S.results_home+'/'+input.replace(/\/+$/,'').split('/').pop();$('#out').value=output;say('Results will go to your Documents folder. Change it if you like.',5000)}
-  try{await api('/api/config',{input,output});sel.clear();main.innerHTML='<p class="say">Reading the scan folders…</p>';await refresh()}catch(e){say(e.message,7000)}
+// A new scan folder with the results folder left as it was gets its own results folder: the one it
+// used last time, or a new one in Documents. The app asks before using results from another scan folder.
+async function setPaths(force){
+  const input=$('#in').value.trim().replace(/\/+$/,'');let output=$('#out').value.trim();const was=S.config;
+  if(input&&input!==was.input&&(!output||output===was.output)){const last=(was.recent||[]).find(r=>r.input===input&&r.output);
+    output=last?last.output:S.results_home+'/'+input.split('/').pop();$('#out').value=output;
+    say(last?'Using the results folder this scan folder had last time.':'Results for this scan folder will go to a new folder in Documents. Change it if you like.',6000)}
+  try{await api('/api/config',{input,output,force:!!force});sel.clear();main.innerHTML='<p class="say">Reading the scan folders…</p>';await refresh()}
+  catch(e){if(e.status===409&&e.data?.owner){
+      if(confirm(`This results folder already has results from another scan folder:\n${e.data.owner}\n\nUsing it for ${input} mixes the two experiments in the plots and the summary, and folders with the same names (like A3_P1) would have their results replaced when you process and save them.\n\nUse this results folder anyway?`))return setPaths(true);
+      $('#in').value=was.input;$('#out').value=was.output;say('Kept your folders as they were. Choose another results folder.',7000);return}
+    say(e.message,7000)}
 }
 
 // ---------- events

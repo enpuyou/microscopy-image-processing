@@ -147,8 +147,15 @@ Automates the lab's manual Fiji processing of Nikon confocal `.nd2` scans (tube 
   - Rejected: Redrawing in the browser with Plotly or Vega: smoother, but two versions of every plot that can drift apart.
 - **Result:** Tested on a 6-folder test copy: rename, reorder, hide a folder, leave out a capture from step 3, title, fixed axis, panel height, hover tip, click to step 3, and saving with a left-out CSV and PDF all work. Colours follow the condition, so hiding or reordering doesn't repaint.
 
+### 2026-12-14 · Results folder tied to its scan folder
+- **Asked:** Make sure switching to another experiment can't mix results or overwrite them.
+- **Decision:** Each results folder records its scan folder in cellpipe_source.json; older results folders are recognised from the source path in their run_info.json. Choosing another scan folder with the results folder unchanged switches to that scan folder's last results folder, or a new one in Documents. Using a results folder that belongs to another scan folder needs a confirmation.
+  - Why: Folder names like A3_P1 repeat between experiments, so a shared results folder would mix plots and replace results on save.
+  - Rejected: Refusing outright: a scan folder that was moved or copied to another drive has a new path but is the same experiment.
+- **Result:** Tested: a different scan folder gets a 409 and a confirmation; declining restores the fields; accepting records the new owner; the reverse direction is caught too.
+
 ## Known issues
-- [ ] Results folder isn't tied to its scan folder: changing only the scan folder can mix experiments or replace results with the same folder names.
+- [x] Results folder isn't tied to its scan folder: changing only the scan folder can mix experiments or replace results with the same folder names.
 - [x] Build per-capture brightness/contrast with staged output saved at step 4
 - [ ] 16-bit threshold option and min-size comparison
 - [ ] Overrides in the app (rotation, exclude capture)

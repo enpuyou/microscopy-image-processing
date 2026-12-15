@@ -47,6 +47,12 @@ Tips:
 - Settings (smallest particle size, standard brightness/contrast) are saved in the results folder, so everyone who
   opens that results folder uses the same ones. Leave the engine on **Python**.
 - If you change a setting, folders processed before show "Settings changed": process them again, check, and save.
+- **One results folder per experiment.** Everything the app knows (what's processed, saved, checked, settings,
+  plot choices) lives in the results folder, so choosing an old one picks up where you left off. When you choose
+  another scan folder and leave the results folder as it was, the app switches to that scan folder's own results
+  folder: the one it used last time (from *Recent*), or a new one in Documents. If you point a scan folder at a
+  results folder that holds another experiment's results, it asks first, because the two would be mixed and folders
+  with the same names would be replaced. The results folder records its scan folder in `cellpipe_source.json`.
 
 ### Folder names and layout it expects
 
