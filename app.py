@@ -14,6 +14,7 @@ import json
 import mimetypes
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -137,7 +138,11 @@ def clean_figure(b):
             for k in ("names", "leave_out", "labels", "titles") if isinstance(b.get(k) or {}, dict)}
     lists = {k: [v for v in (b.get(k) or []) if t(v)][:2000]
              for k in ("order", "hide", "hide_conditions") if isinstance(b.get(k) or [], list)}
-    return {k: v for k, v in {**maps, **lists}.items() if v}
+    cols = b.get("colors") if isinstance(b.get("colors"), dict) else {}
+    cols = {c: {ch: h.lower() for ch, h in v.items() if ch in ("live", "dead") and isinstance(h, str)
+                and re.fullmatch(r"#[0-9a-fA-F]{6}", h)} for c, v in cols.items() if t(c) and isinstance(v, dict)}
+    cols = {"colors": {c: v for c, v in cols.items() if v}}
+    return {k: v for k, v in {**maps, **lists, **cols}.items() if v}
 
 
 def save_exp_settings(s):

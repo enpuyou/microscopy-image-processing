@@ -44,13 +44,13 @@ LINESTYLES = ["-", "--", ":", "-."]
 # way (labels used, hover marks). One drawing at a time: pyplot isn't thread-safe.
 _lock = threading.RLock()
 CTX = {}
-FIGURE_KEYS = ("names", "order", "hide", "hide_conditions", "leave_out", "labels", "titles")
+FIGURE_KEYS = ("names", "order", "hide", "hide_conditions", "leave_out", "labels", "titles", "colors")
 
 
 def _start(p, fig_settings, stem):
     f = fig_settings or {}
     CTX.clear()
-    CTX.update({k: f.get(k) or ({} if k in ("names", "leave_out", "labels", "titles") else []) for k in FIGURE_KEYS})
+    CTX.update({k: f.get(k) or ({} if k in ("names", "leave_out", "labels", "titles", "colors") else []) for k in FIGURE_KEYS})
     CTX.update(p=p, stem=stem, used_labels=[], marks=[], left_out=[], all=[])
 
 
@@ -170,10 +170,12 @@ def _note(fig, text, y):
              transform=fig.transFigure, va="top")
 
 
-def cond_color(i, chan="live"):
-    """Condition i's colour for live (teal) or dead (rose); past four the colours repeat."""
+def cond_color(c, chan="live"):
+    """Condition c's colour for live or dead: the one chosen for it, else the standard olive or
+    rose shade for its place (past four conditions the shades repeat)."""
+    own = ((CTX.get("colors") or {}).get(c) or {}).get(chan)
     shades = DEAD_SHADES if chan == "dead" else LIVE_SHADES
-    return shades[i % len(shades)]
+    return own or shades[cidx(c) % len(shades)]
 
 
 def chan_of(measure):
@@ -330,7 +332,7 @@ def compare(rows, measures="area", unit="sample", split=False, style="dots", pan
     for pi, (ax, m) in enumerate(zip(axes[0], ms)):
         title, _, _ = MEASURES[m]
         for xi, k in zip(x, groups):
-            color = cond_color(cidx(k if isinstance(k, str) else k[0]), chan_of(m))
+            color = cond_color(k if isinstance(k, str) else k[0], chan_of(m))
             sub = pick(rep, k).dropna(subset=[m])
             v = sub[m].to_numpy()
             mean, sd = _stats(v)
@@ -382,7 +384,7 @@ def paired(rows, measures="area", unit="sample", split=False):
             sub = pick(rep, k).dropna(subset=[m])
             v = sub[m].to_numpy()
             mean, sd = _stats(v)
-            b = ax.bar(xi + off, mean, width=bw, color=cond_color(cidx(c), chan), edgecolor=INK, linewidth=1.5,
+            b = ax.bar(xi + off, mean, width=bw, color=cond_color(c, chan), edgecolor=INK, linewidth=1.5,
                        zorder=1)
             leg.setdefault((c, j), b.patches[0])
             mark(b.patches[0], "bar", _bar_tip(f"{_gname(k, split)} {name}", L(MEASURES[m][0]), mean, sd, len(v)))
@@ -460,7 +462,7 @@ def profile(out_root, rows, bands=8, units="um", unit="sample", panels=None):
             i = cidx(c)
             g = rep[rep["condition"] == c].groupby("band")[chan]
             mean, sd, n = g.mean().to_numpy(), g.std(ddof=1).fillna(0).to_numpy(), int(g.size().iloc[0])
-            col = cond_color(i, chan)
+            col = cond_color(c, chan)
             ls = LINESTYLES[(i // len(CONDITION_COLORS)) % len(LINESTYLES)]  # only past 4 conditions
             ax.fill_between(centers, np.maximum(mean - sd, 0), mean + sd, color=col, alpha=0.15, lw=0)
             ax.plot(centers, mean, ls=ls, color=col, label=f"{nm(c)} (n={n})", zorder=2)
@@ -513,9 +515,9 @@ def scatter(out_root, rows, by="condition", folder=None, units="px", fixed=True,
     side = {}   # legend beside the panels: one for the whole figure
     for ax, k in zip(axes.flat, keys):
         d = cells[cells["condition" if by == "condition" else "file"] == k]
-        ci = cidx(k if by == "condition" else d["condition"].iloc[0]) if len(d) else 0
+        cond = k if by == "condition" else rows["condition"].iloc[0]
         for chan in ("live", "dead"):
-            col = cond_color(ci, chan)
+            col = cond_color(cond, chan)
             e = d[d["channel"] == chan]
             ax.scatter(e["x"], e["a"], s=14, marker="o", color=col, alpha=1, linewidth=0,
                        label="Green (all stained)" if chan == "live" else "Red (dead)",
@@ -606,6 +608,7 @@ def make(out_root, p, only=None, panels=None, fig_settings=None):
     _title(fig)
     return fig, t, {"folders": done, "data": _data_sig(out_root, done), "n_captures": len(rows), "hidden": CTX.get("hidden", []),
                     "labels": list(CTX["used_labels"]), "marks": list(CTX["marks"]),
+                    "colors": {c: {ch: cond_color(c, ch) for ch in ("live", "dead")} for c in CTX["all"]},
                     "left_out": [list(x) for x in CTX["left_out"]]}
 
 

@@ -204,6 +204,13 @@ Automates the lab's manual Fiji processing of Nikon confocal `.nd2` scans (tube 
   - Rejected: updating at every start (could change the app mid-experiment); downloading only changed files (the whole app is about 195 KB)
 - **Result:** tested on an installed copy: a good update, a damaged download and a version that doesn't start; not tried on Windows; 43 tests
 
+### 2026-12-15 · Plot colors per condition
+- **Asked:** let the user change the plot colors
+- **Decision:** one live and one dead color per condition, kept with the experiment's figure settings
+  - Why: a condition keeps its color in every plot
+  - Rejected: colors per plot, which lets figures of one experiment disagree
+- **Result:** works in all plot types, with a reset to the lab colors; 46 tests
+
 ## Known issues
 - [ ] JZ2_019 can't be processed: no red (TRITC) channel, 5 captures in a line instead of 4 per cut, and names like FI_D3_r1 aren't split into condition and replicate. Waiting on how the line is laid out.
 - [x] Results folder isn't tied to its scan folder: changing only the scan folder can mix experiments or replace results with the same folder names.

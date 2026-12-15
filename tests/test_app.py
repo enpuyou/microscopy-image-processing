@@ -126,6 +126,20 @@ def test_legend_on_the_side_widens_the_figure(app, opts):
     assert width(**opts, legend="side") > width(**opts) + 20
 
 
+@pytest.mark.parametrize("opts", [dict(kind="compare", style="bars"), dict(kind="compare", style="paired"),
+                                  dict(kind="profile")], ids=["bars", "paired", "profile"])
+def test_chosen_colors_are_used_and_can_be_reset(app, opts):
+    standard = app.plot(**opts)
+    f = app.post("/api/figure", colors={"A": {"live": "#123ABC", "dead": "red"}})
+    assert f == {"colors": {"A": {"live": "#123abc"}}}          # anything but a #rrggbb color is dropped
+    r = app.plot(**opts)
+    assert r["colors"]["A"] == {"live": "#123abc", "dead": standard["colors"]["A"]["dead"]}
+    assert "#123abc" in r["svg"] and "#123abc" not in standard["svg"]
+    assert r["table"] == standard["table"]                       # colors never change the numbers
+    app.post("/api/figure")
+    assert app.plot(**opts)["colors"] == standard["colors"]
+
+
 def test_save_plot_in_chosen_formats(app):
     opts = dict(kind="compare")
     assert not (app.plot(**opts)["saved_as"] or {}).get("saved")

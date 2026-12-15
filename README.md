@@ -233,7 +233,7 @@ The first sets the version, runs the tests and builds the files in `dist/`; the 
   figures (A → Control) and sets their order. To leave out one capture, open it on step 3 and choose *Leave this
   capture out of the plots*, with a reason if you like. *Labels and title* lists each label by where it sits (Y axis of
   each panel, X axis) next to its standard text: type your own text to change it in every plot that has it, or give
-  the current plot a title. *Axes, legend, size and text* sets the y axis (start at 0, fit, a fixed range
+  the current plot a title. *Colors* sets the live and dead color of each condition. *Axes, legend, size and text* sets the y axis (start at 0, fit, a fixed range
   or log), where the legend goes (in a row on top, or in a column on the side; the panels keep their size), the panel
   size and the text size. All of these only change the plots, never the results. They are kept in
   `cellpipe_figure.json` in the results folder. Saved plots list what was left out (in the note under the figure and
@@ -244,7 +244,7 @@ The first sets the version, runs the tests and builds the files in `dist/`; the 
   screen is saved, or has changed since (new data, names, labels or axes). *Saved plots* at the bottom lists every
   saved plot with a preview: *Open* brings back its settings, *Delete* moves its files to the Trash. What each plot
   is (its options, names and data) is kept in `plots/.cellpipe/`.
-- Style follows the lab's `research_publication.mplstyle`: full black box, no grid, black outward ticks on the left and bottom, outlined bars, black capped error bars. Colours: olive for live, rose for dead; dark for condition A (`#545A1F`, `#A83A55`), light for B (`#BCC282`, `#ECB0BC`), then `#888E50`/`#CA7588` and `#DFE2C0`/`#F6D8DE` for a third and fourth. Panels are 4.6 × 4.8 in.
+- Style follows the lab's `research_publication.mplstyle`: full black box, no grid, black outward ticks on the left and bottom, outlined bars, black capped error bars. Colours: olive for live, rose for dead; dark for condition A (`#545A1F`, `#A83A55`), light for B (`#BCC282`, `#ECB0BC`), then `#888E50`/`#CA7588` and `#DFE2C0`/`#F6D8DE` for a third and fourth. Change them per condition under *Colors* in the plot options. Panels are 4.6 × 4.8 in.
 
 ## Possible next steps
 

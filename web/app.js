@@ -502,6 +502,13 @@ function figPanels(done,r,seg){
     ${rows.map(u=>lrow(esc(u.where),esc(u.text),`<input data-fg="label" data-t="${esc(u.text)}" value="${esc(L[u.text]||'')}" placeholder="Keep the standard text" aria-label="${esc(u.where)}: your text">`)).join('')}
     </tbody></table>
     <p class="small soft" style="margin:10px 0 0">A changed label is used in every plot that has it. The title is for this plot only.</p></details>`;
+  // one live and one dead color per condition, the same in every plot
+  const C=f.colors||{},eff=r&&!r.error?r.colors||{}:{},swatch=(c,ch,t)=>`<input type="color" data-fg="color" data-c="${esc(c)}" data-ch="${ch}" value="${esc((C[c]||{})[ch]||eff[c]?.[ch]||'#888888')}" aria-label="${t} color for ${esc(names[c]||c)}">`;
+  const colp=`<details class="fgp" data-k="colors" ${plotRes?'':'inert'} ${openP('colors')?'open':''}><summary>Colors</summary>
+    <table class="fgt"><thead><tr><th>Condition</th><th>Live, green</th><th>Dead, red</th><th></th></tr></thead><tbody>
+    ${conds.filter(c=>!hideC.has(c)).map(c=>`<tr><td><b>${esc(names[c]||c)}</b></td><td>${swatch(c,'live','Live')}</td><td>${swatch(c,'dead','Dead')}</td><td>${C[c]?`<button class="text" data-fg="color-reset" data-c="${esc(c)}">Standard colors</button>`:''}</td></tr>`).join('')}
+    </tbody></table>
+    <p class="small soft" style="margin:10px 0 0">Used in every plot of this experiment. Plots you've already saved keep their colors until you save them again.</p></details>`;
   const num=(k,l,ph,st)=>`<label class="f">${l}<input type="number" data-pp="${k}" value="${esc(P[k])}" placeholder="${ph}" step="${st}" min="0" style="width:96px"></label>`;
   const ax=`<details class="fgp" data-k="axes" ${openP('axes')?'open':''}><summary>Axes, legend, size and text</summary><div class="pctl" style="margin-top:12px">
     ${P.kind!=='scatter'?seg('ymode',[['zero','Start at 0'],['fit','Fit to the data'],['fixed','Fixed range'],['log','Log']],'Y axis'):''}
@@ -511,9 +518,9 @@ function figPanels(done,r,seg){
     <p class="small soft" style="margin:10px 0 0">${P.kind==='scatter'?'This plot sets its own axes (above). ':'A fixed range is the same for every panel, so figures can share a scale. '}Empty fields use the lab style: 4.6 × 4.8 in panels, 14 pt text.</p></details>`;
   // all three sit behind one button; what's been changed shows next to it, so nothing is hidden silently
   const nLo=hide.size+hideC.size+Object.keys(lo).length,changed=[nLo?`${nLo} left out`:'',Object.keys(names).length||(f.order||[]).length?'conditions renamed or reordered':'',
-    Object.keys(L).length?plural(Object.keys(L).length,'label')+' changed':'',T[r?.stem]?'title':'',P.kind!=='scatter'&&P.ymode!=='zero'?{fit:'y axis fit to the data',fixed:'fixed y axis',log:'log y axis'}[P.ymode]:'',
+    Object.keys(L).length?plural(Object.keys(L).length,'label')+' changed':'',T[r?.stem]?'title':'',Object.keys(C).length?'colors':'',P.kind!=='scatter'&&P.ymode!=='zero'?{fit:'y axis fit to the data',fixed:'fixed y axis',log:'log y axis'}[P.ymode]:'',
     r?.opts?.legend?`legend ${r.opts.legend==='top'?'on top':'on the side'}`:'',P.w||P.h||P.font?'custom size':''].filter(Boolean),on=openP('all');
-  return `<div class="fgbar"><button class="text" data-fgall aria-expanded="${on}">${on?'Hide plot options':'Plot options'}</button>${changed.length?`<span class="small soft">${esc(changed.join(', '))}</span>`:''}</div>${on?`<div class="fgps">${what}${lab}${ax}</div>`:''}`}
+  return `<div class="fgbar"><button class="text" data-fgall aria-expanded="${on}">${on?'Hide plot options':'Plot options'}</button>${changed.length?`<span class="small soft">${esc(changed.join(', '))}</span>`:''}</div>${on?`<div class="fgps">${what}${lab}${colp}${ax}</div>`:''}`}
 function leaveOut(name,file){const k=`${name}/${file}`,lo=FG().leave_out||{};
   if(k in lo)return `<div><h3>Plots</h3><p class="small warn">Left out of the plots${lo[k]?`: ${esc(lo[k])}`:''}.</p><p class="small"><button class="text" data-fg="back" data-k="${esc(k)}">Put it back</button></p></div>`;
   return `<div class="loask"><h3>Plots</h3><p class="small"><button class="text" data-fg="leave" data-k="${esc(k)}">Leave this capture out of the plots</button></p></div>`}
@@ -521,6 +528,7 @@ main.addEventListener('click',e=>{if(!e.target.closest('[data-fgall]'))return;tr
 main.addEventListener('click',e=>{const t=e.target.closest('[data-fg]');if(!t||t.tagName==='INPUT')return;const d=t.dataset,f=structuredClone(FG());
   if(d.fg==='folder'){const h=new Set(f.hide||[]);h.has(d.f)?h.delete(d.f):h.add(d.f);f.hide=[...h];saveFG(f)}
   else if(d.fg==='move'){const done=F.filter(x=>x.saved==='saved'),o=condsOf(done),i=o.indexOf(d.c),j=i+(+d.d);if(j<0||j>=o.length)return;[o[i],o[j]]=[o[j],o[i]];f.order=o;saveFG(f)}
+  else if(d.fg==='color-reset'){delete (f.colors||{})[d.c];saveFG(f)}
   else if(d.fg==='back'){delete (f.leave_out||{})[d.k];saveFG(f)}
   else if(d.fg==='leave'){const box=t.closest('p');box.innerHTML=`<input data-fg="reason" data-k="${esc(d.k)}" placeholder="Why (optional), e.g. out of focus" aria-label="Why leave it out" style="width:100%;margin-bottom:8px"><button class="btn" data-fg="leave-ok" data-k="${esc(d.k)}">Leave out</button> <button class="text" data-fg="cancel">Cancel</button>`;box.querySelector('input').focus()}
   else if(d.fg==='leave-ok'){const r=t.closest('p').querySelector('input');(f.leave_out||(f.leave_out={}))[d.k]=r.value.trim();saveFG(f).then(()=>say('Left out of the plots'))}
@@ -534,7 +542,7 @@ main.addEventListener('change',e=>{const t=e.target,d=t.dataset;
   if(d.pp){P[d.pp]=t.value;try{localStorage.setItem('plot2',JSON.stringify(P))}catch(err){};plot();return}
   if(!d.fg||d.fg==='reason')return;const f=structuredClone(FG()),put=(k,key,v)=>{f[k]=f[k]||{};v.trim()?f[k][key]=v.trim():delete f[k][key]};
   if(d.fg==='cond'){const h=new Set(f.hide_conditions||[]);t.checked?h.delete(d.c):h.add(d.c);f.hide_conditions=[...h]}
-  else if(d.fg==='name')put('names',d.c,t.value);else if(d.fg==='label')put('labels',d.t,t.value);else if(d.fg==='title')put('titles',d.s,t.value);else return;
+  else if(d.fg==='name')put('names',d.c,t.value);else if(d.fg==='label')put('labels',d.t,t.value);else if(d.fg==='title')put('titles',d.s,t.value);else if(d.fg==='color'){f.colors=f.colors||{};f.colors[d.c]={...f.colors[d.c],[d.ch]:t.value}}else return;
   saveFG(f)});
 main.addEventListener('toggle',e=>{const k=e.target.dataset?.k;if(!k||!e.target.matches('details[data-k]'))return;try{const o=JSON.parse(localStorage.getItem('plotopen')||'{}');o[k]=e.target.open;localStorage.setItem('plotopen',JSON.stringify(o))}catch(err){}},true);
 // Hover and click on the plot: each dot, bar and line point carries an id in the SVG, and the
