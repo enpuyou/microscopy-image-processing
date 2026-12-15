@@ -135,6 +135,11 @@ Automates the lab's manual Fiji processing of Nikon confocal `.nd2` scans (tube 
   - Rejected: Thumbnail strip (takes space, thumbnails too small to judge) and a checklist (long, repeats the table).
 - **Result:** Tested on a test copy: arrowing past quickly doesn't count, 1 s does, survives reload, Enter shows the reminder.
 
+### 2026-12-14 · Wider brightness/contrast range
+- **Asked:** Sliders need a slightly greater range.
+- **Decision:** Full travel now ±40% of the standard range width for brightness and ×/÷2 for contrast (was ±25% and ×/÷1.5).
+  - Why: Still fine enough for small moves (one brightness step moves green by about 12 of 4095) but reaches further.
+
 ## Known issues
 - [x] Build per-capture brightness/contrast with staged output saved at step 4
 - [ ] 16-bit threshold option and min-size comparison

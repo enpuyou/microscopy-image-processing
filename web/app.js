@@ -95,8 +95,8 @@ function rawData(name,file){const k=`${name}/${file}/${row(name)?.version||''}`;
 // They work like Fiji's B&C window and set the same display range underneath (shown in raw values):
 // brightness moves the range down (brighter) or up, contrast narrows (more) or widens it; 0 and 0 is
 // the experiment's standard range.
-function toBC(ch,r){const [l0,h0]=S.settings.display[ch],c0=(l0+h0)/2,w0=h0-l0,c=(r[0]+r[1])/2,w=r[1]-r[0];return [Math.round((c0-c)/w0*400),Math.round(100*Math.log(w0/w)/Math.log(1.5))]}
-function fromBC(ch,b,k){const [l0,h0]=S.settings.display[ch],c0=(l0+h0)/2,w0=h0-l0,c=c0-b/400*w0,w=w0/1.5**(k/100);const lo=Math.round(c-w/2),hi=Math.round(c+w/2);return [lo,Math.max(hi,lo+10)]}
+function toBC(ch,r){const [l0,h0]=S.settings.display[ch],c0=(l0+h0)/2,w0=h0-l0,c=(r[0]+r[1])/2,w=r[1]-r[0];return [Math.round((c0-c)/w0*250),Math.round(100*Math.log(w0/w)/Math.log(2))]}
+function fromBC(ch,b,k){const [l0,h0]=S.settings.display[ch],c0=(l0+h0)/2,w0=h0-l0,c=c0-b/250*w0,w=w0/2**(k/100);const lo=Math.round(c-w/2),hi=Math.round(c+w/2);return [lo,Math.max(hi,lo+10)]}
 const sgn=v=>v>0?'+'+v:String(v);
 function adjRows(cur){const r=rangesOf(cur),d=S.settings.display,changed=['FITC','TRITC'].some(c=>r[c][0]!==d[c][0]||r[c][1]!==d[c][1]);
   const bc={FITC:toBC('FITC',r.FITC),TRITC:toBC('TRITC',r.TRITC)};
