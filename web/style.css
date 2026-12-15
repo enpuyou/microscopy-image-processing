@@ -237,3 +237,12 @@ td b{white-space:nowrap}
 .ch .adj .acts>*{padding-top:6px;vertical-align:baseline}
 .ch .adj .acts th{font-weight:400}
 .ch .adj .acts div{display:flex;flex-wrap:wrap;gap:2px 16px}
+
+/* step 3: one dot per capture */
+.cdots{display:flex;flex-wrap:wrap;align-items:center;gap:7px;margin-top:10px}
+.cdots .cd{width:12px;height:12px;padding:0;border-radius:50%;border:1.5px solid var(--soft);background:none;cursor:pointer}
+.cdots .cd.seen{background:var(--ink);border-color:var(--ink)}
+.cdots .cd.off{border-style:dashed;border-color:var(--edge)}
+.cdots .cd.now{outline:2px solid var(--ink);outline-offset:2px}
+.cdots .cd:hover{border-color:var(--ink)}
+.cdots span{margin-left:6px}

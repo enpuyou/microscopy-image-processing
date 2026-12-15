@@ -39,6 +39,9 @@ The first start takes a minute or two while it sets up. Later starts take a few 
 Tips:
 - The bar at the top has one mark per scan folder: black = done, blue = to look at, orange = a problem, grey = not yet.
 - "I checked …" only records that someone looked; it never changes a result.
+- On step 3 the dots under the capture name show which captures you've looked at (filled = looked at, ringed = open
+  now, dashed = a retake that isn't used) and how many are left. A capture counts once it has been on screen for a
+  second; click a dot to jump to it. The marks clear when the folder is processed again.
 - Keys: ← → folders, Enter mark checked and go to the next folder, U undo. On step 3: ↑ ↓ captures, 1–6 layers,
   two-finger scroll over the image to zoom, drag to move, click or Space for a large view, 0 resets the zoom.
 - Settings (smallest particle size, standard brightness/contrast) are saved in the results folder, so everyone who

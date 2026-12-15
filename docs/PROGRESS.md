@@ -129,6 +129,12 @@ Automates the lab's manual Fiji processing of Nikon confocal `.nd2` scans (tube 
   - Rejected: Publishing old_scripts/ and sample_image/: colleague's paths and lab data stay local (gitignored).
 - **Result:** Fresh clone installed with uv sync, processed A3_P1 from the command line, app started and drew the plots; 21 files published, no personal paths.
 
+### 2026-12-14 · Step 3 capture dots
+- **Asked:** An indicator of which captures of a folder have been looked at on step 3, so arrowing through them you know how many are left.
+- **Decision:** Option A: one dot per capture under the title (filled = looked at, ringed = open now, dashed = retake not used) and 'N of M looked at, K to go'; a capture counts after 1 s on screen; dots jump on click; stored in cellpipe_checks.json per processing run; Enter warns if some are not looked at, without blocking.
+  - Rejected: Thumbnail strip (takes space, thumbnails too small to judge) and a checklist (long, repeats the table).
+- **Result:** Tested on a test copy: arrowing past quickly doesn't count, 1 s does, survives reload, Enter shows the reminder.
+
 ## Known issues
 - [x] Build per-capture brightness/contrast with staged output saved at step 4
 - [ ] 16-bit threshold option and min-size comparison

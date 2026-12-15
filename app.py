@@ -197,6 +197,9 @@ def folder_row(name, path):
     marks = load_checks().get(name, {}) if config["output"] else {}
     row["checks"] = {k: bool(marks.get(k)) and marks.get(k) == check_token(k, path, info)
                      for k in ("positions", "images")}
+    seen = marks.get("seen") or {}
+    # captures opened on step 3; they belong to one processing run and clear when it's processed again
+    row["seen"] = seen.get("files", []) if info and seen.get("token") == check_token("images", path, info) else []
     if info:
         sp = os.path.join(review_dir(name), "summary.csv")
         if os.path.exists(sp):
@@ -498,6 +501,26 @@ class Handler(BaseHTTPRequestHandler):
                         job.update(running=True, done=[], started=time.time())
                         threading.Thread(target=run_job, daemon=True).start()
                 return self.send(200, job)
+            if p == "/api/seen":
+                name, file = b.get("folder"), b.get("file")
+                path = scan_folders().get(name)
+                if not config["output"] or not path or not isinstance(file, str):
+                    return self.fail(400, "bad capture")
+                info = pipeline.folder_status(path, review_dir(name), exp_settings())[1]
+                if not info:
+                    return self.fail(400, "Process this folder first.")
+                tok = check_token("images", path, info)
+                with lock:
+                    c = load_checks()
+                    seen = c.setdefault(name, {}).get("seen") or {}
+                    files = seen.get("files", []) if seen.get("token") == tok else []
+                    if file not in files:
+                        files.append(file)
+                    c[name]["seen"] = {"token": tok, "files": files}
+                    os.makedirs(config["output"], exist_ok=True)
+                    with open(os.path.join(config["output"], CHECKS), "w") as fh:
+                        json.dump(c, fh, indent=2)
+                return self.send(200, {"seen": files})
             if p == "/api/check":
                 name, step = b.get("folder"), b.get("step")
                 path = scan_folders().get(name)

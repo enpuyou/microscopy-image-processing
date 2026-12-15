@@ -191,7 +191,7 @@ const views={
     <p class="small soft" style="margin-top:8px">Mean of ${plural(u.length,'capture')} used${has?`: live ${mean('live_density_pct').toFixed(2)}% and dead ${mean('dead_density_pct').toFixed(2)}% of the image. Dead share SD ${sd('dead_fraction_pct').toFixed(1)}`:''}. Green colonies ${mean('green_count').toFixed(0)}, red ${mean('red_count').toFixed(0)} per capture.</p>
     ${(V=viewer(name,f,cur,['outlines','comp','C1','C2','TD','orig'],layer==='outlines'?'White outlines: what passed the green threshold. Magenta: what passed the red threshold, counted as dead. ':''),'')}
     <section class="part look"><div class="viewer">${V.bar}
-      <div class="vhead"><h2>${esc(name)} · ${esc(cur.file)}</h2><p class="small soft">${cur.use?`Cut ${cur.cut+1}, turned ${cur.rotation_ccw_deg}° counterclockwise.`:`Replaced by ${esc(cur.retake_of||'a retake')}, so not used in the means.`}</p>${cur.qc_flags?`<p class="small warn">${esc(cur.qc_flags)}</p>`:''}</div>
+      <div class="vhead"><h2>${esc(name)} · ${esc(cur.file)}</h2><p class="small soft">${cur.use?`Cut ${cur.cut+1}, turned ${cur.rotation_ccw_deg}° counterclockwise.`:`Replaced by ${esc(cur.retake_of||'a retake')}, so not used in the means.`}</p>${capDots(name,s,cur.file)}${(watchSeen(name,cur.file),'')}${cur.qc_flags?`<p class="small warn">${esc(cur.qc_flags)}</p>`:''}</div>
       <div class="vimg">${V.img}${V.note}</div>
       <div class="facts side">
       ${area}${chans}
@@ -348,12 +348,25 @@ main.addEventListener('click',async e=>{
 });
 main.addEventListener('change',e=>{const t=e.target;if(t.id==='pfolder'){P.folder=t.value;try{localStorage.setItem('plot2',JSON.stringify(P))}catch(e){};plot();return}if(t.id==='in'||t.id==='out')setPaths();else if(t.dataset.sel){t.checked?sel.add(t.dataset.sel):sel.delete(t.dataset.sel);draw()}else if(t.id==='all'){sel=t.checked?new Set(F.map(f=>f.name)):new Set();draw()}});
 // Keys: left/right folders, Enter checked + next folder, U undo, up/down captures, 1-5 layers, Z zoom
+// Step 3: one dot per capture (filled = looked at, ringed = open now, dashed = retake not used).
+// A capture counts as looked at after a second on screen; kept with the folder's checks.
+let seenTimer=null;
+const unseen=name=>{const f=row(name),d=D[name];if(!f||!d?.summary)return [];const v=new Set(f.seen||[]);return d.summary.filter(r=>r.use&&!v.has(r.file))};
+function capDots(name,s,file){const v=new Set(row(name)?.seen||[]),u=s.filter(r=>r.use),k=u.filter(r=>v.has(r.file)).length;
+  const dots=s.map(r=>`<button class="cd${r.use?'':' off'}${v.has(r.file)?' seen':''}${r.file===file?' now':''}" data-open="images-${esc(name)}/${esc(r.file)}" aria-label="${esc(r.file)}${r.use?(v.has(r.file)?', looked at':', not looked at yet'):', retake, not used'}" data-tip="${esc(r.file)}${r.use?'':' (retake, not used)'}"></button>`).join('');
+  return `<div class="cdots">${dots}<span class="small soft">${k===u.length?`All ${u.length} looked at`:`${k} of ${u.length} looked at, ${u.length-k} to go`}</span></div>`}
+function watchSeen(name,file){clearTimeout(seenTimer);if((row(name)?.seen||[]).includes(file))return;
+  seenTimer=setTimeout(async()=>{const [v,arg]=route();if(v!=='images'||arg.split('/')[0]!==name)return;const cur=(arg.split('/')[1]||D[name]?.summary?.[0]?.file);if(cur!==file)return;
+    try{const r=await api('/api/seen',{folder:name,file});const f=row(name);if(f)f.seen=r.seen;
+      const el=document.querySelector('.cdots');if(el&&D[name]?.summary)el.outerHTML=capDots(name,D[name].summary,file)}catch(e){}},1000)}
 async function checkAndNext(){
   const [v,arg]=route(),name=arg.split('/')[0],f=row(name);if(!['positions','images'].includes(v)||!f)return;
   if(v!=='positions'&&f.status==='new')return say('Process this folder first');
-  try{if(!f.checks[v]){F[F.findIndex(x=>x.name===name)]=await api('/api/check',{folder:name,step:v,on:true});say(`${name}: checked`)}
+  const left=v==='images'?unseen(name).length:0;
+  let noted=false;
+  try{if(!f.checks[v]){F[F.findIndex(x=>x.name===name)]=await api('/api/check',{folder:name,step:v,on:true});noted=left>0;say(left?`${name}: checked. ${left} ${left===1?'capture':'captures'} not looked at yet`:`${name}: checked`,left?5000:undefined)}
     const i=F.findIndex(x=>x.name===name),n=[...F.slice(i+1),...F.slice(0,i)].find(x=>['live','fix'].includes(state(v,x)));
-    if(n)location.hash=`${v}-${n.name}`;else{draw();say(`Every folder is checked in this step`,4000)}}catch(err){say(err.message,6000)}
+    if(n)location.hash=`${v}-${n.name}`;else{draw();if(!noted)say(`Every folder is checked in this step`,4000)}}catch(err){say(err.message,6000)}
 }
 async function uncheck(){const [v,arg]=route(),name=arg.split('/')[0];if(!['positions','images'].includes(v)||!row(name)?.checks[v])return;try{F[F.findIndex(x=>x.name===name)]=await api('/api/check',{folder:name,step:v,on:false});draw();say(`${name}: check removed`)}catch(err){say(err.message,6000)}}
 function capture(d){const [v,arg]=route();if(v!=='images')return false;const [name,file]=arg.split('/'),s=D[name]?.summary;if(!s)return false;const i=Math.max(0,s.findIndex(r=>r.file===file)),n=s[i+d];if(n)location.hash=`${v}-${name}/${n.file}`;return true}
