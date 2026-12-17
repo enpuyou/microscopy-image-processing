@@ -2,6 +2,8 @@
    IDEA the track of steps on top; every scan folder is one mark in every step
    COLOUR black and white. Blue: to look at, or running. Orange: a problem. The images bring their own colour
    TYPE Geist 400 and 500. Question in grey, answer in ink */
+@font-face{font-family:Geist;src:url(/web/fonts/geist-latin.woff2) format("woff2");font-weight:100 900;font-display:block}
+@font-face{font-family:Geist;src:url(/web/fonts/geist-latin-ext.woff2) format("woff2");font-weight:100 900;font-display:block;unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF}
 :root{color-scheme:light dark;--bg:light-dark(#fff,#121314);--ink:light-dark(#111213,#ededee);--soft:light-dark(#63676d,#9da1a7);--line:light-dark(#e8e9eb,#292b2e);--edge:light-dark(#c4c7cc,#4b4f55);--tint:light-dark(#f4f4f5,#1d1f21);--band:light-dark(#eaebee,#2a2d31);--band2:light-dark(#f5f5f7,#1d1f22);--live:light-dark(#2447f0,#8ba4ff);--bad:light-dark(#c93c00,#ff8a4d);--on:light-dark(#fff,#121314);--ok:light-dark(#17803d,#6fd08c)}
 :root[data-mode=light]{color-scheme:light}
 :root[data-mode=dark]{color-scheme:dark}
@@ -565,8 +567,9 @@ td b{white-space:nowrap}
 #labels tr.off th,#labels tr.off input{color:var(--soft)}#labels .act:disabled{visibility:hidden}
 .lfoot{min-height:58px;display:flex;flex-wrap:wrap;align-items:center;gap:8px 18px;padding-top:16px}.lfoot span{flex:1 1 260px;text-align:right}
 .pastl h3{font-size:13.5px;font-weight:400;color:var(--soft);margin:16px 0 4px}
-.pastr{display:grid;grid-template-columns:minmax(0,1fr) 168px auto;gap:4px 18px;align-items:center;border-top:1px solid var(--line)}
+.pastr{display:grid;grid-template-columns:minmax(0,1fr) 236px auto;gap:4px 18px;align-items:center;border-top:1px solid var(--line)}
 .pasto{display:block;text-align:left;padding:10px 0;font-size:13.5px}
+.ptwo{display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 10px}
 .pasto:disabled{opacity:1}
 .pasto b{display:block;font-size:15px}
 .pasto span{display:block;overflow-wrap:anywhere;line-height:1.4}

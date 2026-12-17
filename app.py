@@ -10,6 +10,7 @@ Processing writes to a working copy (<output>/.cellpipe_work/<folder>); the page
 adjusts that copy, and "Save" (step 4) copies it to <output>/<folder>. Plots use saved folders.
 """
 import errno
+import http.client
 import io
 import json
 import mimetypes
@@ -22,6 +23,8 @@ import sys
 import threading
 import time
 import traceback
+import urllib.error
+import urllib.request
 import webbrowser
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -55,6 +58,7 @@ EXP_SETTINGS = "cellpipe_settings.json"            # per experiment, in its outp
 CHECKS = "cellpipe_checks.json"                    # which steps a person has looked at, per folder
 SOURCE = "cellpipe_source.json"                    # which scan folder a results folder belongs to
 FIGURE = "cellpipe_figure.json"                    # plot names, order, left-out folders and captures, labels
+FACTS = "scan_facts.json"                         # what was read from the scans before, next to the settings of this computer
 ADJUST = "cellpipe_adjustments.json"               # per-capture display ranges, per folder
 WORK = ".cellpipe_work"                            # working copies, inside the output folder
 RESULTS_HOME = os.environ.get("CELLPIPE_RESULTS_HOME") or os.path.join(os.path.expanduser("~"), "Documents", "THB Confocal Process results")
@@ -100,6 +104,15 @@ def tidy(path):
     return os.path.expanduser(path or "").rstrip("/" + os.sep)
 
 
+def answers(ask, wait=2):
+    """ask(), or None if the drive doesn't answer in time: it must not keep anyone from opening other folders."""
+    got = []
+    t = threading.Thread(target=lambda: got.append(ask()), daemon=True)
+    t.start()
+    t.join(wait)
+    return got[0] if got else None
+
+
 def known(inp, out):
     """What is remembered of a pair of folders, or None."""
     return next((r for r in config["recent"] if r["input"] == inp and r["output"] == out), None)
@@ -112,7 +125,7 @@ def remember(**what):
     if not inp and not out:
         return
     e = known(inp, out) or dict(input=inp, output=out)
-    if out and os.path.isdir(out):
+    if out and answers(lambda: os.path.isdir(out)):
         e["made"] = True
     e.update(what)
     config["recent"] = ([e] + [r for r in config["recent"] if r is not e and (r["input"], r["output"]) != (inp, out)])[:RECENT]
@@ -137,22 +150,31 @@ def plain(e):
     """What went wrong, for someone who doesn't read Python."""
     if isinstance(e, (ValueError, ResultsProblem)):
         return str(e)
+    if isinstance(e, survey.Offloaded):
+        return "This scan is offloaded: only its name is on this computer. Download the scans on step 1."
     if isinstance(e, OSError):
         if e.errno == errno.ENOSPC:
             return "The disk with the results is full."
         if e.errno in (errno.EACCES, errno.EPERM, errno.EROFS):
             return f"The app isn't allowed to write or read here: {e.filename or 'the results folder'}"
+        if isinstance(e, core.Unread) and not results_gone():
+            why = "They are offloaded and couldn't be downloaded. Check the internet connection, then try again." \
+                if survey.is_offloaded(e.filename) else "Check their drive and the internet connection, then try again."
+            return f"The results can't be read now. {why} Nothing was changed."
         if config["input"] and not os.path.isdir(config["input"]):
             return "The scans can't be read any more. Is their drive still connected?"
         if results_gone():
             return GONE
+        if e.errno in (errno.EDEADLK, errno.ETIMEDOUT, errno.EIO):
+            return f"A file can't be read now: {os.path.basename(str(e.filename or ''))}. Check the drive and the internet connection, then try again."
     return f"{type(e).__name__}: {e}"
 
 
 def exp_settings():
+    s = core.read_json(os.path.join(config["output"], EXP_SETTINGS)) if config["output"] else None
     try:
-        return pipeline.settings_with_defaults(json.load(open(os.path.join(config["output"], EXP_SETTINGS))))
-    except (OSError, ValueError, TypeError):
+        return pipeline.settings_with_defaults(s)
+    except (ValueError, TypeError, AttributeError, KeyError):
         return pipeline.settings_with_defaults()
 
 
@@ -161,6 +183,8 @@ def left_out(path):
     return exp_settings()["ignore"].get(called(path), [])
 
 
+opened = [0]     # goes up when other folders are opened: what is still being read of the earlier ones stops
+asked = [0]      # goes up each time folders are chosen: only the last choice counts
 _called = {}     # path of a scan folder -> what it is called, see scans()
 
 
@@ -168,18 +192,29 @@ def called(path):
     return _called.get(path) or os.path.basename(path.rstrip("/"))
 
 
-_recent = {}     # what -> (time, inputs, value)
+_recent = {}     # what -> (valid until, inputs, value)
+_asking = {}     # (what, inputs) -> lock: asked for twice at the same time, it is looked up once
 
 
 def recent(what, get):
-    """get(), remembered for a second: one page load asks for the same thing once per folder, and
-    looking through the files on an external drive each time is slow."""
+    """get(), remembered for a second, or longer if it took long: one page load asks for the same thing once per
+    folder, and looking through the files on an external drive each time is slow."""
     key = (config["input"], config["output"], json.dumps(exp_settings(), sort_keys=True))
-    t, k, v = _recent.get(what, (0, None, None))
-    if k != key or time.monotonic() - t > 1:
-        v = get()
-        _recent[what] = (time.monotonic(), key, v)
-    return v
+    if len(_asking) > 200:
+        _asking.clear()
+    one = _asking.setdefault((what, key), threading.Lock())
+    while not one.acquire(timeout=0.3):
+        survey.check()
+    try:
+        until, k, v = _recent.get(what, (0, None, None))
+        if k != key or time.monotonic() > until:
+            t = time.monotonic()
+            v = get()
+            now = time.monotonic()
+            _recent[what] = (now + max(1, min(30, 4 * (now - t))), key, v)
+        return v
+    finally:
+        one.release()
 
 
 def layout_kind():
@@ -277,6 +312,11 @@ def each_image(one, doing):
 
 def measure_green():
     """{(folder, capture): what is needed of it to choose a range}. Reads every image, once."""
+    copies = local_copies()
+    away = sum(k not in copies and (p, os.path.getsize(p)) not in measured and survey.is_offloaded(p) for k, p in green_files().items())
+    if away:
+        raise ValueError(f"{away} scan{'s are' if away > 1 else ' is'} offloaded. Download the scans first, at the top of this page.")
+
     def one(p, copy):
         key = (p, os.path.getsize(p))
         if key not in measured:
@@ -510,15 +550,11 @@ def change_setup(b):
 def results_owner(out):
     """The scan folder a results folder belongs to: from cellpipe_source.json, or else (results made
     before that file existed) from where its processed folders came from. None if it has no results."""
-    try:
-        return json.load(open(os.path.join(out, SOURCE)))["input"]
-    except (OSError, ValueError, TypeError, KeyError):
-        pass
+    s = core.read_json(os.path.join(out, SOURCE))
+    if isinstance(s, dict) and s.get("input"):
+        return s["input"]
     for ri in core.matching(out, "*", "run_info.json") + core.matching(out, WORK, "*", "run_info.json"):
-        try:
-            src = json.load(open(ri)).get("source")
-        except (OSError, ValueError):
-            continue
+        src = core.read_json(ri, {}).get("source")
         if src:
             return os.path.dirname(src.rstrip("/"))
     return None
@@ -539,7 +575,10 @@ def free_results(inp):
 def _free(first, inp, sep):
     n, path = 1, first
     while os.path.exists(path):
-        owner = results_owner(path)
+        try:
+            owner = results_owner(path)
+        except OSError:
+            owner = "?"         # can't be read now: somebody's
         if owner and (same_folder(owner, inp) or moved_along(owner, inp, path)) \
                 or not owner and os.path.isdir(path) and not os.listdir(path):
             break
@@ -600,11 +639,8 @@ def trash(path):
 
 
 def load_figure():
-    try:
-        f = json.load(open(os.path.join(config["output"], FIGURE)))
-        return f if isinstance(f, dict) else {}
-    except (OSError, ValueError, TypeError):
-        return {}
+    f = core.read_json(os.path.join(config["output"], FIGURE))
+    return f if isinstance(f, dict) else {}
 
 
 def clean_figure(b):
@@ -658,10 +694,8 @@ def scans_in(folder):
 
 
 def load_checks():
-    try:
-        return json.load(open(os.path.join(config["output"], CHECKS)))
-    except (OSError, ValueError, TypeError):
-        return {}
+    c = core.read_json(os.path.join(config["output"], CHECKS))
+    return c if isinstance(c, dict) else {}
 
 
 def _hash(x):
@@ -704,43 +738,113 @@ def numbers(path):
 
 
 def what_was_checked(folder):
-    """What "images and counts" were checked on step 3: the numbers, how the images are shown, and the z-stack
-    sums. None if it can't be read."""
+    """What "images and counts" were checked on step 3, for each image: its numbers, how it is shown, and what a
+    z-stack sum is made of. None if it can't be read."""
     info = read_info(folder)
     try:
-        tables = [numbers(os.path.join(folder, f)) for f in ("summary.csv", "area_profile.csv")]
-    except (OSError, ValueError):
+        out = {}
+        for f in ("summary.csv", "area_profile.csv"):
+            t = pd.read_csv(io.StringIO(numbers(os.path.join(folder, f))), dtype=str, keep_default_na=False)
+            for r in t.to_dict("records"):
+                out.setdefault(r["file"], []).append(r)
+    except (OSError, ValueError, KeyError):
         return None
     if not info:
         return None
-    return tables, (info.get("settings") or {}).get("display"), [
-        {k: v for k, v in z.items() if k != "colonies"} for z in info.get("zstacks") or []]
+    for rows in out.values():       # folders from before images had their own ranges used the experiment's
+        if "green_display_lo" not in rows[0]:
+            rows.append((info.get("settings") or {}).get("display"))
+    out.update({z["file"]: [{k: v for k, v in z.items() if k != "colonies"}] for z in info.get("zstacks") or [] if z.get("file")})
+    return out
 
 
-def keep_checks(name, before, was, now):
-    """After processing a folder again with the same result, what was checked and looked at on step 3 stays so."""
-    if not before or not was or before != what_was_checked(work_dir(name)):
+def keep_checks(name, before, was, now, open_=None):
+    """After a folder was processed again or an image adjusted: images that are the same stay looked at, and the
+    folder stays checked if all of them are. open_: the image on the screen, which is being looked at."""
+    after = what_was_checked(work_dir(name))
+    if not before or not was or not after:
         return
+    changed = {f for f in set(before) | set(after) if before.get(f) != after.get(f)}
     with lock:
         c = load_checks()
-        m = c.get(name) or {}
+        m = c.get(name)
+        if not m:
+            return
         if m.get("images") == was:
             m["images"] = now
-        if (m.get("seen") or {}).get("token") == was:
-            m["seen"]["token"] = now
-        if name in c:
-            write_json(os.path.join(config["output"], CHECKS), c)
+            if changed:
+                m.update(images=None, images_at=None, recheck=sorted(changed))
+        elif m.get("recheck"):
+            m["recheck"] = sorted(changed | set(m["recheck"]))
+        seen = m.get("seen") or {}
+        if seen.get("token") == was:
+            m["seen"] = {"token": now, "files": [f for f in seen.get("files", []) if f in after and (f not in changed or f == open_)]}
+        write_json(os.path.join(config["output"], CHECKS), c)
 
 
 # ---------- scan folders
 
 def scans():
-    """Scan folders in the input folder: {name: path}. Empty if there is none or it isn't connected."""
-    if not config["input"] or not os.path.isdir(config["input"]):
+    """Scan folders in the input folder: {name: path}. Empty if there is none, if it isn't connected, or if its
+    scans are offloaded and were never read: then about_scans() says so."""
+    root = config["input"]
+    if not root or not os.path.isdir(root):
         return {}
-    found = recent("scans", lambda: pipeline.find_scan_folders(config["input"]))
+    found = look_for_scans()["found"]
     _called.update({p: n for n, p in found.items()})
     return dict(found)
+
+
+def look_for_scans():
+    """{"found": {name: path}, "away": how many scans are offloaded, "problem": why the folder can't be read}"""
+    root = config["input"]
+
+    def look():
+        away = {}
+        found = pipeline.find_scan_folders(root, away)
+        survey.keep_facts(os.path.join(os.path.dirname(CONFIG), FACTS))
+        return dict(found=found, away=away, problem="")
+    try:
+        return recent("scans", look)
+    except core.Unread:
+        raise           # the results, not the scans
+    except OSError as e:
+        if not os.path.isdir(root):
+            return dict(found={}, away={}, problem="")      # removed, or its drive pulled out, while it was read
+        if isinstance(e, FileNotFoundError):
+            raise
+        refused = e.errno in (errno.EACCES, errno.EPERM) and platform.system() == "Darwin"
+        return dict(found={}, away={}, problem="macOS doesn't let the app read this folder. Allow it in System Settings, Privacy & Security, "
+                    "Files and Folders, for Terminal." if refused else plain(e))
+
+
+def about_scans():
+    """For the page: how many scans are offloaded, and why the scan folder can't be read."""
+    s = look_for_scans() if config["input"] and os.path.isdir(config["input"]) else {}
+    return dict(offloaded=s["away"] if s.get("away", {}).get("n") else None, scans_problem=s.get("problem", ""))
+
+
+def download_scans():
+    """Download all offloaded scans of the experiment. Returns how many couldn't be."""
+    survey.downloads(True)
+    survey.doing("look")
+    files = survey.offloaded_files(pipeline._folders_with_scans(config["input"]))
+    got = survey.side_by_side(survey.fetch, files, "download", 4)
+    _recent.clear()
+    return len(files) - sum(map(bool, got))
+
+
+def bring(name, path, progress):
+    """Download what is offloaded of a folder that is processed."""
+    away = [p for p in survey.offloaded_files([path]) if os.path.splitext(os.path.basename(p))[0] not in left_out(path)
+            and survey.read(p)["kind"] in ("image", "stack")]
+    for i, p in enumerate(away):
+        progress(i, len(away), f"downloading scan {i + 1} of {len(away)}")
+        try:
+            survey.fetch(p)
+        except OSError as e:
+            raise ValueError(f"{os.path.basename(p)} is offloaded and couldn't be downloaded. "
+                             "Check the internet connection, then process this folder again.") from e
 
 
 _files = {"at": 0, "root": None, "state": None}
@@ -755,6 +859,10 @@ def files_now():
     if _files["root"] != root or time.monotonic() - _files["at"] > 8:
         _files.update(root=root, state=pipeline.scans_state(root), at=time.monotonic())
     return _files["state"]
+
+
+def has_results(out):
+    return os.path.isdir(out) and bool(core.matching(out, "*", "run_info.json") or core.matching(out, WORK, "*", "run_info.json"))
 
 
 def result_names():
@@ -783,12 +891,29 @@ def shown_settings():
     return S
 
 
+PLAIN_NAME = re.compile(r"(Captured|Large Image|Snap|Untitled)?[ _-]*\d*", re.I)      # the microscope's own names say nothing
+
+
 def known_names():
-    """Names that say which experiment this is, to leave out of a problem report."""
+    """Names that say which experiment this is, to leave out of a problem report, and what to write instead."""
     names = set(result_names()) | set(scans())
     for r in [config] + config["recent"]:
         names |= {os.path.basename(str(r.get(k) or "").rstrip("/")) for k in ("input", "output")}
-    return names
+    out = {n: "(folder)" for n in names}
+    for n, path in scan_folders().items():
+        try:
+            files = set(survey.files(path)) if path else {r["file"] for r in pd.read_csv(os.path.join(review_dir(n), "summary.csv"), dtype=str).to_dict("records")}
+        except (OSError, ValueError, KeyError):
+            continue
+        out.update({f: "(scan)" for f in files if not PLAIN_NAME.fullmatch(f)})
+    return out
+
+
+def about_or_not():
+    try:
+        return about_this()
+    except OSError as e:
+        return [f"The results can't be read: {type(e).__name__}"]
 
 
 def about_this():
@@ -834,10 +959,11 @@ def about_folder(name, file=None):
         if path and ori:
             ims = {f: m for f, m in survey.files(path).items() if f in ori}
             first = min(ims.values(), key=lambda m: (m["when"] is None, m["when"])) if ims else None
-            for f in sorted(ims, key=core.natural_key)[:24]:
+            for i, f in enumerate(sorted(ims, key=core.natural_key)[:24]):
+                shown = f if PLAIN_NAME.fullmatch(f) else f"scan {i + 1}"
                 m, o = ims[f], ori[f]
                 t = f", {(m['when'] - first['when']).total_seconds() / 60:.0f} min" if m["when"] and first["when"] else ""
-                out.append(f"{f}: x {(m['x'] - first['x']) / 1000:.2f}, y {(m['y'] - first['y']) / 1000:.2f} mm{t}, cut {o['cut'] + 1}, turned {o['rot']}"
+                out.append(f"{shown}: x {(m['x'] - first['x']) / 1000:.2f}, y {(m['y'] - first['y']) / 1000:.2f} mm{t}, cut {o['cut'] + 1}, turned {o['rot']}"
                            + ("" if o["use"] else ", not used"))
         return out
     except Exception as e:      # a report must also work when the folder is what is broken
@@ -901,10 +1027,8 @@ def review_dir(name):
 
 
 def load_adjustments():
-    try:
-        return json.load(open(os.path.join(config["output"], ADJUST)))
-    except (OSError, ValueError, TypeError):
-        return {}
+    a = core.read_json(os.path.join(config["output"], ADJUST))
+    return a if isinstance(a, dict) else {}
 
 
 def save_adjustments(a):
@@ -912,10 +1036,7 @@ def save_adjustments(a):
 
 
 def read_info(d):
-    try:
-        return json.load(open(os.path.join(d, "run_info.json")))
-    except (OSError, ValueError):
-        return None
+    return core.read_json(os.path.join(d, "run_info.json"))
 
 
 def saved_state(name, path, S, status, info):
@@ -979,6 +1100,8 @@ def folder_row(name, path):
     seen = marks.get("seen") or {}
     # captures opened on step 3; they belong to one processing run and clear when it's processed again
     row["seen"] = seen.get("files", []) if info and seen.get("token") == check_token("images", path, info) else []
+    row["recheck"] = 0 if row["checks"]["images"] else len(marks.get("recheck") or [])      # images that changed since it was checked
+    row["to_see"] = used + [z["file"] for z in (info or {}).get("zstacks") or [] if z.get("file") and not z.get("error")]
     row["stacks_missing"] = zstack.missing(zstack.find(path, left_out(path)), info) if status == "done" and path else []
     row["edges"] = [(z.get("colonies") or {}).get("edge") for z in (info or {}).get("zstacks") or [] if not z.get("error")]
     if info:
@@ -1028,6 +1151,7 @@ def folder_detail(name, path):
     known = survey.files(path) if path else {}
     for c in caps:      # a scan without brightfield has no such picture
         c["td"] = "TD" in (known.get(c["file"]) or {}).get("channels", ["TD"])
+        c["away"] = bool(path) and survey.is_offloaded(os.path.join(path, c["file"] + ".nd2"))
     d = folder_row(name, path)
     d.update(captures=caps, left_out=sorted((f for f in left_out(path) if f in survey.files(path) and
                                              survey.read(os.path.join(path, f + ".nd2"))["kind"] == "image"), key=core.natural_key) if path else [])
@@ -1036,16 +1160,19 @@ def folder_detail(name, path):
     d["zstacks"] = (read_info(rd) or {}).get("zstacks") or [] if d["status"] != "new" else []
     for z in d["zstacks"]:          # can its slices be shown? Only from the file the sum was made of
         src = stack_source(path, z)
+        z["away"] = bool(src) and survey.is_offloaded(src)
+        src = None if z["away"] else src
         m = src and survey.read(src)
         z["colonies_file"] = os.path.isfile(os.path.join(rd, "colonies", z["file"] + ".json"))
         z["depth_factor"] = zstack.depth_factor(m.get("na"), m.get("immersion")) if m else None
     d["rel"] = os.path.relpath(rd, config["output"]) if config["output"] else name
-    d["overviews"] = overviews.find(path, left_out(path)) if path and layout_kind() == "spots" else []
+    d["overviews"] = [o for o in overviews.find(path, left_out(path)) if not survey.is_offloaded(os.path.join(path, o["file"] + ".nd2"))] \
+        if path and layout_kind() == "spots" else []
     if d["status"] != "new" and os.path.exists(sp):
         s = pd.read_csv(sp).replace({np.nan: None})
         d["summary"] = s.to_dict("records")
         d["warnings_all"] = [w for w in open(os.path.join(rd, "warnings.txt")).read().splitlines() if w]
-        d["run_info"] = json.load(open(os.path.join(rd, "run_info.json")))
+        d["run_info"] = read_info(rd)
         d["files"] = sorted(os.path.relpath(os.path.join(r, f), rd)
                             for r, _, fs in os.walk(rd) for f in fs if "thumbs" not in r)
     return d
@@ -1112,6 +1239,9 @@ def map_picture(path, file, kind):
 
 # ---------- processing job
 
+ROOM = 2.0      # what a processed folder takes on the disk, at most, as a multiple of its scans
+
+
 class ResultsProblem(Exception):
     """Nothing can be written to the results folder."""
 
@@ -1119,7 +1249,43 @@ class ResultsProblem(Exception):
         return str(self.args[0])
 
 
+def stay_awake():
+    """Keeps a Mac from falling asleep while it processes (not with the lid closed). Ends with the app at the latest."""
+    if platform.system() != "Darwin":
+        return None
+    try:
+        return subprocess.Popen(["/usr/bin/caffeinate", "-i", "-w", str(os.getpid())])
+    except OSError:
+        return None
+
+
+def room_for(path, only=False):
+    """Stop before a folder that doesn't fit, instead of in the middle of it."""
+    need = 100e6 if only else 100e6 + ROOM * sum(os.path.getsize(p) for p in core.find_captures(path, left_out(path)))
+    free = shutil.disk_usage(config["output"]).free
+    if free < need:
+        raise ResultsProblem(f"The disk with the results is almost full: {free / 1e9:.1f} GB free, and the next folder needs about {need / 1e9:.1f} GB. "
+                             "Free some space, then process again.")
+
+
 def run_job():
+    awake = stay_awake()
+    try:
+        _run_job()
+    except Exception as e:      # before or between the folders: for example the settings can't be read
+        traceback.print_exc()
+        report.note_error()
+        with lock:
+            job.update(running=False, current=None, message="", queue=[], problem=plain(e))
+            stacks_only.clear()
+            colony_jobs.clear()
+    finally:
+        if awake:
+            awake.terminate()
+            awake.wait()
+
+
+def _run_job():
     S = with_layout(exp_settings())
     ij = None
     while True:
@@ -1154,6 +1320,8 @@ def run_job():
                 only = name in stacks_only
                 stacks_only.discard(name)
                 edges = colony_jobs.pop(name, None)
+            bring(name, path, progress)
+            room_for(path, only or bool(edges))
             if edges:
                 with adjust_lock:
                     w = ensure_work(name)
@@ -1267,16 +1435,39 @@ def _there(r):
     inp, out = r["input"], r["output"]
     drive = lambda p: (m := re.match(r"(/Volumes/[^/]+|/media/[^/]+/[^/]+|[A-Za-z]:|//[^/]+/[^/]+)", p.replace("\\", "/"))) and m[1]
     scans_, res = bool(inp) and os.path.isdir(inp), bool(out) and os.path.isdir(out)
+
+    def missing(p):
+        d = drive(p)
+        return f"drive {d.split('/')[-1]} not connected" if d and not os.path.isdir(d + "/") else "not there"
+    # each on its own, so it says both when both are missing
+    where = dict(scans="" if scans_ or not inp else missing(inp),
+                 results="" if res else "nothing saved" if not out or scans_ and not r.get("made") else missing(out))
     if scans_ and out and r.get("made") and not res:
-        return dict(state="gone", note="results folder not found")
+        return dict(where, state="gone")
     if scans_ or res:
         saved = len(core.matching(out, "*", "run_info.json")) if res else 0
         waiting = len({os.path.basename(os.path.dirname(p)) for p in core.matching(os.path.join(out, WORK), "*", "run_info.json")}
                       - {os.path.basename(os.path.dirname(p)) for p in core.matching(out, "*", "run_info.json")}) if res else 0
-        return dict(state="ready" if scans_ else "results", note="" if scans_ or not inp else "scans not connected", saved=saved,
+        return dict(where, state="ready" if scans_ else "results", saved=saved,
                     unsaved=waiting, chosen=res and os.path.isfile(os.path.join(out, EXP_SETTINGS)))
-    d = drive(inp or out)
-    return dict(state="away", note=f"drive {d.split('/')[-1]} not connected" if d and not os.path.isdir(d + "/") else "folders not found")
+    return dict(where, state="away")
+
+
+def looks_offloaded(folder):
+    """Are these scans offloaded? Only the first one that is found is asked, so it is quick."""
+    todo = [folder]
+    for d in todo:
+        if len(todo) > 40 or folder.startswith("/Volumes/"):
+            break
+        if survey.is_offloaded(d):
+            return True
+        with os.scandir(d) as it:
+            inside_ = sorted((e for e in it if not e.name.startswith(".")), key=lambda e: e.name)
+        scan = next((e.path for e in inside_ if e.name.lower().endswith(".nd2")), None)
+        if scan:
+            return survey.is_offloaded(scan)
+        todo += [e.path for e in inside_ if e.is_dir()]
+    return False
 
 
 def _nothing_in(r):
@@ -1284,7 +1475,7 @@ def _nothing_in(r):
     scans it belongs to, and settings that are the standard ones or also in a later results folder of these scans."""
     out = r["output"]
     if not out or not os.path.isdir(out):
-        return dict(empty=not r.get("made"))
+        return dict(empty=not r.get("made") or bool(r.get("blank")))       # not there now: as it was when last seen
     if any(not n.startswith("._") and n not in (SOURCE, EXP_SETTINGS, ".DS_Store") for n in os.listdir(out)):
         return dict(empty=False)
 
@@ -1320,9 +1511,10 @@ def _look_up(rows, ask, where):
         t.join(max(0, end - time.monotonic()))
 
 
-def recent_experiments(limit=0):
+def recent_experiments(limit=0, history=False):
     """The other experiments used here, newest first, and where they are now. One scan folder has several lines
-    only if there is something in each of the results folders: trying out results folders leaves no empty lines."""
+    only if there is something in each of the results folders: trying out results folders leaves no empty lines.
+    history: all of them, with the one that is open first."""
     now, later, others, again = (config["input"], config["output"]), {config["input"]: [config["output"]]}, [], []
     for r in config["recent"]:
         if (r["input"], r["output"]) == now:
@@ -1334,9 +1526,18 @@ def recent_experiments(limit=0):
         later.setdefault(x["input"], []).append(x["output"])
         others.append(x)
     _look_up(again, _nothing_in, lambda r: r["output"])
-    others = [{k: v for k, v in r.items() if k not in ("empty", "later")} for r in others if not r.get("removed") and not r.get("empty")]
-    out = [dict(r, state="away", note="no answer from its drive") for r in others[:limit or None]]
+    with lock:      # remembered for when its drive isn't connected
+        news = [(known(r["input"], r["output"]), r["empty"]) for r in again if "empty" in r]
+        news = [(r, e) for r, e in news if r and bool(r.get("blank")) != e]
+        for r, e in news:
+            r["blank"] = e
+        if news:
+            save_config()
+    others = [{k: v for k, v in r.items() if k not in ("empty", "later", "blank")} for r in others if not r.get("removed") and not r.get("empty")]
+    open_ = [dict(known(*now) or dict(input=now[0], output=now[1]), open=True)] if history and any(now) else []
+    out = [dict(r, state="away", scans="no answer from the drive", results="no answer from the drive") for r in open_ + others[:limit or None]]
     _look_up(out, _there, lambda r: r["input"] or r["output"])
+    _look_up([r for r in out if r["state"] == "ready"], lambda r: dict(offloaded=looks_offloaded(r["input"])), lambda r: r["input"])
     return dict(total=len(others), list=[dict(r, connected=r["state"] != "away") for r in out])
 
 
@@ -1443,6 +1644,9 @@ class Handler(BaseHTTPRequestHandler):
         p = unquote(u.path)
         if self.elsewhere():
             return
+        now = opened[0]
+        survey.only_while(lambda: opened[0] == now)
+        survey.downloads(False)
         try:
             if p == "/" or p.startswith("/web/"):
                 f = os.path.join(WEB, "index.html" if p == "/" else p[5:])
@@ -1452,23 +1656,30 @@ class Handler(BaseHTTPRequestHandler):
             if p == "/api/update":
                 return self.send(200, updates.status(now=q.get("now") == "1"))
             if p == "/api/state":
+                if q.get("fresh"):      # the page reads everything again
+                    _recent.clear()
+                    survey.doing()
                 with lock:
                     j = dict(job)
                 return self.send(200, dict(config=config, settings=shown_settings(), defaults=pipeline.DEFAULTS,
                                            results_only=results_only(), layout=layout_kind(), red=has_red(), colony_edge=colonies.EDGE,
                                            output_missing=results_gone(), experiment=experiment(),
                                            input_missing=bool(config["input"]) and not os.path.isdir(config["input"]),
+                                           **about_scans(),
                                            figure=load_figure() if config["output"] else {},
                                            results_home=RESULTS_HOME,
                                            java=java_available(), job=j, platform=platform.system()))
             if p == "/api/recent":
-                return self.send(200, recent_experiments(0 if q.get("all") else 4))
+                return self.send(200, recent_experiments(0, history=True) if q.get("all") else recent_experiments(4))
             if p == "/api/far":         # asked while an experiment is being opened: how many scans are read
-                return self.send(200, {"name": os.path.basename(config["input"] or config["output"] or ""), "done": survey.far[0], "total": survey.far[1]})
+                return self.send(200, dict(survey.far, name=os.path.basename(config["input"] or config["output"] or "")))
+            if p == "/api/who":
+                return self.send(200, who())
             if p == "/api/here":        # asked every few seconds by an open page: is everything still as it shows?
                 return self.send(200, dict(experiment=experiment(), running=job["running"], results=os.path.isdir(config["output"]),
                                            scans=os.path.isdir(config["input"]), gone=results_gone(), files=files_now()))
             if p == "/api/overview":
+                survey.doing("compare")
                 return self.send(200, {"overview": overview()})
             if p == "/api/range":
                 try:
@@ -1484,7 +1695,11 @@ class Handler(BaseHTTPRequestHandler):
             if p == "/api/folders":
                 if results_gone():
                     return self.send(200, [])
-                rows = [folder_row(n, path) for n, path in scan_folders().items()]
+                rows, all_ = [], scan_folders()
+                for i, (n, path) in enumerate(all_.items()):
+                    survey.check()
+                    survey.doing("check", i, len(all_))
+                    rows.append(folder_row(n, path))
                 now = dict(saved=sum(r["saved"] != "none" for r in rows), total=len(rows))
                 with lock:
                     e = known(config["input"], config["output"])
@@ -1589,13 +1804,20 @@ class Handler(BaseHTTPRequestHandler):
                     return self.fail(404, "not found")
                 return self.send(200, open(f, "rb").read(), mimetypes.guess_type(f)[0] or "application/octet-stream")
             return self.fail(404, "not found")
+        except survey.Stopped:
+            return self.send(409, {"error": "Other folders were opened.", "changed": True})
+        except (BrokenPipeError, ConnectionResetError):
+            return              # the page doesn't wait for this any more
         except Exception as e:
             traceback.print_exc()
             report.note_error()
-            return self.fail(500, plain(e))
+            # changed: something was removed or replaced while it was read, so asking again can help
+            return self.send(500, {"error": plain(e), "changed": isinstance(e, FileNotFoundError)})
 
     def do_POST(self):
         p = urlparse(self.path).path
+        survey.only_while(lambda: True)
+        survey.downloads(False)
         try:
             b = self.body()
             if self.elsewhere():
@@ -1622,6 +1844,10 @@ class Handler(BaseHTTPRequestHandler):
                 threading.Timer(0.4, self.server.shutdown).start()   # start.py installs it and starts again
                 return self.send(200, {"to": v})
             if p == "/api/config":
+                asked[0] += 1
+                mine = asked[0]
+                survey.only_while(lambda: asked[0] == mine)
+                survey.doing()
                 inp = tidy(b.get("input", config["input"]))
                 how, inside_of = "", ""
                 was_open = any(r["input"] == inp and r.get("made") for r in config["recent"])
@@ -1649,8 +1875,8 @@ class Handler(BaseHTTPRequestHandler):
                     how = "last" if last else "beside" if same_folder(os.path.dirname(out), os.path.dirname(inp)) else "new"
                 else:
                     out = tidy(b.get("output", config["output"]))
-                if inp and not os.path.isdir(inp):
-                    return self.fail(400, f"Input folder not found: {inp}")
+                if inp and not os.path.isdir(inp) and not (out and has_results(out)):      # with results they can be looked at
+                    return self.fail(400, f"Scan folder not found: {inp}")
                 if inp and out and inside(out, inp):
                     return self.fail(400, "The output folder can't be inside the input folder. Choose a separate folder.")
                 if inp and out and inside(inp, out):
@@ -1668,13 +1894,15 @@ class Handler(BaseHTTPRequestHandler):
                     except OSError as e:
                         return self.fail(400, plain(e))
                 with lock:
+                    survey.check()
                     if job["running"]:
                         return self.fail(409, "Wait for processing to finish before changing folders.")
                     if (inp, out) != (config["input"], config["output"]):
+                        opened[0] += 1
                         remember()
                         job.update(done=[], errors={}, problem="")      # those were about the other experiment
                     config.update(input=inp, output=out)
-                    remember(opened=time.strftime("%Y-%m-%dT%H:%M:%S"), removed=False)
+                    remember(opened=time.strftime("%Y-%m-%dT%H:%M:%S"), removed=False, blank=False)
                     save_config()
                     if settings and not os.path.exists(os.path.join(out, EXP_SETTINGS)):
                         os.makedirs(out, exist_ok=True)
@@ -1682,6 +1910,17 @@ class Handler(BaseHTTPRequestHandler):
                     if inp and out and os.path.isdir(out):
                         claim_results()
                 return self.send(200, dict(config, how=how, inside_of=inside_of, experiment=experiment()))
+            if p == "/api/download":    # the offloaded scans
+                with lock:
+                    if job["running"]:
+                        return self.fail(409, "Wait until processing has finished.")
+                asked[0] += 1
+                mine = asked[0]
+                survey.only_while(lambda: asked[0] == mine)
+                bad = download_scans()
+                if bad:
+                    return self.fail(502, f"{bad} scan{'s' if bad > 1 else ''} couldn't be downloaded. Check the internet connection, then try again.")
+                return self.send(200, {"ok": True})
             if p == "/api/recent":      # take one off the list of past scans, or put it back. No files change
                 with lock:
                     r = known(b.get("input"), b.get("output"))
@@ -1804,6 +2043,8 @@ class Handler(BaseHTTPRequestHandler):
                     on = b.get("on", True)
                     c.setdefault(name, {})[step] = check_token(step, path, info) if on else None
                     c[name][step + "_at"] = time.strftime("%Y-%m-%dT%H:%M:%S") if on else None
+                    if step == "images":
+                        c[name].pop("recheck", None)
                     os.makedirs(config["output"], exist_ok=True)
                     write_json(os.path.join(config["output"], CHECKS), c)
                 return self.send(200, folder_row(name, path))
@@ -1826,6 +2067,7 @@ class Handler(BaseHTTPRequestHandler):
                     if ranges == {c: list(S["display"][c]) for c in ranges}:
                         ranges = None   # same as the experiment's: not an adjustment
                 with adjust_lock:
+                    before = what_was_checked(review_dir(name))
                     try:
                         w = ensure_work(name)
                     except ValueError as e:
@@ -1841,6 +2083,8 @@ class Handler(BaseHTTPRequestHandler):
                     if not adj.get(name):
                         adj.pop(name, None)
                     save_adjustments(adj)
+                    run = (read_info(w) or {}).get("finished")
+                    keep_checks(name, before, run, run, file)
                 return self.send(200, folder_detail(name, path))
             if p == "/api/zstack":
                 # brightness and contrast of one z-stack sum; ranges null = standard
@@ -1930,7 +2174,7 @@ class Handler(BaseHTTPRequestHandler):
                     write_json(os.path.join(config["output"], FIGURE), f)
                 return self.send(200, f)
             if p == "/api/report":      # the text of a problem report; the page shows it, nothing is sent
-                return self.send(200, {"text": report.text(b.get("page") or {}, about_this(), b.get("problems") or [], known_names(),
+                return self.send(200, {"text": report.text(b.get("page") or {}, about_or_not(), b.get("problems") or [], known_names(),
                                                             b.get("steps") or [], about_folder(b.get("folder"), b.get("file"))),
                                        "url": report.REPO + "/issues/new"})
             if p == "/api/cancel":
@@ -1957,21 +2201,52 @@ class Handler(BaseHTTPRequestHandler):
                     subprocess.run(["xdg-open", f])
                 return self.send(200, {"ok": True})
             return self.fail(404, "not found")
+        except survey.Stopped:
+            return self.send(409, {"error": "Other folders were chosen.", "stopped": True})
         except Exception as e:
             traceback.print_exc()
             report.note_error()
             return self.fail(500, plain(e))
 
 
+def who():
+    """Which copy of the app this is: another one on this computer has its own folders and settings."""
+    return {"app": "thb-confocal-process", "copy": _hash([os.path.realpath(CONFIG)])}
+
+
+def open_port():
+    """A server on the usual port, or on the next free one if something else is there: (server, None).
+    (None, port) if this same copy is running already."""
+    for port in [PORT] if "CELLPIPE_PORT" in os.environ else range(PORT, PORT + 20):
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/who", timeout=2) as r:
+                if json.load(r) == who():
+                    return None, port
+            continue
+        except urllib.error.HTTPError:      # something else answers there
+            continue
+        except (OSError, ValueError, http.client.HTTPException):
+            pass
+        try:
+            return ThreadingHTTPServer(("127.0.0.1", port), Handler), port
+        except OSError:
+            pass
+    return None, None
+
+
 def main():
     _loaded.set()
     load_config()
-    url = f"http://127.0.0.1:{PORT}"
-    try:
-        srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
-    except OSError:
-        print(f"The app is already running (or port {PORT} is busy). Opening {url}")
-        webbrowser.open(url)
+    survey.load_facts(os.path.join(os.path.dirname(CONFIG), FACTS))
+    srv, port = open_port()
+    url = f"http://127.0.0.1:{port}"
+    if not port:
+        print(f"The app can't start: port {PORT} is used by another program. Close that program, or restart the computer.")
+        return 1
+    if not srv:
+        print(f"The app is already running. Opening {url}")
+        if "--no-browser" not in sys.argv:
+            webbrowser.open(url)
         return
     print(f"THB Confocal Process is running at {url}\nKeep this window open while you use it. Press Ctrl+C to stop.", flush=True)
     srv.code = 0

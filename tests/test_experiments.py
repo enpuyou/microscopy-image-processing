@@ -118,13 +118,19 @@ def test_trying_results_folders_leaves_no_empty_lines(app):
             os.makedirs(os.path.join(out, ".cellpipe_work", "A3_P1"))
             open(os.path.join(out, ".cellpipe_work", "A3_P1", "run_info.json"), "w").write("{}")
     r = app.get("/api/recent", all=1)
+    assert r["list"].pop(0)["open"]       # the open one comes first in the history, and isn't counted as another one
     assert [x["output"] for x in r["list"]] == [at["work"], at["settings"], app.out] and r["total"] == 3
     assert [(x["saved"], x["unsaved"], x["chosen"]) for x in r["list"][:2]] == [(0, 1, False), (0, 0, True)]
+    for n in ("same", "work"):      # their drive isn't connected: what was empty stays hidden, what had something stays
+        os.rename(at[n], at[n] + " away")
+    assert [x["output"] for x in app.get("/api/recent", all=1)["list"][1:]] == [at["work"], at["settings"], app.out]
+    for n in ("same", "work"):
+        os.rename(at[n] + " away", at[n])
     # other scans open: the latest line of these stays, empty or not
     other = os.path.join(app.dir, "other")
     os.makedirs(other)
     app.post("/api/config", input=other, output="")
-    assert [x["output"] for x in app.get("/api/recent", all=1)["list"]] == [at["later"], at["work"], at["settings"], app.out]
+    assert [x["output"] for x in app.get("/api/recent", all=1)["list"][1:]] == [at["later"], at["work"], at["settings"], app.out]
     # and taking it off the list doesn't bring an empty one back
     assert app.post("/api/recent", input=app.scans, output=at["later"], removed=True)["total"] == 3
 
@@ -136,7 +142,7 @@ def test_a_list_of_200_is_enough(app):
         app.post("/api/config", input=d, output="")
     r = app.get("/api/recent")
     assert r["total"] == 6 and [os.path.basename(x["input"]) for x in r["list"]] == ["exp4", "exp3", "exp2", "exp1"]
-    assert len(app.get("/api/recent", all=1)["list"]) == 6
+    assert len(app.get("/api/recent", all=1)["list"]) == 7
 
 
 def test_plots_are_drawn_again_when_the_names_are_read_differently(tmp_path):

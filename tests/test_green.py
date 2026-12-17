@@ -1,6 +1,7 @@
 """Scans without a red channel: stained area with one cutoff for every image."""
 import json
 import os
+import shutil
 import urllib.parse
 import urllib.request
 
@@ -123,20 +124,37 @@ def test_stack_range_follows_the_experiment():
 
 # ---------- a whole folder: the sample scans, read as if they had no red
 
-@pytest.fixture
-def green_scan(monkeypatch, tmp_path):
-    need(SCAN)
+def without_red(monkeypatch):
     load, read = core.load, survey.read
     monkeypatch.setattr(core, "load", lambda p: (lambda r: ({k: v for k, v in r[0].items() if k != "TRITC"}, *r[1:]))(load(p)))
     monkeypatch.setattr(survey, "read", lambda p: (lambda m: {**m, "channels": [c for c in m["channels"] if c != "TRITC"]})(read(p)))
     monkeypatch.setattr(zstack, "find", lambda *a: [])
-    out = tmp_path / "results"
+
+
+@pytest.fixture(scope="module")
+def green_done(tmp_path_factory):
+    """Two folders processed without red, once for all tests."""
+    need(SCAN)
+    out = tmp_path_factory.mktemp("green") / "results"
+    with pytest.MonkeyPatch.context() as m:
+        without_red(m)
+        process_green(out)
+    return out
+
+
+@pytest.fixture
+def green_scan(green_done, monkeypatch, tmp_path):
+    """A fresh copy of them, so tests can't affect each other."""
+    without_red(monkeypatch)
+    return str(shutil.copytree(green_done, tmp_path / "results"))
+
+
+def process_green(out):
     for name, gain in (("A3_P1", 40), ("B3_P1", 60)):
         pipeline.process_folder(SCAN, str(out / name), {"threshold": "fixed", "display": {"FITC": [500, 3600]}})
         info = json.load(open(out / name / "run_info.json"))
         info["microscope"]["gain"] = [[{"green": gain}, 8]]
         json.dump(info, open(out / name / "run_info.json", "w"))
-    return str(out)
 
 
 def test_a_folder_without_red(green_scan):

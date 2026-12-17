@@ -12,7 +12,7 @@ dependencies = [
     "pillow>=10",
     "tifffile>=2024.1",
     "pandas>=2.2",
-    "opencv-python-headless>=4.9",  # red/green/yellow pixel counts (port of count_rgy_pixel.ipynb)
+    "opencv-python-headless>=4.9,<5",  # 5.1 needs macOS 15; red/green/yellow pixel counts (port of count_rgy_pixel.ipynb)
     "matplotlib>=3.9",
 ]
 

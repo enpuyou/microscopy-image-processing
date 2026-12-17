@@ -1,21 +1,38 @@
 # THB Confocal Process
 
-A local web app that turns Nikon confocal scans (`.nd2`) of BactoView-stained bacterial colonies in tubes
-into turned images, live and dead areas, colony counts and plots. It replaces the manual Fiji steps: turn each
-scan so the tube center is on the left, set brightness/contrast, split the channels, make a composite, and run
-Analyze Particles.
+An app for people who image stained bacterial colonies on a Nikon confocal. It opens the `.nd2` scans of an
+experiment, finds the colonies, counts them, measures the stained area, and compares your conditions in plots. With a
+red channel for dead cells it also tells live from dead area. You don't need to know how to program or use Fiji.
 
 Everything runs on your own computer. The scans are only read, never changed.
 
+![Step 3: one image with its counted colonies outlined, and the numbers beside it](docs/step3.png)
+
+*(The images here are made up, to show the page.)*
+
+In short:
+
+1. **Choose** the folder of the experiment. The app says if something about the scans looks unusual. Then process it.
+2. **Check** that each image shows the right place and faces the right way.
+3. **Look** at each image with its counted colonies outlined.
+4. **Save** the results: images, tables for Excel, and a record of the settings.
+5. **Plot** the conditions side by side, and save the figures.
+
+It does what used to be done by hand in Fiji: turn each scan so the tube center is on the left, set brightness and contrast,
+split the channels, make a composite, and run Analyze Particles.
+
 ## Install (once)
 
-You need a Mac or a Windows PC and an internet connection the first time. Nothing else: the app uses
+You need a Mac (macOS 13 or newer with an Apple chip, macOS 14 or newer with Intel) or a Windows PC, and an internet
+connection the first time. Nothing else: the app uses
 [uv](https://docs.astral.sh/uv/), which installs the right Python and libraries inside this folder only.
 
 1. **[Download the app](https://github.com/enpuyou/thb-confocal-process/releases/latest/download/thb-confocal-process.zip)**
    and unzip it somewhere you'll find it again (for example `Documents`).
-2. **Mac:** double-click **`Start.command`**. If macOS says it can't be opened, right-click it, choose **Open**,
-   then **Open** again (only the first time). If `uv` is missing, the window offers to install it: type `y`.
+2. **Mac:** double-click **`Start.command`**. The first time, macOS blocks it because it doesn't come from the App Store:
+   close that message, open **System Settings > Privacy & Security**, scroll down, and click **Open Anyway** beside
+   `Start.command`. (On macOS 14 and older you can also right-click the file and choose **Open**.) If `uv` is missing, the
+   window offers to install it: press Enter.
 3. **Windows:** install uv first (open PowerShell and run
    `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"`), then double-click
    **`Start.bat`**.
@@ -30,7 +47,8 @@ for updates* at the bottom of the page. Scans, results and the folders you chose
 doesn't start, the app goes back to the one you had.
 
 **Report a problem** (the bug in the top bar) opens GitHub's page for a new issue, filled in with your sentence, your last
-steps, the settings, recent errors and how the open folder was read (no counts or other results). You can look at all of it first and send it yourself; issues are public, so paths and folder names are left out.
+steps, the settings, recent errors and how the open folder was read (no counts or other results). You can look at all of it first and send it yourself; issues are public, so paths and the names of folders
+and scans are left out.
 
 The app asks GitHub for the newest version number when you open it, and sends nothing about you or your data.
 *Check for updates* in Settings looks again at any time. Changes
@@ -39,18 +57,23 @@ you made to the app's own code are replaced by an update. A `git clone` doesn't 
 Copies downloaded before version 1.0.0 don't have the button: download the app once more with the link above. To keep
 the folders you chose, copy `app_config.json` from the old app folder to the new one.
 
+## Remove it
+
+Delete the app's folder. Your scans and results stay where they are. `uv` and what it downloaded are in your home folder:
+`uv cache clean` in a terminal removes the downloads.
+
 ## Use it
 
 1. Double-click `Start.command` (Mac) or `Start.bat` (Windows). A page opens in your browser at
-   http://127.0.0.1:8765. **Keep the terminal window open** while you use it; close it (or press Ctrl+C) to stop.
+   http://127.0.0.1:8765 (or 8766, 8767, … if another program uses that address). **Keep the terminal window open** while you use it; close it (or press Ctrl+C) to stop.
 2. Go through the five steps at the top of the page:
 
 | Step | What you do |
 |---|---|
-| 1 Choose folders | Pick the experiment folder with the scan folders (for example `JZ2_017`, holding `A3_P1`, `A3_P2`, …), and a **separate, empty** results folder. The top of the page says what to do next. Below it are the folders, laid out by condition and day (or sample), and what looks unusual. Then **Process all**. |
+| 1 Choose folders | Pick the experiment folder with the scan folders (for example `Experiment 1`, holding `A3_P1`, `A3_P2`, …), and a **separate, empty** results folder. The top of the page says what to do next. Below it are the folders, laid out by condition and day (or sample), and what looks unusual. Then **Process all**. |
 | 2 Check positions | For each cut of the tube: where the scans were taken and each one after turning. The tube center should be on the left in every image. Folders of separate places with nothing odd about them can be marked as right together. If such a folder has a stitched overview (`Large Image`), it is shown with a box where each scan was taken; a click on a box or image opens it on step 3. |
 | 3 Check images and counts | Each capture large, with the counted colonies outlined. Switch layers with the buttons (outlines, what is counted, composite, green, red, brightfield, as scanned). On the right: live and dead area, colonies, thresholds and quality flags. Adjust **Brightness** and **Contrast** for green or red if a capture needs it; the counts update when you let go of the slider. A z-stack has the same sliders for brightfield too. |
-| 4 Save | Nothing is written to the results folder until you save here. **Save** copies every checked folder into the results folder and updates `experiment_summary.csv`. Only an earlier save is replaced: files you added to a saved folder stay, and a folder with scans, or one the app didn't make, is never replaced. |
+| 4 Save the results | Nothing is written to the results folder until you save here. **Save** copies every checked folder into the results folder and updates `experiment_summary.csv`. Only an earlier save is replaced: files you added to a saved folder stay, and a folder with scans, or one the app didn't make, is never replaced. |
 | 5 Plots | Compare conditions, follow them over the days, see live and dead area from the tube center to the outer layer, or each colony's position and size. **Save…** asks for a name and the formats (PNG at 500 dpi, SVG, PDF; each panel on its own if you like) and writes them, with a CSV of the numbers, to `<results>/plots/`. The list at the bottom shows every saved plot. |
 
 Tips:
@@ -58,8 +81,9 @@ Tips:
 - "I checked …" only records that someone looked; it never changes a result.
 - On step 3 every image of the folder has a mark under its name: a circle per capture, a square per z-stack (filled =
   looked at, ringed = open now, dashed = a retake that isn't used). ↑ ↓ go through them in this order, and a click
-  opens one. An image counts as looked at after a moment on screen. The marks clear when
-  processing the folder again changes its images or counts.
+  opens one. An image counts as looked at after a moment on screen. When processing again or a
+  new brightness changes an image or its counts, that image loses its mark and the folder is no longer checked; the
+  images that stayed the same keep theirs.
 - A z-stack on step 3 shows its sum, or one slice at a time with *Slices*: move the *Depth* slider under the image, or use
   the keys [ and ]. Slices are read from the scans, so these must be connected; nothing is saved for them.
 - *Find colonies* (step 3, with *Slices* chosen) traces the colonies of a z-stack through its slices and outlines them.
@@ -74,7 +98,7 @@ Tips:
   *Process again* (or *Process some again*) beside the main button processes any folders you tick, whether something changed or not.
 - The row of steps hides after 3 seconds without use; its colored lines stay. Scroll up a little, or rest the
   pointer at the top edge or where it was, to get it back. Keys don't bring it back.
-- *Past scans* on step 1 shows the three last experiments, and *All* the whole list with where each one is now and a search. A
+- *Past scans* on step 1 shows the three last experiments, and *All* the whole list, with the open one first, with where each one is now and a search. A
   click opens the scans together with their results. *Remove* takes one off the list only; no files are deleted.
 - A word with a dotted line explains itself when you point at it. Press **?** for all keys.
 - An image the app flags has an orange mark, and its number on the right is orange: point at it for the reason.
@@ -210,8 +234,11 @@ Send the whole results folder; it holds the results, settings, checks, adjustmen
 
 ### If something goes wrong
 
-- **The page doesn't open:** open http://127.0.0.1:8765 yourself. If the window says the port is in use, the app
-  is already running in another window.
+- **The page doesn't open:** open the address that the Start window shows (usually http://127.0.0.1:8765) yourself.
+- **A download fails at the first start:** connect, then start it again; it goes on
+  where it stopped.
+- **"The disk with the results is almost full":** processing stopped before the folder that doesn't fit. Free some space, then
+  process again; the folders before it are done.
 - **"Choose…" does nothing on Windows:** type or paste the folder path into the box instead.
 - **A folder shows a problem (orange):** open it on step 1 or 2; the message says what didn't fit (for example a
   missing scan). Its other results are still made.
@@ -221,7 +248,15 @@ Send the whole results folder; it holds the results, settings, checks, adjustmen
 - **"The results folder isn't there":** it was moved, renamed, or its drive isn't connected. Connect the drive, or choose the
   folder again on step 1. Nothing is written until then.
 - **"The app isn't running":** the window that Start opened was closed. Start the app again; the page continues by itself.
-- **"Scans not found":** the drive with the scans isn't connected. Connect it, or choose the scan folder again.
+- **Opening takes long:** the page says which scan it is reading. On a slow drive, the first time can take minutes. *Choose
+  another folder* stops it; nothing is changed, and the experiment stays in Past scans.
+- **"Scans not found":** the drive with the scans isn't connected. Connect it, or choose the scan folder again. If the
+  results are there, they open without the scans: you can look at the images, counts and plots, but not process.
+- **"… is offloaded":** OneDrive, iCloud and similar services can keep files only in the cloud. The app doesn't download
+  scans by itself: press *Download the scans*, or process a folder, which downloads its own. What was read from a scan
+  once (its place, time and channels, no images) is kept in `scan_facts.json` in the app folder, so it opens again without a download.
+- **"The results can't be read now":** they are in the cloud or on a drive that doesn't answer. Nothing is written until
+  they can be read again.
 
 ## Command line
 
@@ -301,28 +336,23 @@ In the results folder itself: `experiment_summary.csv` (all saved folders' summa
 ### Tests
 
 ```
-uv run --group dev pytest
+uv sync --group dev
+.venv/bin/python tests/run.py quick
+.venv/bin/python tests/run.py change web/app.js app.py
+.venv/bin/python tests/run.py release
 ```
+
+*quick* (about 20 seconds) after each edit, *change* with the changed files (up to about 80 seconds) before handing a change over, and
+*release* before a release: everything, the pages also in Safari's engine, and a new install and update. Which file needs which tests is
+in the table at the top of `tests/run.py`. `uv run --group dev pytest` runs all tests one after the other.
+
 
 They cover the checks on step 1, scans without red, orientation and retakes, counting, z-stack sums, processing and saving, recognising scans, plots, the plot over days, results-only mode and
 the methods text. They run on copies in a temporary folder, never on your results. Tests that need real scans use
 `sample_image/`, which isn't in the repository, and are skipped without it. The tests are only in a `git clone`, not in
 the ZIP download, which leaves out what the app doesn't need to run (see `.gitattributes`).
 
-### Releases
-
-People get a new version only when you make a release; ordinary pushes don't reach them. In a `git clone`, with
-everything committed:
-
-```
-uv run --no-project python release.py 1.1.0 "What's new, in a short line" "Another line"
-uv run --no-project python release.py --check
-uv run --no-project python release.py --publish
-```
-
-The first sets the version, runs the tests and builds the files in `dist/`. The second installs that build as a new user
-would, with nothing downloaded before, and updates the version that is out now to it. The third pushes and publishes, and
-refuses if the second hasn't passed for this build. `--check` works on a Mac.
+Making a release: [docs/RELEASES.md](docs/RELEASES.md).
 
 ## How it works
 

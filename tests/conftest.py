@@ -10,10 +10,12 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
 
 import pytest
 
@@ -21,6 +23,23 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 SCAN = os.path.join(ROOT, "sample_image", "origin_scan", "A3_P1")
 MANUAL = os.path.join(ROOT, "sample_image", "processed", "A2_P1")
+
+
+def pytest_addoption(parser):
+    parser.addoption("--quick", action="store_true", help="only tests that start no app and process no scans, and those marked smoke")
+    parser.addoption("--safari", action="store_true", help="also open the pages in Safari's engine (Mac only)")
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "smoke: part of --quick although it starts the app")
+
+
+def pytest_collection_modifyitems(config, items):
+    if config.getoption("--quick"):
+        slow = {"processed", "green_done"}
+        out = [i for i in items if slow & set(i.fixturenames) and not i.get_closest_marker("smoke")]
+        config.hook.pytest_deselected(items=out)
+        items[:] = [i for i in items if i not in out]
 
 
 def need(path):
@@ -46,12 +65,12 @@ class App:
                                           "CELLPIPE_UPDATE_URL": "http://127.0.0.1:9",
                                           "CELLPIPE_RESULTS_HOME": os.path.join(self.dir, "home")},
                                      stdout=self.log, stderr=self.log)
-        for _ in range(120):
+        for _ in range(600):
             try:
                 self.get("/api/state")
                 return
             except OSError:
-                time.sleep(0.25)
+                time.sleep(0.05)
         self.stop()
         raise RuntimeError("the app didn't start: " + open(self.log.name).read()[-2000:])
 
@@ -83,11 +102,11 @@ class App:
 
     def wait(self):
         """Until processing has finished, without errors."""
-        for _ in range(600):
+        for _ in range(3000):
             job = self.get("/api/state")["job"]
             if not job["running"]:
                 break
-            time.sleep(0.5)
+            time.sleep(0.1)
         assert not job["running"] and not job.get("errors"), job
 
     def folder(self, name="A3_P1"):
@@ -101,7 +120,21 @@ class App:
 def processed(tmp_path_factory):
     """One sample folder, processed and saved once through the app: {scans/, results/}."""
     need(SCAN)
-    d = tmp_path_factory.mktemp("processed")
+    shared = os.environ.get("CELLPIPE_TEST_SHARED")     # set by run.py: several pytests at once make it only once
+    if not shared:
+        return process_sample(tmp_path_factory.mktemp("processed"))
+    import fcntl
+    d = Path(shared) / "processed"
+    with open(os.path.join(shared, "lock"), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)                # the others wait here until it is complete
+        if not d.exists():
+            made = Path(tempfile.mkdtemp(dir=shared))
+            process_sample(made)
+            os.rename(made, d)
+    return d
+
+
+def process_sample(d):
     os.makedirs(d / "scans" / "A3_P1")
     for f in glob.glob(os.path.join(SCAN, "Captured*.nd2")):
         shutil.copy2(f, d / "scans" / "A3_P1")

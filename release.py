@@ -23,6 +23,7 @@ import sys
 import tempfile
 import threading
 import time
+import tomllib
 import urllib.request
 import zipfile
 from functools import partial
@@ -130,8 +131,28 @@ class Copy:
             pass
 
 
+OLDEST_MAC = {"arm64": 13, "x86_64": 14}       # as the README says
+
+
+def check_macs():
+    """Every library must have a build for the oldest macOS the README promises: the newest ones drop old systems."""
+    with open(os.path.join(ROOT, "uv.lock"), "rb") as fh:
+        packages = tomllib.load(fh)["package"]
+    bad = []
+    for p in packages:
+        builds = [re.search(r"-macosx_(\d+)_\d+_(\w+)\.whl", w["url"]) for w in p.get("wheels", [])]
+        pure = any(w["url"].endswith("-any.whl") for w in p.get("wheels", []))
+        for chip, oldest in OLDEST_MAC.items():
+            needs = [int(m[1]) for m in builds if m and m[2] in (chip, "universal2")]
+            if needs and not pure and min(needs) > oldest:
+                bad.append(f"{p['name']} {p['version']} needs macOS {min(needs)} ({chip})")
+    if bad:
+        sys.exit("Can't be installed on the oldest Macs: " + "; ".join(bad))
+
+
 def check():
     """A new install, and an update of the version that is out now, with the ZIP in dist/."""
+    check_macs()
     with open(os.path.join(DIST, "version.json")) as fh:
         info = json.load(fh)
     z, top, copies = os.path.join(DIST, NAME + ".zip"), tempfile.mkdtemp(prefix="release-check-"), []

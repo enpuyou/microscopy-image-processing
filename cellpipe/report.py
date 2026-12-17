@@ -27,7 +27,7 @@ def note_error():
 def clean(text, names=()):
     text = PATH.sub(lambda m: m[0] if m[0].startswith("/api/") else "(path)", str(text))
     for n in sorted((n for n in names if n), key=len, reverse=True):
-        text = re.sub(rf"(?<!\w){re.escape(n)}(?!\w)", "(folder)", text)
+        text = re.sub(rf"(?<!\w){re.escape(n)}(?!\w)", names[n] if isinstance(names, dict) else "(folder)", text)
     return " ".join(text.split())[:400]
 
 

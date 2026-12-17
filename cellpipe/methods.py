@@ -59,7 +59,10 @@ def write(out_root, folders):
     min_size = same("smallest particle sizes", lambda i: i["settings"]["min_size"])
     on = same("threshold inputs", lambda i: i["settings"]["threshold_on"])
     display = same("brightness and contrast ranges", lambda i: i["settings"]["display"])
-    versions = same("software versions", lambda i: i["versions"])
+    versions = same("software versions", lambda i: {k: v for k, v in i["versions"].items() if k != "app"})
+    apps = sorted({i["versions"].get("app") or "" for i in infos})
+    if "" in apps:
+        notes.append("Some folders don't say which version of the app processed them: it was 1.4.0 or earlier. Process them again, or add the version yourself.")
 
     px = sorted({round(float(v), 3) for v in used["um_per_px"].dropna()})
     dims = sorted({(int(w), int(h)) for w, h in zip(used["width_px"], used["height_px"])})
@@ -108,7 +111,7 @@ def write(out_root, folders):
          + (f" By hand, {_join(hands)}." if (hands := [f"{_n(k, 'image')} {'was' if k == 1 else 'were'} {what}" for k, what in (
              (turned, "turned"), (kept, "kept that the rules would have left out"), (dropped, "left out")) if k]) else "")]
     s.append("Images were processed with a custom Python pipeline (THB Confocal Process, "
-             f"version {versions.get('pipeline', '?')}; https://github.com/enpuyou/thb-confocal-process)."
+             f"{'versions' if len(apps) > 1 else 'version'} {_join(a or '[version]' for a in apps)}; https://github.com/enpuyou/thb-confocal-process)."
              + (" Scans were grouped into tube cross-sections by stage position and rotated in steps of 90° so that the "
                 "tube center was on the left of every image." if layouts == {"tube"} else ""))
     ranges = ((f"Fixed display ranges were applied to all images (green {g[0]}–{g[1]}, red {r[0]}–{r[1]})" if red

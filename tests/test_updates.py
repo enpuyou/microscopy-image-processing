@@ -15,7 +15,7 @@ NEED = {"app.py": "new app", "start.py": "new start", "pyproject.toml": "new pro
 
 def make_zip(files, version="9.0.0", manifest=None):
     b = io.BytesIO()
-    man = {"version": version, "files": {f: hashlib.sha256(t.encode()).hexdigest() for f, t in files.items()}}
+    man = {"version": version, "files": {f: hashlib.sha256(t if isinstance(t, bytes) else t.encode()).hexdigest() for f, t in files.items()}}
     man["files"].update(manifest or {})
     with zipfile.ZipFile(b, "w") as z:
         for f, t in files.items():

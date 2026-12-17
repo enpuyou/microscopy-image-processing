@@ -307,7 +307,7 @@ def load(out_root, only=None):
     names = survey.read_names([os.path.basename(os.path.dirname(p)) for p in infos], *_choices(out_root))[0]
     for ri in infos:
         d = os.path.dirname(ri)
-        if only is not None and os.path.basename(d) not in only:
+        if only is not None and core.same(os.path.basename(d)) not in {core.same(n) for n in only}:
             continue
         sp = os.path.join(d, "summary.csv")
         if not os.path.exists(sp) or not os.path.exists(os.path.join(d, "area_profile.csv")):

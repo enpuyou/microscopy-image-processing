@@ -1,0 +1,97 @@
+"""The page itself, in a browser without a window: every step opens, and what is clicked reaches the results.
+In Chrome; with --safari (before a release) also in Safari's engine."""
+import json
+import os
+import re
+import sys
+
+import browser
+import pandas as pd
+import pytest
+from conftest import ROOT
+
+
+def text(*path):
+    with open(os.path.join(ROOT, *path), encoding="utf-8") as fh:
+        return fh.read()
+
+
+@pytest.fixture(params=["chrome", "safari"])
+def page(app, request, tmp_path):
+    """page(script): what it returns, run in the page after page.js."""
+    both = request.config.getoption("--safari")
+    if request.param == "safari" and not both:
+        pytest.skip("only with --safari")
+    if not (browser.chrome() if request.param == "chrome" else sys.platform == "darwin"):
+        (pytest.fail if both else pytest.skip)(f"no {request.param} on this computer")
+    d = tmp_path / "browser"
+    d.mkdir()
+    run = browser.in_chrome if request.param == "chrome" else browser.in_safari
+    return lambda script: run(f"http://127.0.0.1:{app.port}/", text("tests", "page.js") + script, str(d))
+
+
+def test_the_page_asks_only_for_what_the_app_has():
+    has = set(re.findall(r'"(/api/[a-z/]+)"', text("app.py")))
+    asks = set(re.findall(r"/api/[a-z]+(?:/[a-z]+)*/?", text("web", "app.js") + text("web", "topbar.js")))
+    assert len(asks) > 30 and asks <= has
+
+
+@pytest.mark.smoke
+def test_every_step_opens(page):
+    assert page("""
+        await go('folders','[data-edit="in"]');
+        if(!$('#main').innerText.includes('The folder is processed.'))found.push('step 1 does not say that the folder is processed');
+        await go('positions-A3_P1','[data-check="positions"]');
+        await go('images-A3_P1','#view img');
+        for(const b of ['counted','C1','C2','TD','orig','comp','outlines']){await click(`[data-layer="${b}"]`);await go('images-A3_P1','#view img')}
+        await go('images-A3_P1/SUM_ND%20Acquisition','#view img');
+        await go('files','[data-mt="write"]');
+        await go('plots','.figure svg');
+        await go('settings','#save');
+        return trouble()""") == []
+
+
+def test_what_is_done_on_the_page_reaches_the_results(app, page):
+    """Brightness of one image, a check, Save, and another range for all images."""
+    before = pd.read_csv(os.path.join(app.out, "A3_P1", "summary.csv")).set_index("file")
+    r = page("""
+        await go('positions-A3_P1','[data-check="positions"]');await click('[data-check="positions"]');
+        await until('the check',async()=>(await folder()).checks.positions);
+        await go('images-A3_P1/Captured%201','[data-bc="FITC"][data-k="b"]');
+        const s=$('[data-bc="FITC"][data-k="b"]');s.value=30;
+        s.dispatchEvent(new Event('input',{bubbles:true}));s.dispatchEvent(new Event('change',{bubbles:true}));
+        await until('the new counts',async()=>(await folder()).saved==='unsaved');
+        const shown=$('[data-range="FITC"]')?.textContent;
+        await go('files','[data-store]');await click('[data-store]');
+        await until('Save',async()=>(await folder()).saved==='saved');
+        await go('folders','[data-rangeopen]');await click('[data-rangeopen]');
+        await until('the examples',()=>$('#rlo')&&$$('.ex img[src]').length>=4);
+        const lo=$('#rlo');lo.value=700;lo.dispatchEvent(new Event('input',{bubbles:true}));await click('[data-rangeuse]');
+        await until('the new range',async()=>(await api('/api/state')).settings.display.FITC[0]===700);
+        return {shown,trouble:trouble()}""")
+    assert r["trouble"] == []
+    with open(os.path.join(app.out, "A3_P1", "run_info.json")) as fh:
+        kept = json.load(fh)["adjusted"]
+    assert list(kept) == ["Captured 1"] and " to ".join(map(str, kept["Captured 1"]["FITC"])) == r["shown"]
+    now = pd.read_csv(os.path.join(app.out, "A3_P1", "summary.csv")).set_index("file")
+    assert list(now.index[now["green_area_px"] != before["green_area_px"]]) == ["Captured 1"]       # only the image whose slider moved
+    assert app.folder()["status"] == "outdated"                     # another range: to be processed again
+
+
+def test_a_moved_slider_is_not_lost(app, page):
+    """Also when the page is drawn again, or another image is opened, before it was sent."""
+    r = page("""
+        const move=(c,k,v)=>{const s=$(`[data-bc="${c}"][data-k="${k}"]`);s.value=v;['input','change'].forEach(t=>s.dispatchEvent(new Event(t,{bubbles:true})))};
+        const value=(c,k)=>$(`[data-bc="${c}"][data-k="${k}"]`).value;
+        await go('images-A3_P1/Captured%201','[data-bc="FITC"][data-k="b"]');
+        move('FITC','b',30);dispatchEvent(new HashChangeEvent('hashchange'));
+        const during=value('FITC','b');
+        await until('the first',async()=>(await folder()).adjusted===1);
+        const after=value('FITC','b');
+        move('TRITC','c',20);location.hash='images-A3_P1/Captured%202';
+        await until('the next image',()=>$('#main h2').innerText.includes('Captured 2'));
+        const other=value('FITC','b');move('FITC','b',-20);
+        await until('both',async()=>(await folder()).adjusted===2);
+        await go('images-A3_P1/Captured%201','[data-bc="FITC"][data-k="b"]');
+        return {during,after,other,first:[value('FITC','b'),value('TRITC','c')],trouble:trouble()}""")
+    assert r == {"during": "30", "after": "30", "other": "0", "first": ["30", "20"], "trouble": []}

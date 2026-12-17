@@ -1,9 +1,11 @@
 """Loading, orientation and image rendering shared by every engine."""
 import glob
 import itertools
+import json
 import math
 import os
 import re
+import unicodedata
 from datetime import datetime
 
 import nd2
@@ -18,16 +20,40 @@ DISPLAY = {"FITC": (500, 3600), "TRITC": (1000, 3100)}
 CHANNELS = {"C1": "FITC", "C2": "TRITC"}
 
 
+class Unread(OSError):
+    """A file that is there but can't be read now: offloaded and offline, refused, or its drive doesn't answer."""
+
+
+def read_json(path, default=None):
+    """What a file holds, or default if there is no such file (or it isn't JSON). A file that is there but can't be
+    read raises Unread: it must never count as empty, or the next thing saved would replace it."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh)
+    except (FileNotFoundError, NotADirectoryError, ValueError):
+        return default
+    except OSError as e:
+        raise Unread(e.errno, e.strerror, path) from e
+
+
 def matching(folder, *pattern):
     """glob in a folder whose own name may have [ ] or * in it."""
     return glob.glob(os.path.join(glob.escape(folder), *pattern))
+
+
+ND2 = "*.[nN][dD]2"
+
+
+def same(name):
+    """A name to compare with: some disks store an accented letter as two characters, others as one."""
+    return unicodedata.normalize("NFC", name)
 
 
 def find_captures(folder, ignore=()):
     """The single images in a folder, recognised by their contents, so a misnamed one isn't missed.
     Z-stacks and stitched images aren't captures. ignore: names the user left out."""
     from . import survey
-    return sorted((p for p in matching(folder, "*.nd2")
+    return sorted((p for p in matching(folder, ND2)
                    if os.path.splitext(os.path.basename(p))[0] not in ignore and survey.is_capture(p)), key=natural_key)
 
 
@@ -58,6 +84,8 @@ def read_meta(path):
 def load(path):
     """Return ({channel: 2D uint16 array}, (stage x, stage y) in um, um per pixel,
     acquisition time, significant bits per pixel)."""
+    from . import survey
+    survey.must_be_here(path)
     with nd2.ND2File(path) as f:
         names = [c.channel.name for c in f.metadata.channels]
         sp = f.frame_metadata(0).channels[0].position.stagePositionUm

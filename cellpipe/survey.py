@@ -4,11 +4,14 @@ Everything here is a fixed rule on the metadata that the microscope wrote into e
 pixels are read). "Usual" always means what most of the same experiment's folders or files have.
 A finding is only reported: the user marks it as fine, or leaves the scan out.
 """
+import errno
 import json
 import os
+import queue
 import re
+import threading
 from collections import Counter, defaultdict
-from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from statistics import median
 
 import nd2
@@ -16,7 +19,9 @@ import numpy as np
 
 from . import core
 
+_me = threading.local()      # what applies to the thread that asks, see only_while() and downloads()
 _cache = {}      # (path, size, modification time) -> metadata
+_new = []        # what was read since the facts were kept the last time
 _tubes = {}      # (places, times) of a folder -> looks_like_tube()
 COLOR = {"FITC": "green", "TRITC": "red", "TD": "brightfield"}
 WAVELENGTH = {"488": "green", "561": "red"}
@@ -25,17 +30,26 @@ USUAL = 0.6      # the same for counts per folder
 FAR = 1.5        # laser power or gain this many times above or below the experiment's median is out of range
 
 
+AWAY = (errno.EIO, errno.ENXIO, errno.ENODEV, errno.ENOENT, errno.ESTALE, errno.ETIMEDOUT)     # what a drive that was pulled out says
+
+
 # ---------- one file
 
 def read(path):
     """Metadata of one .nd2 file. kind: image (one plane), stack (slices), large (stitched),
-    other (time series, several positions, color camera) or unreadable."""
+    other (time series, several positions, color camera), unreadable, or away (offloaded, and not downloaded for this). A file that isn't there any more, or
+    whose drive is gone, raises OSError: it isn't a broken scan, and is read again when it is back."""
     st = os.stat(path)
     key = (path, st.st_size, st.st_mtime_ns)
     if key not in _cache:
+        if not may_download() and is_offloaded(path):
+            return dict(kind="away")        # not kept: what it is isn't known until it is downloaded
         try:
             _cache[key] = _read(path)
+            _new.append(key)
         except Exception as e:
+            if isinstance(e, OSError) and e.errno in AWAY or not os.path.exists(path):
+                raise FileNotFoundError(errno.ENOENT, "The scan isn't there any more", path) from e
             _cache[key] = dict(kind="unreadable", error=f"{type(e).__name__}: {e}")
     return _cache[key]
 
@@ -72,24 +86,173 @@ def _read(path):
                 average=one(r"Average/Integrate Count\}: (\d+)"), gain_linear=one(r"\{HV LinearCorrection\}: (\w+)"))
 
 
-far = [0, 0]        # how many scans are read, and of how many, while an experiment is opened
+# ---------- what was read before, kept on this computer
+
+FACTS = 1           # goes up when _read() gives something else
+KEPT = 20000        # scans, about 0.6 KB each
+
+
+def keep_facts(path):
+    """Write down what is known of the scans, so the next start needs to read only new and changed ones."""
+    if not _new:
+        return
+    _new.clear()
+    rows = [[*k, {**v, "when": v["when"].isoformat() if v.get("when") else None}] for k, v in list(_cache.items())
+            if v["kind"] != "unreadable"][-KEPT:]
+    try:
+        with open(path + ".tmp", "w", encoding="utf-8") as fh:
+            json.dump({"version": FACTS, "scans": rows}, fh, separators=(",", ":"), default=float)
+        os.replace(path + ".tmp", path)
+    except OSError:
+        pass            # only a convenience
+
+
+def load_facts(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            d = json.load(fh)
+        if d["version"] != FACTS:
+            return
+        for p, size, changed, v in d["scans"]:
+            v["when"] = datetime.fromisoformat(v["when"]) if v["when"] else None
+            _cache.setdefault((p, size, changed), v)
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+
+
+# ---------- offloaded scans: OneDrive, iCloud and the like show a file whose contents are only in the cloud.
+# Reading it downloads it, which can take long and fill the disk, so the app only does that when asked to.
+
+DATALESS = 0x40000000       # SF_DATALESS in macOS's sys/stat.h
+
+
+class Offloaded(OSError):
+    """This needs a scan that is offloaded, and nobody asked to download it."""
+
+
+def is_offloaded(path):
+    """Is only the name of this file or folder on the computer? Looking doesn't download it."""
+    try:
+        return bool(getattr(os.stat(path), "st_flags", 0) & DATALESS)
+    except OSError:
+        return False
+
+
+def downloads(yes):
+    """May this thread download what is offloaded? Yes, unless it answers a page."""
+    _me.may = yes
+
+
+def may_download():
+    return getattr(_me, "may", True)
+
+
+def must_be_here(path):
+    if not may_download() and is_offloaded(path):
+        raise Offloaded(errno.EAGAIN, "This scan is offloaded", path)
+
+
+def offloaded(folders):
+    """{"n", "bytes", "unknown": how many of them were never read} of the offloaded scans in these folders."""
+    out = dict(n=0, bytes=0, unknown=0)
+    for p in offloaded_files(folders):
+        st = os.stat(p)
+        out["n"] += 1
+        out["bytes"] += st.st_size
+        out["unknown"] += (p, st.st_size, st.st_mtime_ns) not in _cache
+    return out
+
+
+def offloaded_files(folders):
+    if not hasattr(os.stat_result, "st_flags"):
+        return []
+    return [p for d in folders if not d.startswith("/Volumes/") for p in core.matching(d, core.ND2) if is_offloaded(p)]
+
+
+def fetch(path):
+    """Download a file: reading from it does that. OSError if it can't be."""
+    if is_offloaded(path):
+        with open(path, "rb") as fh:
+            fh.read(1)
+            if is_offloaded(path):      # only a part came
+                while fh.read(1 << 20):
+                    pass
+    return True
+
+
+# ---------- reading many files, while somebody waits
+
+class Stopped(Exception):
+    """Other folders were chosen while these were being read."""
+
+
+far = {"doing": "", "done": 0, "total": 0}      # what is done while an experiment is opened, and how far it is
+
+
+def doing(what="", done=0, total=0):
+    far.update(doing=what, done=done, total=total)
+
+
+def only_while(wanted):
+    """What this thread reads is only wanted while wanted() is true: check() ends it after that."""
+    _me.wanted = wanted
+
+
+def check():
+    if not getattr(_me, "wanted", lambda: True)():
+        raise Stopped()
+
+
+def side_by_side(one, items, what, n=8):
+    """[one(x) for x in items], n at a time, so a slow drive isn't waited for one file at a time. None where the
+    file was gone. A drive that stops answering keeps neither check() nor closing the app waiting."""
+    items, out, todo, got = list(items), [], queue.SimpleQueue(), queue.SimpleQueue()
+    for x in enumerate(items):
+        todo.put(x)
+    stop, may = threading.Event(), may_download()
+
+    def work():
+        downloads(may)
+        while not stop.is_set():
+            try:
+                i, x = todo.get_nowait()
+            except queue.Empty:
+                return
+            try:
+                got.put((i, one(x), None))
+            except OSError:
+                got.put((i, None, None))
+            except Exception as e:
+                got.put((i, None, e))
+    for _ in range(min(n, len(items))):
+        threading.Thread(target=work, daemon=True).start()
+    try:
+        doing(what, 0, len(items))
+        while len(out) < len(items):
+            check()
+            try:
+                out.append(got.get(timeout=0.3))
+            except queue.Empty:
+                continue
+            if out[-1][2]:
+                raise out[-1][2]
+            doing(what, len(out), len(items))
+    finally:
+        stop.set()
+    return [v for _, v, _ in sorted(out, key=lambda x: x[0])]
 
 
 def read_ahead(folders):
-    """Read the files of many folders side by side, so a slow drive isn't waited for one file at a time."""
-    ps = [p for d in folders for p in core.matching(d, "*.nd2")]
-    known = {k[0] for k in _cache}
-    ps = [p for p in ps if p not in known]
-    if len(ps) > 8:
-        far[:] = 0, len(ps)
-        with ThreadPoolExecutor(8) as pool:
-            for i, _ in enumerate(pool.map(read, ps)):
-                far[0] = i + 1
+    """Read the files of many folders that weren't read yet."""
+    known = {k[0] for k in list(_cache)}
+    ps = [p for d in folders for p in core.matching(d, core.ND2) if p not in known]
+    if ps:
+        side_by_side(read, ps, "read")
 
 
 def files(folder):
     """{file name without .nd2: metadata}, in natural order."""
-    ps = sorted(core.matching(folder, "*.nd2"), key=core.natural_key)
+    ps = sorted(core.matching(folder, core.ND2), key=core.natural_key)
     return {os.path.splitext(os.path.basename(p))[0]: read(p) for p in ps}
 
 

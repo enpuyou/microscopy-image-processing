@@ -36,7 +36,7 @@ import tifffile
 from PIL import Image
 from scipy import ndimage
 
-from . import brightness, colonies, core, particles_py, survey, zstack
+from . import brightness, colonies, core, particles_py, survey, updates, zstack
 
 PIPELINE_VERSION = "1.1"   # 1.1: live/dead by area, red = dead, green without red = live
 PROFILE_BANDS = 16
@@ -114,6 +114,7 @@ def _folders_with_scans(root):
     while todo and seen < MOST:
         d, level = todo.pop(0)
         seen += 1
+        survey.check()
         try:
             with os.scandir(d) as it:
                 entries = [e for e in it if not e.name.startswith(".")]
@@ -124,16 +125,26 @@ def _folders_with_scans(root):
             if level < LEVELS:
                 todo += [(e.path, level + 1) for e in sorted(entries, key=lambda e: core.natural_key(e.name + ".")) if e.is_dir()]
         except OSError:
+            if d == root:
+                raise       # nothing is known then: not the same as finding no scans
             continue
     return found
 
 
-def find_scan_folders(root):
+def find_scan_folders(root, away=None):
     """{name: path} of all scan folders in and under root: the ones with single images in them. A folder
-    further down is named after the way to it (EZ_D50/P1 is EZ_D50_P1), so two of them can't be mixed up."""
+    further down is named after the way to it (EZ_D50/P1 is EZ_D50_P1), so two of them can't be mixed up.
+    away: filled with how many scans are offloaded (survey.offloaded()). If some of them were never read, nothing is
+    looked at, because that would download them, and the answer is {}."""
     root = root.rstrip("/") or root
+    survey.doing("look")
     ds = _folders_with_scans(root)
+    if away is not None:
+        away.update(survey.offloaded(ds))
+        if away["unknown"]:
+            return {}
     survey.read_ahead(ds)
+    survey.doing("check")
     ds = [d for d in ds if core.find_captures(d)]
     out = {}
     for d in ds:
@@ -150,11 +161,10 @@ def places(root):
     """Where the scan folders under root are, when that is in more than one place: ([(folder, number of
     scan folders)], names of folders with only z-stacks or overviews). A scan folder with others inside it
     counts as one place with them. Looks at no more than is needed to tell if a folder has single images."""
-    from concurrent.futures import ThreadPoolExecutor
     root = root.rstrip("/") or root
+    survey.doing("look")
     ds = _folders_with_scans(root)
-    with ThreadPoolExecutor(8) as pool:
-        good = dict(zip(ds, pool.map(lambda d: any(survey.is_capture(p) for p in core.matching(d, "*.nd2")), ds)))
+    good = dict(zip(ds, survey.side_by_side(lambda d: any(survey.is_capture(p) or survey.read(p)["kind"] == "away" for p in core.matching(d, "*.nd2")), ds, "check")))
     full = [d for d in ds if good[d]]
     inside = {d: next((p for p in full if d.startswith(p + os.sep) and p != root), None) for d in full}
     holds = {p for p in inside.values() if p}
@@ -254,7 +264,7 @@ def capture_positions(folder, ignore=()):
 
 
 def _versions(engine):
-    v = {"pipeline": PIPELINE_VERSION, "python": platform.python_version()}
+    v = {"app": updates.VERSION, "pipeline": PIPELINE_VERSION, "python": platform.python_version()}
     for pkg in ("nd2", "numpy", "scipy", "pandas", "opencv-python-headless"):
         try:
             v[pkg] = metadata.version(pkg)
@@ -718,9 +728,8 @@ def folder_status(src, dest, settings=None):
     ri = os.path.join(dest, "run_info.json")
     if not os.path.exists(ri):
         return "new", None
-    try:
-        info = json.load(open(ri))
-    except (OSError, ValueError):
+    info = core.read_json(ri)
+    if info is None:
         return "new", None
     return ("outdated" if what_changed(src, info, settings, dest) else "done"), info
 
@@ -756,7 +765,8 @@ def write_experiment_summary(out_root, only=None):
     """Concatenate every finished folder's summary.csv into <out_root>/experiment_summary.csv. only: the
     folders of the experiment as it is now, so one that was renamed isn't in it twice."""
     parts = []
-    mine = lambda folder: only is None or os.path.basename(folder) in only
+    names = None if only is None else {core.same(n) for n in only}
+    mine = lambda folder: names is None or core.same(os.path.basename(folder)) in names
     for ri in sorted(core.matching(out_root, "*", "run_info.json")):
         if not mine(os.path.dirname(ri)):
             continue

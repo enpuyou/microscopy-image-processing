@@ -205,7 +205,10 @@ def test_a_scan_replaced_by_another_of_the_same_size_is_noticed(app):
     time.sleep(1.1)
     row = app.folder()
     assert row["status"] == "outdated" and row["why"][0] == "files" and not row["checks"]["positions"]
-    time.sleep(8)
+    for _ in range(90):         # an open page is told within 9 seconds
+        if app.get("/api/here")["files"] != before:
+            break
+        time.sleep(0.1)
     assert app.get("/api/here")["files"] != before
 
 

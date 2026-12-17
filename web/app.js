@@ -10,9 +10,9 @@ let exp_='';   // the experiment this page shows: sent along, so an old window c
 // The last messages of trouble, for "Report a problem"
 const PROBLEMS=[],problem=t=>{PROBLEMS.push(String(t));PROBLEMS.splice(0,PROBLEMS.length-5)};
 addEventListener('error',e=>problem(e.message&&`${e.message} (${(e.filename||'').split('/').pop()}:${e.lineno})`||'A picture or file could not be loaded'));
-addEventListener('unhandledrejection',e=>problem(e.reason?.message||e.reason));
-const api=async(u,body)=>{const r=await fetch(u,body===undefined?{headers:mine(u)}:{method:'POST',headers:{'Content-Type':'application/json',...mine(u)},body:JSON.stringify(body)});const j=await r.json().catch(()=>({error:'No answer from the app. Is it still running?'}));if(j?.moved&&!r.ok)moved();if(!r.ok)problem(`${u.split('?')[0]}: ${j.error||r.statusText}`);if(!r.ok)throw Object.assign(new Error(j.error||r.statusText),{status:r.status,data:j});return j};
-const mine=u=>exp_&&!/^\/api\/(state|config|update|here|recent|dirs|pick)/.test(u)?{'X-Experiment':exp_}:{};
+addEventListener('unhandledrejection',e=>e.reason?.name!=='AbortError'&&problem(e.reason?.message||e.reason));
+const api=async(u,body,signal)=>{const r=await fetch(u,body===undefined?{signal,headers:mine(u)}:{signal,method:'POST',headers:{'Content-Type':'application/json',...mine(u)},body:JSON.stringify(body)});const j=await r.json().catch(()=>({error:'No answer from the app. Is it still running?'}));if(j?.moved&&!r.ok)moved();if(!r.ok)problem(`${u.split('?')[0]}: ${j.error||r.statusText}`);if(!r.ok)throw Object.assign(new Error(j.error||r.statusText),{status:r.status,data:j});return j};
+const mine=u=>exp_&&!/^\/api\/(state|config|update|here|far|recent|dirs|pick)/.test(u)?{'X-Experiment':exp_}:{};
 let movedAt=0;const moved=()=>{if(Date.now()-movedAt<3000)return;movedAt=Date.now();setTimeout(async()=>{await refresh();location.hash='folders';say(`${base(S.config.input||S.config.output)} was opened in another window, so this page shows it now`,8000)})};
 // Help. A word that needs explaining carries the explanation itself (dotted line: point at it, Tab to it or
 // tap it). A control that has a key names it in its tip. All keys together: the keyboard button, or ?
@@ -30,7 +30,7 @@ const STEPS=[
   {id:'folders',n:1,short:'Folders',name:'Choose folders'},
   {id:'positions',n:2,short:'Positions',name:'Check positions'},
   {id:'images',n:3,short:'Images',name:'Check images and counts'},
-  {id:'files',n:4,short:'Save',name:'Output files'},
+  {id:'files',n:4,short:'Save',name:'Save the results'},
   {id:'plots',n:5,short:'Plots',name:'Plots'}];
 let P={kind:'compare',measures:'area',unit:'sample',split:false,style:'dots',dstyle:'lines',value:'mean',pvalues:true,bands:8,units:'um',by:'condition',folder:'',fixed:true,gfixed:false,sunits:'px'},plotRes=null,plotKey='',
   oldRes=null;  // the plot before this one: shown faded while the new one is drawn, so the page keeps its height and place
@@ -120,7 +120,7 @@ let Z={s:1,x:0,y:0},big=false,V;   // scale, and offset as a fraction of the ima
 function viewer(name,f,cur,keys,note,off=[],depth=''){
   if(!keys.includes(layer))layer=keys[0];
   const src=onSlices()?sliceSrc(name,cur):layerSrc(name,cur.file,f);
-  return {bar:`<nav class="seg vbar" aria-label="Layer">${keys.map((k,i)=>`<button data-layer="${k}" aria-pressed="${k===layer}" data-tip="Key" data-key="${i+1}">${LAYERS[k][0]}</button>`).join('')}${off.map(k=>`<button class="noscan" aria-disabled="true" data-tip="Slices are read from the scans. ${RO()?'Connect them and reload.':'This z-stack has changed or is gone.'}">${LAYERS[k][0]}</button>`).join('')}</nav>`,
+  return {bar:`<nav class="seg vbar" aria-label="Layer">${keys.map((k,i)=>`<button data-layer="${k}" aria-pressed="${k===layer}" data-tip="Key" data-key="${i+1}">${LAYERS[k][0]}</button>`).join('')}${off.map(k=>`<button class="noscan" aria-disabled="true" data-tip="Slices are read from the scans. ${RO()?getScans():cur.away?'This one is offloaded: download the scans on step 1.':'This z-stack has changed or is gone.'}">${LAYERS[k][0]}</button>`).join('')}</nav>`,
     img:`<div class="view" id="view"><img src="${src}" alt="${esc(cur.file)}, ${LAYERS[layer][0]}" draggable="false" decoding="sync" data-rot="${layer==='orig'?cur.rotation_ccw_deg||0:0}">${colSvg(name,cur)}</div>`,
     note:`<div class="vnotes">${depth||''}${note?`<p class="small soft vnote">${note.trim()}</p>`:''}<span class="small soft zinfo">${zoomed()}</span><button class="icon" data-large aria-label="Large view" data-tip="Large view" data-key="Space"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9" fill="none" stroke="currentColor" stroke-width="1.4"/></svg></button></div>`,
     big:big?`<div class="big-view" id="bigwrap"><div class="big-top"><b>${esc(cur.file)}</b><span class="soft"> ${LAYERS[layer][0]}${Z.s>1.01?`, ${Z.s.toFixed(1)}×`:''}</span>${depth}<span class="small soft keyl">${keysOn?keyList(true):''}</span><button class="text" data-large>Close</button><kbd class="kh">Esc</kbd></div><div class="view" id="bigview"><img src="${src}" alt="" draggable="false" decoding="sync" data-rot="${layer==='orig'?cur.rotation_ccw_deg||0:0}">${colSvg(name,cur)}</div></div>`:''};
@@ -194,6 +194,12 @@ main.addEventListener('change',e=>{const [name,z]=shownStack();if(!z)return;if('
 // go, the server redoes that capture (threshold, colonies, areas, outlines) in the working copy.
 const RAW={},CH={green:'FITC',red:'TRITC'};
 let adj=null,adjTimer=null;   // {name,file,FITC:[lo,hi],TRITC:[lo,hi]} while a capture is shown
+// What a slider was moved to, until it is in the results: the page may be drawn again, or show another image, before that
+let held=null,toSend=null;
+const sameImage=(a,b)=>a&&b&&a.name===b.name&&a.file===b.file&&!a.slice===!b.slice;
+const withHeld=a=>sameImage(held,a)?{...a,...held}:a;
+function sendAdj(){clearTimeout(adjTimer);adjTimer=null;const a=toSend;toSend=null;if(a)commitAdj(false,a)}
+function dropAdj(){clearTimeout(adjTimer);adjTimer=toSend=held=null}
 const std=ch=>adj?.std?.[ch]||S.settings.display[ch];   // standard range: the z-stack's own, or the experiment's
 function rangesOf(cur){const d=S.settings.display;return {FITC:[cur.green_display_lo??d.FITC[0],cur.green_display_hi??d.FITC[1]],TRITC:[cur.red_display_lo??d.TRITC[0],cur.red_display_hi??d.TRITC[1]]}}
 function rawData(name,file){const k=`${name}/${file}/${row(name)?.version||''}`;
@@ -208,15 +214,20 @@ function toBC(ch,r){const [l0,h0]=std(ch),c0=(l0+h0)/2,w0=h0-l0,c=(r[0]+r[1])/2,
 function fromBC(ch,b,k){const [l0,h0]=std(ch),c0=(l0+h0)/2,w0=h0-l0,c=c0-b/250*w0,w=w0/2**(k/100);const lo=Math.round(c-w/2),hi=Math.round(c+w/2);return [lo,Math.max(hi,lo+10)]}
 const sgn=v=>v>0?'+'+v:String(v);
 // Results only: the scans aren't here, so nothing that changes results (process, adjust, check, save)
-const RO=()=>!!S?.results_only,roNote=what=>`<p class="small soft">Results only: ${what} needs the scans. Connect them and reload.</p>`;
-function adjRows(cur){if(RO())return `<tr><td colspan="3">${roNote('adjusting brightness and contrast')}</td></tr>`;const z=adj?.std,chs=z?Object.keys(z):green()?['FITC']:['FITC','TRITC'],r=z?cur.display:rangesOf(cur),changed=chs.some(c=>r[c][0]!==std(c)[0]||r[c][1]!==std(c)[1]);
+const RO=()=>!!S?.results_only,getScans=()=>S.offloaded?.unknown?'Download them on step 1.':'Connect them and reload.',roNote=what=>`<p class="small soft">Results only: ${what} needs the scans. ${getScans()}</p>`;
+// Offloaded: OneDrive or iCloud shows the scans, but their contents are only in the cloud
+const gb=b=>b>=1e9?`${(b/1e9).toFixed(1)} GB`:`${Math.max(1,Math.round(b/1e6))} MB`,away=()=>S.offloaded?`${plural(S.offloaded.n,'scan')} (${gb(S.offloaded.bytes)})`:'';
+async function download(){const o=begin(base(S.config.input));draw();say('');let bad='';
+  try{await api('/api/download',{},o.stop.signal)}catch(e){if(Op!==o)return;bad=e.message}
+  if(await refresh(o)&&bad)say(bad,9000)}
+function adjRows(cur){if(RO())return `<tr><td colspan="3">${roNote('adjusting brightness and contrast')}</td></tr>`;const z=adj?.std,chs=z?Object.keys(z):green()?['FITC']:['FITC','TRITC'],r=adj,changed=chs.some(c=>r[c][0]!==std(c)[0]||r[c][1]!==std(c)[1]);
   const bc=Object.fromEntries(chs.map(c=>[c,toBC(c,r[c])]));
   const cell=(ch,k,lab)=>{const off=ch==='TD'&&noTD,v=bc[ch][k==='b'?0:1];return `<td colspan="2"><div class="sl"><input type="range" min="-100" max="100" step="1" value="${Math.max(-100,Math.min(100,v))}" data-bc="${ch}" data-k="${k}" aria-label="${lab}" ${off?'disabled':''}><output>${sgn(v)}</output></div></td>`};
-  const raw=!fixedCut()&&S.settings.threshold_on==='raw',noTD=z&&layer!=='zcomp'&&layer!=='slover',tipB='Higher makes the image brighter'+(z||raw?`. It only changes how the image looks${adj.slice?', and is not saved':''}.`:', and more of it counts as stained.');
+  const raw=!fixedCut()&&S.settings.threshold_on==='raw',noTD=z&&layer!=='zcomp'&&layer!=='slover',tipB='Higher makes the image brighter'+(z||raw?`. It only changes how the image looks${adj.slice?', and is not saved':''}.`:', and more of it counts as stained.'),tipC='Higher makes dark darker and bright brighter'+(z||raw?`. It only changes how the image looks${adj.slice?', and is not saved':''}.`:', which also changes what counts as stained.');
   // one channel per group, each slider across both columns so it is long enough for small moves
   const group=(ch,name)=>`<tr class="grp"><td colspan="3">${name}${ch==='TD'&&noTD?' <span class="soft">not in this layer</span>':''}</td></tr>
   <tr><th scope="row">${term('Brightness',tipB)}</th>${cell(ch,'b',name+' brightness')}</tr>
-  <tr><th scope="row">Contrast</th>${cell(ch,'c',name+' contrast')}</tr>
+  <tr><th scope="row">${term('Contrast',tipC)}</th>${cell(ch,'c',name+' contrast')}</tr>
   <tr><th scope="row" class="small">${ch==='TD'?term('Shows','Greys of the standard picture: 0 is its black, 255 its white.'):'Shows'}</th><td colspan="2" class="small soft" data-range="${ch}">${r[ch][0]} to ${r[ch][1]}</td></tr>`;
   return `<tbody class="adj">${chs.map(c=>group(c,{FITC:'Green',TRITC:'Red',TD:'Brightfield'}[c])).join('')}
   <tr class="acts"><th scope="row" class="small soft">0 is standard</th><td colspan="2" class="small"><div>${changed?`<button class="text" data-adjreset data-tip="Back to the standard for this image only">Reset</button>`:''}${!z&&changed?`<button class="text" data-adjall data-tip="Use these settings for every capture in ${esc(adj?.name)}">Use for all captures</button>`:''}</div></td></tr></tbody>`}
@@ -240,15 +251,15 @@ async function previewStack(){const a=adj,r=await rawData(a.name,a.file).catch(e
   const cv=document.createElement('canvas');cv.width=r.w;cv.height=r.h;const ctx=cv.getContext('2d'),im=ctx.createImageData(r.w,r.h),o=im.data;
   for(let i=0,j=0;i<n;i++,j+=4){const t=T?Math.max(0,Math.min(255,Math.round((T[i]-a.TD[0])*255/(a.TD[1]-a.TD[0])))):0;o[j]=v8(R,'TRITC',i)+t;o[j+1]=v8(G,'FITC',i)+t;o[j+2]=t;o[j+3]=255}
   ctx.putImageData(im,0,0);showLive(views,cv)}
-async function setStack(ranges){const a=adj;try{const d=await api('/api/zstack',{folder:a.name,file:a.file,ranges});D[a.name]=d;const f=row(a.name);if(f)Object.assign(f,{version:d.version,saved:d.saved,changed:d.changed});draw()}catch(e){say(e.message,6000)}}
-async function commitAdj(all){if(!adj)return;if(adj.slice)return draw();if(adj.std)return setStack(Object.fromEntries(Object.keys(adj.std).map(c=>[c,adj[c]])));const a=adj,body={folder:a.name,file:a.file,ranges:green()?{FITC:a.FITC}:{FITC:a.FITC,TRITC:a.TRITC},all:!!all};
-  try{const d=await api('/api/adjust',body);D[a.name]=d;const f=row(a.name);if(f)Object.assign(f,{version:d.version,saved:d.saved,changed:d.changed,adjusted:d.adjusted,qc:d.qc,green:d.green,red:d.red,stained:d.stained});
-    if(all)say(`Used for all ${plural(d.summary.length,'capture')}`,4000);draw()}catch(e){say(e.message,6000)}}
-async function resetAdj(all){if(!adj)return;if(adj.slice){SLICE[`${adj.name}/${adj.file}`].ranges=null;return draw()}if(adj.std)return setStack(null);const a=adj;try{const d=await api('/api/adjust',{folder:a.name,file:a.file,ranges:null,all:!!all});D[a.name]=d;const f=row(a.name);if(f)Object.assign(f,{version:d.version,saved:d.saved,changed:d.changed,adjusted:d.adjusted,qc:d.qc,green:d.green,red:d.red,stained:d.stained});draw()}catch(e){say(e.message,6000)}}
+async function setStack(ranges,a=adj){try{const d=await api('/api/zstack',{folder:a.name,file:a.file,ranges});D[a.name]=d;if(held===a)held=null;const f=row(a.name);if(f)Object.assign(f,{version:d.version,saved:d.saved,changed:d.changed});draw()}catch(e){if(held===a)held=null;say(e.message,6000);draw()}}
+async function commitAdj(all,a=adj){if(!a)return;const over=()=>{if(held===a)held=null};if(a.slice){over();return draw()}if(a.std)return setStack(Object.fromEntries(Object.keys(a.std).map(c=>[c,a[c]])),a);const body={folder:a.name,file:a.file,ranges:green()?{FITC:a.FITC}:{FITC:a.FITC,TRITC:a.TRITC},all:!!all};
+  try{const d=await api('/api/adjust',body);D[a.name]=d;over();const f=row(a.name);if(f)Object.assign(f,{version:d.version,saved:d.saved,changed:d.changed,adjusted:d.adjusted,qc:d.qc,green:d.green,red:d.red,stained:d.stained,checks:d.checks,checked_at:d.checked_at,seen:d.seen,recheck:d.recheck});
+    if(all)say(`Used for all ${plural(d.summary.length,'capture')}`,4000);draw()}catch(e){over();say(e.message,6000);draw()}}
+async function resetAdj(all){if(!adj)return;dropAdj();if(adj.slice){SLICE[`${adj.name}/${adj.file}`].ranges=null;return draw()}if(adj.std)return setStack(null);const a=adj;try{const d=await api('/api/adjust',{folder:a.name,file:a.file,ranges:null,all:!!all});D[a.name]=d;const f=row(a.name);if(f)Object.assign(f,{version:d.version,saved:d.saved,changed:d.changed,adjusted:d.adjusted,qc:d.qc,green:d.green,red:d.red,stained:d.stained,checks:d.checks,checked_at:d.checked_at,seen:d.seen,recheck:d.recheck});draw()}catch(e){say(e.message,6000)}}
 main.addEventListener('input',e=>{const t=e.target;if(!t.dataset.bc||!adj)return;const ch=t.dataset.bc,q=k=>+document.querySelector(`[data-bc="${ch}"][data-k="${k}"]`).value;
   adj[ch]=fromBC(ch,q('b'),q('c'));t.parentNode.querySelector('output').textContent=sgn(+t.value);const sh=document.querySelector(`[data-range="${ch}"]`);if(sh)sh.textContent=adj[ch].join(' to ');
-  clearTimeout(adjTimer);adjTimer=null;requestAnimationFrame(previewAdj)});
-main.addEventListener('change',e=>{if(!e.target.dataset.bc)return;clearTimeout(adjTimer);adjTimer=setTimeout(()=>commitAdj(false),250)});
+  if(toSend&&!sameImage(toSend,adj))sendAdj();clearTimeout(adjTimer);adjTimer=null;held={...adj};requestAnimationFrame(previewAdj)});
+main.addEventListener('change',e=>{if(!e.target.dataset.bc)return;clearTimeout(adjTimer);toSend=held||{...adj};adjTimer=setTimeout(sendAdj,250)});
 
 // ---------- shared pieces
 // The results number cuts from 0 and write “deg from a pure side”; the pages count from 1 and say what it means
@@ -266,9 +277,12 @@ function condPick(step,name){const g=uniq(F.map(f=>f.group));
 function markBar(step,f,what){
   const on=f.checks[step],next=nextTodo(step,f.name,on);
   if(RO())return `<div class="mark"><span class="small soft">${on?`Checked${f.checked_at?.[step]?' '+esc(day(f.checked_at[step])):''}.`:'Not checked.'} Results only, so marks can't be changed.</span></div>`;
-  return `<div class="mark"><button class="btn ${on?'quiet':''}" data-check="${step}" data-f="${esc(f.name)}" data-on="${on?0:1}" ${on?'':'data-tip="Records that you looked. It changes no results, and clears if processing the folder again changes the images or counts."'}>${on?'Checked. Undo':`I checked the ${what}`}</button><span class="small soft kh">${on?kbd('U'):kbd('Enter')+(next?' and next folder':'')}</span>${next}</div>`;
+  return `<div class="mark"><button class="btn ${on?'quiet':''}" data-check="${step}" data-f="${esc(f.name)}" data-on="${on?0:1}" ${on?'':'data-tip="Records that you looked. It changes no results, and clears if processing again or a new brightness changes the counts."'}>${on?'Checked. Undo':`I checked the ${what}`}</button><span class="small soft kh">${on?kbd('U'):kbd('Enter')+(next?' and next folder':'')}</span>${step==='images'?`<span class="small soft lookd">${f.recheck&&!on?`${plural(f.recheck,'image')} changed since it was checked. `:''}<span id="looked">${looked(f)}</span></span>`:''}${next}</div>`;
 }
-function nextTodo(step,name,on){const i=F.findIndex(f=>f.name===name),n=[...F.slice(i+1),...F.slice(0,i)].find(f=>['live','fix'].includes(state(step,f)));return n?`<span class="small nextf"><a class="text" href="#${to(step,n.name)}">Next to look at: ${esc(n.name)}</a>${on?` <span class="kh">${kbd('Enter')}</span>`:''}</span>`:''}
+function nextTodo(step,name,on){const i=F.findIndex(f=>f.name===name),n=[...F.slice(i+1),...F.slice(0,i)].find(f=>['live','fix'].includes(state(step,f)));return n?`<span class="small nextf"><a class="text" href="#${to(step,n.name)}">Next to look at: ${esc(n.name)}</a>${on?` <span class="kh">${kbd('Enter')}</span>`:''}</span>`:on?`<span class="small nextf"><a class="text" href="#${nextStep(step)[0]}">Next: ${nextStep(step)[1]}</a> <span class="kh">${kbd('Enter')}</span></span>`:''}
+// When every folder of a step is checked: where the work goes on
+const nextStep=step=>F.some(f=>f.status!=='done')?['folders',`process ${F.every(f=>f.status==='new')?'the folders':'the folders left'}`]:step==='positions'?['images','check images and counts']:['files','save the results'];
+const looked=f=>{const v=new Set(f.seen||[]),a=f.to_see||[];return f.status==='done'&&a.length?`${a.filter(x=>v.has(x)).length} of ${plural(a.length,'image')} looked at`:''}
 const need=(step,f)=>f.status==='new'?`<h1 class="say">${esc(f.name)} isn't processed yet <span>Process it on the first page, then come back.</span></h1><div class="actions"><button class="btn" data-process="${esc(f.name)}">Process ${esc(f.name)}</button><a class="text" href="#folders">Back to folders</a></div>`:'';
 
 // ---------- views
@@ -305,8 +319,8 @@ const views={
     const area=one?`<div><h3>Stained area</h3><dl><dt>Stained</dt><dd><b>${pct(cur.stained_density_pct)}</b> of the image</dd></dl></div>`:`<div><h3>${term('Live and dead area','Red counts as dead, also where it is green too. Green without red is live.\nDead share is the dead part of the stained area. A colony can be partly dead, so it goes by area, not by number of colonies.')}</h3>${has?`<dl><dt>Live</dt><dd><b>${pct(cur.live_density_pct)}</b> of the image</dd><dt>Dead</dt><dd><b>${pct(cur.dead_density_pct)}</b> of the image</dd><dt>Dead share</dt><dd><b>${pct(cur.dead_fraction_pct,1)}</b> of stained area</dd></dl>`:'<p class="small warn">Process this folder again to get live and dead area.</p>'}</div>`;
     // Green and red side by side: one row per measure, so the two channels compare across a line.
     // The last tbody holds the black/white point sliders for this capture (same three columns).
-    const rows=[[term('Colonies',`Separate stained spots${S.settings.min_size>1?` of ${S.settings.min_size} px or more`:''}, found as Fiji's Analyze Particles does. A speck counts as much as a large colony.${one?'':' Green includes the dead ones.'}`),c=>`<b>${cur[c+'_count']}</b>`,'none'],[term('Threshold',fixedCut()?`Pixels brighter than this count as stained, in the scan's own numbers (0 to 4095). The share of full is set on step 1. Brightness and contrast move the number, not the share.`:`Pixels at or above this count as stained, in the scan's own numbers (0 to 4095), and as a share of full. Picked for each image by Fiji's “Default” method, on the ${S.settings.threshold_on==='raw'?'raw image':'image as shown, so brightness and contrast move it'}.`),c=>{const t=cur[c+'_threshold'],[lo,hi]=rangesOf(cur)[CH[c]];return t==null?'none, no signal':!fixedCut()&&S.settings.threshold_on==='raw'?`${t} of 4095`:`${Math.round(t)}, ${Math.round(100*(t-lo)/(hi-lo))}% of full`}],['Total area',c=>`${cur[c+'_area_px']} px`],...(oneSize()?[]:[[term('Sizes','Colonies of 1, 2–4, 5–9, and 10 px or more, light to dark. Many tiny ones can mean noise.'),c=>mix(cur,c)]]),[term('Saturated',`Pixels at the camera's maximum, so their real brightness is lost. ${fixedCut()?'They count as stained either way.':`Flagged above ${Q.saturated_pct}%.`}`),c=>`${cur[c+'_saturated_pct'].toFixed(2)}% of pixels`,'sat'],fixedCut()&&cur.green_background_top!=null?[term('Background','How bright the darker half of the image gets. Flagged above the threshold, because part of it then counts as stained.'),c=>`up to ${cur[c+'_background_top']} of 4095`,'bg']:[term('Background','The median brightness of the image. Most of an image is empty, so this is near 0.'),c=>`${Math.round(cur[c+'_background'])} of 4095`],['Colony list',c=>`<button class="text" data-reveal="${esc(d.rel)}/particles/${esc(cur.file)}_${c==='green'?'C1':'C2'}.csv">Show CSV</button>`]];
-    if(!z)adj={name,file:cur.file,...rangesOf(cur)};
+    const rows=[[term('Colonies',`Separate stained spots${S.settings.min_size>1?` of ${S.settings.min_size} px or more`:''}, found as Fiji's Analyze Particles does. A speck counts as much as a large colony.${one?'':' Green includes the dead ones.'}`),c=>`<b>${cur[c+'_count']}</b>`,'none'],...(oneSize()||cur.green_n_10px_plus==null?[]:[[term('10+ px','The colonies of 10 px or more, so without the specks. The smallest size that is counted is set on step 1.'),c=>cur[c+'_n_10px_plus']??'–']]),[term('Threshold',fixedCut()?`Pixels brighter than this count as stained, in the scan's own numbers (0 to 4095). The share of full is set on step 1. Brightness and contrast move the number, not the share.`:`Pixels at or above this count as stained, in the scan's own numbers (0 to 4095), and as a share of full. Picked for each image by Fiji's “Default” method, on the ${S.settings.threshold_on==='raw'?'raw image':'image as shown, so brightness and contrast move it'}.`),c=>{const t=cur[c+'_threshold'],[lo,hi]=rangesOf(cur)[CH[c]];return t==null?'none, no signal':!fixedCut()&&S.settings.threshold_on==='raw'?`${t} of 4095`:`${Math.round(t)}, ${Math.round(100*(t-lo)/(hi-lo))}% of full`}],['Total area',c=>`${cur[c+'_area_px']} px`],...(oneSize()?[]:[[term('Sizes','Colonies of 1, 2–4, 5–9, and 10 px or more, light to dark. Many tiny ones can mean noise.'),c=>mix(cur,c)]]),[term('Saturated',`Pixels at the camera's maximum, so their real brightness is lost. ${fixedCut()?'They count as stained either way.':`Flagged above ${Q.saturated_pct}%.`}`),c=>`${cur[c+'_saturated_pct'].toFixed(2)}% of pixels`,'sat'],fixedCut()&&cur.green_background_top!=null?[term('Background','How bright the darker half of the image gets. Flagged above the threshold, because part of it then counts as stained.'),c=>`up to ${cur[c+'_background_top']} of 4095`,'bg']:[term('Background','The median brightness of the image. Most of an image is empty, so this is near 0.'),c=>`${Math.round(cur[c+'_background'])} of 4095`],['Colony list',c=>`<button class="text" data-reveal="${esc(d.rel)}/particles/${esc(cur.file)}_${c==='green'?'C1':'C2'}.csv">Show CSV</button>`]];
+    if(!z)adj=withHeld({name,file:cur.file,...rangesOf(cur)});
     const chans=z?'':`<table class="ch">${CHCOLS}<thead><tr><td></td><th scope="col">Green${one?'':' (all stained)'}</th>${one?'':'<th scope="col">Red (dead)</th>'}</tr></thead><tbody>${rows.map(([t,v,w])=>`<tr><th scope="row">${t}</th>${cols.map(c=>`<td class="${w&&why(w,c)?'warn':''}">${w?val(v(c),w,c):v(c)}</td>`).join('')}</tr>`).join('')}</tbody>${f.status==='done'?adjRows(cur):''}</table>`;
     return `${folderNav('images',name)}<h1 class="say" style="max-width:none"><span>Are the images good, and what was counted?</span>${esc(name)}: ${one?`${mean('stained_density_pct').toFixed(2)}% of the image is stained`:has?`${mean('dead_fraction_pct').toFixed(1)}% of the stained area is dead`:`${mean('green_count').toFixed(0)} green and ${mean('red_count').toFixed(0)} red colonies per capture`}${flagged.length?`, <em class="warn" style="font-style:normal">${plural(flagged.length,'capture')} flagged</em>`:''}.</h1>
     <p class="small soft" style="margin-top:8px;max-width:none">Mean of ${plural(u.length,'capture')} used${one?`. Stained area SD ${sd('stained_density_pct').toFixed(2)}. ${mean('green_count').toFixed(0)} colonies per capture.`:`${has?`: live ${mean('live_density_pct').toFixed(2)}% and dead ${mean('dead_density_pct').toFixed(2)}% of the image. Dead share SD ${sd('dead_fraction_pct').toFixed(1)}`:''}. Green colonies ${mean('green_count').toFixed(0)}, red ${mean('red_count').toFixed(0)} per capture.`}</p>
@@ -337,10 +351,10 @@ const views={
     const c=S.config,saved=F.filter(f=>f.saved==='saved'&&f.status==='done'),ready=F.filter(f=>f.status==='done'&&f.saved!=='saved'),unchecked=ready.filter(f=>!f.checks.images).length,newer=ready.filter(f=>f.saved==='unsaved'),only=newer.filter(f=>!f.changed.includes('counts'));
     return `<div class="bar"><span>Step 4</span></div><h1 class="say"><span>Save the results</span>${newer.length?`${newer.length} of ${plural(F.length,'folder')} ${newer.length===1?'has':'have'} changes since the last save.`:!saved.length&&old().some(f=>f.saved!=='none')?`${plural(old().filter(f=>f.saved!=='none').length,'folder')} saved earlier, with other settings.`:`${saved.length} of ${plural(F.length,'folder')} saved.`}</h1>
     <p class="lede">Plots use saved folders only. Saving copies them from the working copy to <code>${esc(c.output)}</code>.${only.length?` ${only.length===ready.length?(only.length===1?'The folder':`All ${only.length} folders`)+' to save':`${only.length} of the ${plural(ready.length,'folder')} to save`} ${only.length===1?'has':'have'} the same counts as before, so the plots stay the same.`:''}</p>
-    <div class="actions">${ready.length&&!RO()?`<button class="btn" data-store="*">Save ${plural(ready.length,'folder')}</button>`:''}<button class="btn quiet" data-reveal="">Show in ${S.platform==='Darwin'?'Finder':'folder'}</button>${saved.length?'<button class="text" data-reveal="experiment_summary.csv">Show experiment_summary.csv</button>':''}</div>
+    <div class="actions">${ready.length&&!RO()?`<button class="btn" data-store="*">Save ${plural(ready.length,'folder')}</button>`:''}${!ready.length&&saved.length&&!RO()?'<a class="btn" href="#plots">Next: plots</a>':''}<button class="btn quiet" data-reveal="">Show in ${S.platform==='Darwin'?'Finder':'folder'}</button>${saved.length?'<button class="text" data-reveal="experiment_summary.csv">Show experiment_summary.csv</button>':''}</div>
     ${old().length?`<div class="pnote"><p><b>${plural(old().length,'folder')} ${old().length===1?'needs':'need'} processing again before saving.</b> ${whyOld(old())}</p>${againBtn(old())}</div>`:''}
     ${unchecked?`<p class="small warn" style="margin-top:10px">${plural(unchecked,'folder')} of these ${unchecked===1?'is':'are'} not checked on step 3 yet.</p>`:''}
-    <div class="scroll part" style="margin-top:20px"><table><thead><tr><th>Folder</th><th>Processing</th><th>Positions</th><th>Images and counts</th><th>Adjusted</th><th>Saved</th></tr></thead><tbody>${F.map(f=>`<tr class="go" data-open="${esc(to('files',f.name))}"><td><b>${esc(f.name)}</b></td><td>${statusText(f)}</td>${['positions','images'].map(s=>`<td><span class="st">${icon(state(s,f))}${{done:'Checked',live:'Not checked',fix:'Look again',ahead:'–'}[state(s,f)]}</span>${state(s,f)==='done'&&f.checked_at?.[s]?`<small>${esc(day(f.checked_at[s]))}</small>`:''}</td>`).join('')}<td class="num small">${f.adjusted?plural(f.adjusted,'capture'):'–'}</td><td>${savedText(f)}</td></tr>`).join('')}</tbody></table></div>${F.some(f=>f.plots)?methodsBox():''}`;
+    <div class="scroll part" style="margin-top:20px"><table><thead><tr><th>Folder</th><th>Processing</th><th>Positions</th><th>Images and counts</th><th>Adjusted</th><th>Saved</th></tr></thead><tbody>${F.map(f=>`<tr class="go" data-open="${esc(to('files',f.name))}"><td><b>${esc(f.name)}</b></td><td>${statusText(f)}</td>${['positions','images'].map(s=>`<td><span class="st">${icon(state(s,f))}${{done:'Checked',live:'Not checked',fix:'Look again',ahead:'–'}[state(s,f)]}</span>${state(s,f)==='done'&&f.checked_at?.[s]?`<small>${esc(day(f.checked_at[s]))}</small>`:''}${s==='images'&&looked(f)?`<small>${looked(f)}</small>`:''}</td>`).join('')}<td class="num small">${f.adjusted?plural(f.adjusted,'capture'):'–'}</td><td>${savedText(f)}</td></tr>`).join('')}</tbody></table></div>${F.some(f=>f.plots)?methodsBox():''}`;
   },
   plots(){
     const done=F.filter(f=>f.plots);
@@ -422,7 +436,7 @@ function findingList(name){const a=findingsOf(name).filter(x=>!x.fine),ro=RO()||
 // 1. next (left) and settled (right). The path fields are always there, hidden until they are changed,
 // because the folder pickers fill them in.
 const dirOf=p=>p.replace(/[\\/]+$/,'').replace(/[\\/][^\\/]*$/,''),canBeside=()=>S.config.input&&!S.input_missing&&dirOf(S.config.input)!==dirOf(S.config.output)&&!F.some(f=>f.status!=='new');
-const pathRow=(id,t,k,val,force)=>editing===id||force?`<div><dt><label for="${id}">${t}</label></dt><dd class="edit"><input id="${id}" value="${esc(val)}" placeholder="${id==='in'?'/Volumes/…/JZ2_017':'A separate folder for the results'}" spellcheck="false"><button class="btn quiet little" data-pick="${id}">Choose…</button>${id==='out'&&!force&&canBeside()?`<button class="act" data-beside style="flex-basis:100%;text-align:left">Put them next to the scans: ${esc(base(S.config.input))}_processed</button>`:''}</dd>${force?'':'<button class="act" data-edit="">Cancel</button>'}</div>`
+const pathRow=(id,t,k,val,force)=>editing===id||force?`<div><dt><label for="${id}">${t}</label></dt><dd class="edit"><input id="${id}" value="${esc(val)}" placeholder="${id==='in'?'/Volumes/…/Experiment 1':'A separate folder for the results'}" spellcheck="false"><button class="btn quiet little" data-pick="${id}">Choose…</button>${id==='out'&&!force&&canBeside()?`<button class="act" data-beside style="flex-basis:100%;text-align:left">Put them next to the scans: ${esc(base(S.config.input))}_processed</button>`:''}</dd>${force?'':'<button class="act" data-edit="">Cancel</button>'}</div>`
   :`<div><dt>${t}</dt><dd class="p" title="${esc(val)}">${esc(shortPath(val||'–'))}<input id="${id}" type="hidden" value="${esc(val)}"></dd>${job.running?'':`<button class="act" data-edit="${id}" aria-label="Change the ${t.toLowerCase()} folder">Change</button>`}</div>`;
 function pathWarnBox(){const w=pathWarn;if(w?.places)return `<div class="pwarn" role="alert"><p><b>${esc(base(w.input))} has scans in ${w.places.length} places.</b> Which ones do you want to open?</p><div class="places"><button class="pasto" data-place="all"><b>All of them together</b><span class="soft">${plural(w.total,'scan folder')}</span></button>${w.places.map((p,i)=>`<button class="pasto" data-place="${i}"><b>${esc(p.name||base(w.input)+' itself')}</b><span class="soft">${plural(p.folders,'scan folder')}</span></button>`).join('')}</div>${w.without?.length?`<p class="small soft">Only z-stacks or overviews, so nothing to count: ${esc(w.without.length>6?w.without.slice(0,6).join(', ')+` and ${w.without.length-6} more`:w.without.join(', '))}.</p>`:''}<div class="actions"><button class="text" data-pw="keep">Cancel</button></div></div>`;return w?`<div class="pwarn" role="alert"><p><span class="warn">This results folder holds ${esc(base(w.owner))}'s results.</span></p>
   <p class="small soft">Using it for ${esc(base(w.input))} mixes the two experiments in the plots and the summary, and folders with the same names (like A3_P1) would be replaced when you save them.</p>
@@ -431,16 +445,17 @@ let Recent={total:0,list:[]};   // other experiments used on this computer, from
 // The three latest on one line, whatever their number and names; the others are in the list behind "All"
 const pastData=r=>esc(JSON.stringify({input:r.input,output:r.output})),pastName=r=>base(r.input||r.output);
 function recents(){const a=Recent.list.filter(r=>r.state!=='away'&&r.state!=='gone').slice(0,3),twin=r=>[...a,S.config].filter(x=>pastName(x)===pastName(r)).length>1;
-  return a.map(r=>`<button class="btn quiet little" data-recent="${pastData(r)}" ${job.running?'disabled':''} data-tip="${esc(`${r.input||'Results only'}\nResults: ${r.output||'none yet'}${r.saved?`\n${plural(r.saved,'folder')} saved`:''}`)}"><span>${esc(pastName(r))}</span>${twin(r)?`<small>${esc(base((r.output||r.input).split(/[\\/]/).slice(0,-1).join('/'))+'/'+base(r.output||r.input))}</small>`:''}</button>`).join('')+(Recent.total?`<button class="act" data-allrecent>All ${Recent.total}</button>`:'')}
+  return a.map(r=>`<button class="btn quiet little" data-recent="${pastData(r)}" ${job.running?'disabled':''} data-tip="${esc(`${r.input||'Results only'}\nResults: ${r.output||'none yet'}${r.saved?`\n${plural(r.saved,'folder')} saved`:''}`)}"><span>${esc(pastName(r))}</span>${twin(r)?`<small>${esc(base((r.output||r.input).split(/[\\/]/).slice(0,-1).join('/'))+'/'+base(r.output||r.input))}</small>`:''}</button>`).join('')+(Recent.total?`<button class="act" data-allrecent>All ${Recent.total+(S.config.input||S.config.output?1:0)}</button>`:'')}
 // The history: every experiment used on this computer, the latest first
 let Past=null,pastQ='';
 async function openPast(){const g=$('#past');pastQ='';Past=null;drawPast();g.showModal();try{Past=(await api('/api/recent?all=1')).list}catch(e){g.close();return say(e.message)}drawPast()}
 const ago=t=>{if(!t)return 'Opened before';const d=new Date(t),n=Math.round((new Date().setHours(0,0,0,0)-new Date(t).setHours(0,0,0,0))/864e5);return n<1?'Today':n===1?'Yesterday':n<7?d.toLocaleDateString([],{weekday:'long'}):d.toLocaleDateString([],{month:'short',day:'numeric',...(d.getFullYear()===new Date().getFullYear()?{}:{year:'numeric'})})};
 function drawPast(){const g=$('#past'),w=pastQ.toLowerCase(),a=(Past||[]).filter(r=>!w||`${r.input} ${r.output}`.toLowerCase().includes(w));let when='';
-  const note=r=>r.state==='away'||r.state==='gone'?cap(r.note):[r.saved?`${r.saved}${r.total?` of ${r.total}`:''} saved`:r.unsaved?'':r.chosen?'Only settings':'Nothing saved',r.unsaved?`${r.unsaved} processed but not saved`:'',r.state==='results'?r.note||'results only':''].filter(Boolean).join(', ');
+  const there=r=>[['Scans',!r.input?'none chosen':r.scans||(r.offloaded?'offloaded':'there')],['Results',r.results||[r.saved?`${r.saved}${r.total?` of ${r.total}`:''} saved`:r.unsaved?'':r.chosen?'only settings':'nothing saved',r.unsaved?`${r.unsaved} not saved yet`:''].filter(Boolean).join(', ')]],
+    note=r=>`<span class="ptwo">${there(r).map(([k,v])=>`<span>${k}</span><span>${esc(v)}</span>`).join('')}</span>`;
   show(g,`<div class="pasth"><h2>Past scans</h2><button class="act" data-pastclose>Close</button></div>${(Past||[]).length>8?`<input id="pastq" type="search" placeholder="Find by name or folder" value="${esc(pastQ)}" aria-label="Find in past scans">`:''}
-  <div class="pastl">${!Past?`<p class="small soft">${SPIN} Looking for the folders</p>`:!a.length?`<p class="small soft">${w?'Nothing with that name.':'Nothing here yet.'}</p>`:a.map(r=>{const t=ago(r.opened),h=t===when?'':`<h3>${esc(when=t)}</h3>`,can=!r.removed&&r.state!=='away'&&!job.running;
-    return `${h}<div class="pastr${r.removed||!can?' off':''}"><button class="pasto" data-recent="${pastData(r)}" ${can?'':'disabled'}><b>${esc(pastName(r))}</b><span class="soft">${esc(r.input||r.output)}</span>${r.input&&(base(r.output)!==base(r.input)||Past.some(x=>x!==r&&x.input===r.input)||r.input===S.config.input)?`<span class="soft">Results: ${esc(r.output||'none yet')}</span>`:''}</button><span class="small soft">${r.removed?'Taken off the list':esc(cap(note(r)))}</span><button class="act" data-forget="${r.removed?0:1}" data-e="${pastData(r)}" aria-label="${r.removed?'Put back':'Take off the list'}: ${esc(pastName(r))}">${r.removed?'Undo':'Remove'}</button></div>`}).join('')}</div>
+  <div class="pastl">${!Past?`<p class="small soft">${SPIN} Looking for the folders</p>`:!a.length?`<p class="small soft">${w?'Nothing with that name.':'Nothing here yet.'}</p>`:a.map(r=>{const t=ago(r.opened),h=t===when?'':`<h3>${esc(when=t)}</h3>`,can=!r.open&&!r.removed&&r.state!=='away'&&!job.running;
+    return `${h}<div class="pastr${r.open?' now':!can?' off':''}"><button class="pasto" data-recent="${pastData(r)}" ${can?'':'disabled'}><b>${esc(pastName(r))}</b><span class="soft">${esc(r.input||r.output)}</span>${r.input&&(base(r.output)!==base(r.input)||Past.some(x=>x!==r&&x.input===r.input))?`<span class="soft">Results: ${esc(r.output||'none yet')}</span>`:''}</button><span class="small soft">${r.removed?'Taken off the list':r.open?`<b>Open now</b>${note(r)}`:note(r)}</span>${r.open?'<span class="act" style="visibility:hidden" aria-hidden="true">Remove</span>':`<button class="act" data-forget="${r.removed?0:1}" data-e="${pastData(r)}" aria-label="${r.removed?'Put back':'Take off the list'}: ${esc(pastName(r))}">${r.removed?'Undo':'Remove'}</button>`}</div>`}).join('')}</div>
   <p class="small soft" style="margin:12px 0 0">${job.running?'Wait until processing has finished to open another one. ':''}Removing takes it off this list only. No files are deleted.</p>`)}
 $('#past').addEventListener('click',async e=>{const g=$('#past'),b=e.target.closest('button');if(e.target===g||b&&'pastclose' in b.dataset)return g.close();if(!b)return;
   if(b.dataset.recent){const r=JSON.parse(b.dataset.recent);g.close();$('#in').value=r.input;$('#out').value=r.output;setPaths(true)}
@@ -449,11 +464,12 @@ $('#past').addEventListener('input',e=>{if(e.target.id==='pastq'){pastQ=e.target
 function ownAxes(){const o=Object.fromEntries(Object.keys(AX0).filter(k=>k in P).map(k=>[k,P[k]]));if(!Object.keys(o).length)return;setAxes(P.kind,o);Object.keys(o).forEach(k=>delete P[k]);try{localStorage.setItem('plot2',JSON.stringify(P))}catch(e){}}
 // Nothing to show yet, or the folders are gone: only the two folders to choose
 function startBox(){const c=S.config,rec=recents(),w=pathWarn,
-  head=S.output_missing?`The results folder isn't there. <span>${esc(c.output)} was moved, renamed or is on a drive that isn't connected.</span>`:S.input_missing?`Scans not found. <span>${esc(c.input)} isn't there. Connect the drive, or choose the scan folder again.</span>`:c.input?'No scans found. <span>This folder has no single-image .nd2 scans, in it or in its subfolders.</span>':'Which scans do you want to count?',
-  f=(id,t,hint,val,ph)=>`<div><label for="${id}">${t}</label><span class="small soft">${hint}</span><div class="in"><input id="${id}" value="${esc(val)}" placeholder="${ph}" spellcheck="false"><button class="btn ${id==='out'||S.output_missing?'quiet':''}" data-pick="${id}">Choose…</button></div></div>`;
-  return `<div class="bar"><span>Step 1</span></div><h1 class="say">${opening?`Opening ${esc(opening)} ${SPIN}`:head}</h1>${S.output_missing&&!w&&!opening?`<div class="actions"><button class="btn" data-pick="out">Choose it again…</button><button class="btn quiet" data-fresh>Start a new one there</button></div><p class="small soft">Nothing is written until you choose. If the folder is on a drive, connect it and this page continues by itself.</p>`:''}<div class="start">
-  ${f('in','Scans','The folder that holds the scan folders (for example JZ2_017), or one scan folder (for example A3_P1). The scans are only read.',w?w.input:c.input,'/Volumes/…/JZ2_017')}
-  ${f('out','Results','A separate folder, next to the scans unless you choose another. It gets one subfolder per scan folder.',w?w.output:c.output,'Filled in when you choose the scans, for example /Volumes/…/JZ2_017_processed')}
+  head=S.output_missing?`The results folder isn't there. <span>${esc(c.output)} was moved, renamed or is on a drive that isn't connected.</span>`:S.input_missing?`Scans not found. <span>${esc(c.input)} isn't there. Connect the drive, or choose the scan folder again.</span>`:S.scans_problem?`${esc(base(c.input))} can't be read. <span>${esc(S.scans_problem)}</span>`:S.offloaded?`${esc(base(c.input))} is offloaded. <span>${away()} are in the cloud and not on this computer. The app has to read them before it can count anything.</span>`:c.input?'No scans found. <span>This folder has no single-image .nd2 scans, in it or in its subfolders.</span>':'Which scans do you want to count?',
+  lead=!c.input&&!w&&!opening?'<p class="lede">For Nikon confocal scans (.nd2) with a green channel, and red for dead cells if there is one. The app finds the stained colonies, counts them and measures their area, then compares your conditions in plots. The scans are only read, never changed.</p>':'',
+  f=(id,t,hint,val,ph)=>`<div><label for="${id}">${t}</label><span class="small soft">${hint}</span><div class="in"><input id="${id}" value="${esc(val)}" placeholder="${ph}" spellcheck="false"><button class="btn ${id==='out'||S.output_missing||S.offloaded?'quiet':''}" data-pick="${id}">Choose…</button></div></div>`;
+  return `<div class="bar"><span>Step 1</span></div><h1 class="say">${opening?`Opening ${esc(opening)} ${SPIN}`:head}</h1>${lead}${S.offloaded&&!S.output_missing&&!w&&!opening?`<div class="actions"><button class="btn" data-download>Download them</button></div>`:''}${S.output_missing&&!w&&!opening?`<div class="actions"><button class="btn" data-pick="out">Choose it again…</button><button class="btn quiet" data-fresh>Start a new one there</button></div><p class="small soft">Nothing is written until you choose. If the folder is on a drive, connect it and this page continues by itself.</p>`:''}<div class="start">
+  ${f('in','Scans','The folder of the whole experiment, with one subfolder of scans per position (for example A3_P1), or one such subfolder.',w?w.input:c.input,'/Volumes/…/Experiment 1')}
+  ${f('out','Results','A separate folder, next to the scans unless you choose another. It gets one subfolder per scan folder.',w?w.output:c.output,'Filled in when you choose the scans, for example /Volumes/…/Experiment 1_processed')}
   ${pathWarnBox()}${rec?`<div><span class="small soft">Or go on with</span><div class="recent2" style="margin-top:8px">${rec}</div></div>`:''}</div>`}
 function nextBox(){
   const c=S.config,done=F.filter(f=>f.status==='done'),todo=F.filter(f=>f.status!=='done'),all=todo.length===F.length,n=F.length,open=O?openKinds().length:0,ims=F.reduce((a,f)=>a+f.n,0),rt=F.reduce((a,f)=>a+f.retakes,0),
@@ -461,17 +477,17 @@ function nextBox(){
   const ready=!ro&&!opening&&!job.running&&c.output&&!todo.length&&!needRange()&&!fail&&!job.problem;
   const say=opening?`Opening ${SPIN}`:ro?`Results only: ${plural(n,'folder')}.`:job.running?`Processing ${job.total>1?`folder ${Math.min(job.total,job.total-(job.queue?.length||0))} of ${job.total}`:esc(job.current||'')} ${SPIN}`:!c.output?'Next: choose a folder for the results.':!canProcess()?'These scans can be looked at but not processed.':needRange()?'Next: choose the brightness range.'
     :!todo.length?n===1?'The folder is processed.':fail?`${n-fail} of ${n} folders are processed.`:`All ${n} folders are processed.`:out===todo.length?`Next: process ${out===1?esc(old()[0].name):`${out===n?'all ':''}${out} folders`} again.`:all?n===1?`Next: process ${esc(F[0].name)}.`:`Next: process all ${n} folders.`:`${done.length} of ${n} folders are processed.`;
-  const what=ro?`${c.input?`The scans at ${esc(c.input)} aren't connected`:'No scan folder is chosen'}, so you can look at the results, images and plots, but not process, adjust, check or save.`
+  const what=ro?`${!c.input?'No scan folder is chosen':S.offloaded?`The scans are offloaded: ${away()} in the cloud, not on this computer`:S.scans_problem?'The scans can\'t be read':`The scans at ${esc(c.input)} aren't there`}, so you can look at the results, images and plots, but not process, adjust, check or save.`
     :`${plural(n,'folder')}, ${plural(ims,'image')}${rt?` (${plural(rt,'retake')})`:''}${green()?'. There is no red, so stained area and colonies are measured, not live and dead':' in green and red'}.${canProcess()?'':' They have no green channel, and that is the one that is counted.'}${out?' '+whyOld(old()):''}`;
   const jobs=`<div class="going"><div class="actions"><a class="btn quiet" href="#positions">Check positions meanwhile</a>${job.queue?.length?'<button class="act" data-cancel>Stop after this folder</button>':''}</div><div class="prog"><div class="line" role="progressbar" aria-label="${esc(job.current||'')}" aria-valuemin="0" aria-valuemax="${job.steps||1}" aria-valuenow="${job.step||0}"><i style="width:${job.steps?100*job.step/job.steps:0}%"></i></div><p class="small soft" style="margin:0">${job.current?`${esc(job.current)}: ${esc(job.message||'')}`:'Starting'}</p></div></div>`;
   const go=ro||!c.output||!canProcess()||needRange()&&!done.length?'':job.running?jobs
     :picking?`<div class="actions"><button class="btn" id="go" data-run="sel" ${sel.size?'':'disabled'}>Process ${sel.size?plural(sel.size,'folder'):'the ticked folders'}</button><button class="act" data-picking="0">Cancel</button><label class="small soft"><input type="checkbox" id="all" ${sel.size===n?'checked':''}> All folders</label></div>`
     :`<div class="actions">${todo.length&&!needRange()?`<button class="btn" id="go" data-run="new">Process ${all?n===1?esc(F[0].name):`all ${n} folders`:todo.length===1?esc(todo[0].name):`the ${todo.length} folders left`}${out===todo.length?' again':''}</button>`:''}${done.length?`<a class="btn ${todo.length?'quiet':''}" href="#positions">${todo.length?'Check positions':'Next: check positions'}</a>`:''}${needRange()||n===1&&!done.length?'':`<button class="act" data-picking="1">${all&&!out?'Process only some':todo.length?'Process some again':'Process again'}</button>`}</div>`;
-  const stacks=F.filter(f=>f.stacks_missing?.length).length;
+  const stacks=F.filter(f=>f.stacks_missing?.length).length,cloud=S.offloaded&&!job.running&&!opening?`<div class="actions"><button class="btn quiet" data-download>Download the scans</button><span class="small soft">${ro?'Needed only to process or check again.':`${away()} are offloaded. Processing a folder downloads its own.`}</span></div>`:ro&&S.scans_problem?`<p class="small soft">${esc(S.scans_problem)}</p>`:'';
   return `<div class="bar"><span>Step 1</span></div><section class="top"><div><h1 class="say"><span>${esc(opening||base(ro?c.output:c.input))}</span>${ready?`<em class="ok">${say}</em>`:say}</h1><p class="sum">${what}</p>
     ${open?`<a class="act flag" href="#odd">${icon('odd')}${plural(open,'thing looks','things look')} unusual</a>`:fail||lay||ro||!O?'':allFindings().length?`<p class="flag soft">${icon('done')}<span>Nothing new looks unusual. <a class="act" href="#odd">${plural(kinds(false,oddItems()).length,'thing')} marked as fine${OddAll.some(x=>x.out)?' or left out':''}</a></span></p>`:`<p class="flag soft">${icon('done')}Nothing looks unusual.</p>`}
     ${job.problem&&!job.running?`<p class="flag warn">${icon('fix')}Processing stopped. ${esc(job.problem)}</p>`:''}${fail||lay?`<p class="flag warn">${icon('fix')}${[fail&&`${plural(fail,'folder')} failed`,lay&&`${plural(lay,'folder has','folders have')} a layout problem`].filter(Boolean).join(', ')}. Marked below.</p>`:''}${go}
-    ${!ro&&!job.running&&stacks?`<div class="actions"><button class="btn quiet" data-stacks="*">Add up z-stacks in ${plural(stacks,'folder')}</button><span class="small soft">Processed before z-stacks were included. Counts and checks stay as they are.</span></div>`:''}</div>
+    ${cloud}${!ro&&!job.running&&stacks?`<div class="actions"><button class="btn quiet" data-stacks="*">Add up z-stacks in ${plural(stacks,'folder')}</button><span class="small soft">Processed before z-stacks were included. Counts and checks stay as they are.</span></div>`:''}</div>
   <div><dl class="set">${Recent.total?`<div><dt>Past scans</dt><dd class="recent2" style="grid-column:2/-1">${recents()}</dd></div>`:''}${pathRow('in','Scans','input',w?w.input:c.input||'',!c.input)}${pathRow('out','Results','output',w?w.output:c.output||'',!c.output)}
     ${O&&!ro?`<div><dt><label for="layout">Layout</label></dt><dd style="grid-column:2/-1"><select id="layout" ${job.running||!c.output?'disabled':''}>${[['tube','4 around each tube cut, turned'],['spots','Separate spots, not turned']].map(([v,t])=>`<option value="${v===O.detected?'auto':v}" ${(O.chosen==='auto'?O.detected:O.chosen)===v?'selected':''}>${t}${v===O.detected?' (detected)':''}</option>`).join('')}</select></dd></div>`:''}
     ${needRange()?'':`<div><dt>Brightness</dt><dd>${cap(rangeText())}</dd>${!canRange()||Ropen?'':'<button class="act" data-rangeopen aria-label="Change the brightness, what counts and the smallest colony">Change</button>'}</div><div><dt>Counting</dt><dd style="grid-column:2/-1">${countText()}</dd></div>`}</dl>
@@ -635,7 +651,7 @@ const CHCOLS='<colgroup><col style="width:96px"><col><col></colgroup>';
 function stackView(name,f,d,z){
   const td=z.channels.includes('TD'),live=!!z.depth_factor&&!RO(),sl=[...(td?['slover']:[]),'slice'],keys=[...(td?['zcomp']:[]),'zsum',...(spots()?[]:['orig']),...(live?sl:[])];
   if(!keys.includes(layer))layer=keys[0];const on=onSlices();
-  adj=on?{name,file:z.file,slice:true,std:sliceStd(z),channels:z.channels,...sliceRanges(name,z)}:{name,file:z.file,std:withTD(z,z.standard),channels:z.channels,...withTD(z,z.display)};
+  adj=withHeld(on?{name,file:z.file,slice:true,std:sliceStd(z),channels:z.channels,...sliceRanges(name,z)}:{name,file:z.file,std:withTD(z,z.standard),channels:z.channels,...withTD(z,z.display)});
   const cols=Object.keys(z.standard).map(c=>c==='FITC'?'green':'red').join(' and ');
   const depth=z.step_um?` over ${Math.round((z.slices-1)*z.step_um)} µm`:'';
   V=viewer(name,f,z,keys,'',live?[]:sl,on?depthBar(name,z):'');
@@ -649,7 +665,7 @@ const FLAG=[[/nothing stained/,'none','Nothing stained'],[/^background/,'bg','Br
 const flagsOf=r=>(r.qc_flags||'').split('; ').filter(Boolean).map(x=>{const f=FLAG.find(([re])=>re.test(x))||[,'none',cap(x)];return {k:f[1],t:f[2],c:(x.match(/\b(green|red)\b/)||[])[1],why:cap(x)+'.'}});
 const median=a=>{const b=a.filter(x=>x!=null).sort((x,y)=>x-y);return b.length?b[b.length>>1]:1};
 const SIZE={green:['#cfe8d6','#8cc79e','#3f9b5c','#1d6e37'],red:['#fad6ce','#f4a493','#ee6f5a','#b23d2a']};
-function mix(r,c,small){const a=[r[c+'_n_1px'],r[c+'_n_2_4px'],r[c+'_n_5_9px'],r[c+'_n_10px_plus']],t=a.reduce((x,y)=>x+y,0)||1;return `<span class="mix" ${small?'':'style="width:100%"'} data-tip="${c==='green'?'Green':'Red'} cells by size. 1 px: ${a[0]}, 2–4 px: ${a[1]}, 5–9 px: ${a[2]}, 10 px or more: ${a[3]}">${a.map((x,i)=>x?`<i style="width:${100*x/t}%;background:${SIZE[c][i]}"></i>`:'').join('')}</span>`}
+function mix(r,c,small){const a=[r[c+'_n_1px'],r[c+'_n_2_4px'],r[c+'_n_5_9px'],r[c+'_n_10px_plus']],t=a.reduce((x,y)=>x+y,0)||1;return `<span class="mix" ${small?'':'style="width:100%"'} data-tip="${c==='green'?'Green':'Red'} colonies by size. 1 px: ${a[0]}, 2–4 px: ${a[1]}, 5–9 px: ${a[2]}, 10 px or more: ${a[3]}">${a.map((x,i)=>x?`<i style="width:${100*x/t}%;background:${SIZE[c][i]}"></i>`:'').join('')}</span>`}
 // The overview of the sample (a stitched image) with a box where each scan was taken, and the images beside it.
 // Pointing at a box or its image marks both.
 let mapLayer='color',mapFile={};
@@ -680,9 +696,9 @@ const undoBtn=(n,f)=>`<button class="act" data-hand="undo" data-f="${esc(n)}" da
 function handRow(name,c,flat){if(RO()||!S.config.output)return '';
   const at=`data-f="${esc(name)}" data-id="${esc(c.file)}"`;
   return `<p class="hand">${canHand()?`${flat||!c.use&&c.retake_of?'':turnBtn(name,c.file,c.rot)}${c.use?`<button class="act" data-ignore="1" ${at} aria-label="Don't use ${esc(c.file)}" data-tip="Left out of everything, as if it weren't in the folder. You can take it back below.">Don't use</button>`:`<button class="act" data-hand="use" ${at}>${c.retake_of?'Use it as well':'Use it'}</button>`}${c.by_hand?undoBtn(name,c.file):''}`:''}</p>`}
-const imgsOf=(name,file,flat,td=1)=>`<div class="imgs">${td?`<img src="${thumb(name,file,'td')}" alt="${esc(file)} brightfield" loading="lazy">`:'<span class="notd small soft">No brightfield</span>'}<img src="${thumb(name,file,'comp')}" alt="${esc(file)} composite" loading="lazy">${flat?'':'<div class="side"><span>center</span><span>outer</span></div>'}</div>`;
+const imgsOf=(name,file,flat,td=1,gone=0)=>gone&&thumb(name,file,'td').startsWith('/api/')?`<div class="imgs">${'<span class="notd small soft">Offloaded</span>'.repeat(2)}</div>`:`<div class="imgs">${td?`<img src="${thumb(name,file,'td')}" alt="${esc(file)} brightfield" loading="lazy">`:'<span class="notd small soft">No brightfield</span>'}<img src="${thumb(name,file,'comp')}" alt="${esc(file)} composite" loading="lazy">${flat?'':'<div class="side"><span>center</span><span>outer</span></div>'}</div>`;
 function pair(name,c,flat){const hand=/turned/.test(c.by_hand)?' by hand':'';
-  return `<figure class="pair ${c.use?'':'off'}">${imgsOf(name,c.file,flat,c.td!==false)}
+  return `<figure class="pair ${c.use?'':'off'}">${imgsOf(name,c.file,flat,c.td!==false,c.away)}
   <figcaption><b>${esc(c.file)}</b><span class="soft">${c.use?flat?'':`turned ${c.rot}°${hand}`:'not used'}</span></figcaption>${!c.use&&c.retake_of?`<p class="small soft" style="margin:2px 0 0">Replaced by ${esc(c.retake_of)}, taken later at the same spot.</p>`:''}${c.flags&&!/^retake of [^;]*$/.test(c.flags)?`<p class="small warn" style="margin:2px 0 0">${esc(cap(human(c.flags)))}</p>`:''}${handRow(name,c,flat)}</figure>`;
 }
 // The scans that were left out, so leaving one out can be seen and taken back
@@ -745,7 +761,7 @@ const updating_=()=>updating;
 function route(){const h=(location.hash.slice(1)||'folders').replace(/^(quality|counts)(?=-|$)/,'images'),i=h.indexOf('-');return i<0?[h,'']:[h.slice(0,i),decoded(h.slice(i+1))]}
 const decoded=x=>{try{return decodeURIComponent(x)}catch(e){return x}};
 async function draw(fade){
-  if(!S)return;let [v,arg]=route();if(!views[v]||S.output_missing&&v!=='settings')v='folders';
+  if(!S)return;if(Op?.shown)return openingPage();let [v,arg]=route();if(!views[v]||S.output_missing&&v!=='settings')v='folders';
   if(['positions','images'].includes(v)&&!arg&&F.length){const f=F.find(f=>['live','fix'].includes(state(v,f)))||F[0];history.replaceState(null,'','#'+to(v,f.name));arg=f.name}
   if(v==='plots'&&S.config.output&&F.some(f=>f.plots))setTimeout(plot);
   const name=arg.split('/')[0];if(name&&row(name)&&!D[name]&&!LOADERR[name])load(name);
@@ -760,6 +776,7 @@ async function draw(fade){
   const one=$('.folders.one'),on=one?.querySelector('[aria-current]');if(on&&one.scrollWidth>one.clientWidth)one.scrollLeft=on.offsetLeft-one.offsetLeft-(one.clientWidth-on.offsetWidth)/2;
   if(v!=='images')big=false;if(v!=='folders'&&Rone!=null){Rone=null;Z={s:1,x:0,y:0}}applyZoom();document.body.classList.toggle('noscroll',big);
   if(fade)scrollTo(0,0);
+  if(v==='images'&&held&&!held.slice&&sameImage(held,adj))previewAdj();
   if(v==='images'&&D[name]?.summary&&!onSlices())nearby(name,arg.split('/')[1]).forEach(r=>{new Image().src=layerSrc(name,r.file,row(name))})
 }
 const loading={};
@@ -767,25 +784,46 @@ const LOADERR={};
 const loadingMsg=name=>LOADERR[name]?`<p class="warn">Couldn't load ${esc(name)}: ${esc(LOADERR[name])}</p><div class="actions"><button class="btn quiet" data-reload="${esc(name)}">Try again</button></div>`:'<p class="soft">Loading…</p>';
 async function load(name,quietly){if(loading[name])return;loading[name]=1;try{D[name]=await api('/api/folder/'+encodeURIComponent(name));delete LOADERR[name];if(quietly&&route()[0]==='positions'&&spots()&&D[name].overviews?.length){const o=mapOf(name,D[name]);mapKinds(o).forEach(([k])=>{new Image().src=mapSrc(name,o.file,k)})}if(!quietly||route()[1].split('/')[0]===name)draw()}catch(e){LOADERR[name]=e.message;if(!quietly||route()[1].split('/')[0]===name)draw()}finally{delete loading[name]}}
 let opening='';   // the experiment that is being read
-// What is happening while the scans of an experiment are read, if that takes longer than a moment
-async function far_(on){const t=Date.now();
-  while(on()){await new Promise(r=>setTimeout(r,700));if(!on())return;
+// Opening an experiment, from choosing it until it can be shown. For the first moment the page stays as it is;
+// after that it says what is being read, how far that is, and lets the person choose another folder instead.
+let Op=null;      // {name, at: since when, moved: when it last got further, stop: ends its requests, text, shown}
+function begin(name){const o=Op={name,at:Date.now(),moved:Date.now(),stop:new AbortController(),text:'',shown:false};if(name)opening=name;if(S)main.inert=true;follow_(o);return o}
+function ended(){Op=null;opening='';main.inert=false}
+const far_=w=>{const n=`${Math.min(w.done+1,w.total)} of ${w.total}`;return w.doing==='read'&&w.total?`Reading scan ${n}`:w.doing==='check'?w.total?`Checking folder ${n}`:'Checking the folders':w.doing==='download'&&w.total?`Downloading scan ${n}`:w.doing==='look'?'Looking for scans':w.doing==='compare'?'Comparing the scans':'Reading the folders'};
+async function follow_(o){let last='';
+  while(Op===o){await new Promise(r=>setTimeout(r,700));if(Op!==o)return;
     let w=null;try{w=await api('/api/far')}catch(e){}
-    if(!on())return;const n=w&&w.total&&w.done<w.total?`Reading scan ${w.done+1} of ${w.total}`:'Reading the scans',s=Math.round((Date.now()-t)/1000),text=`${n}${s>9?`, ${s} seconds so far`:''}.`;
-    if(!S&&w)show(main,`<h1 class="say">Opening ${esc(w.name||'the app')} ${SPIN}</h1><p class="sum" id="far">${text}</p>`);
-    else if($('.sum'))$('.sum').textContent=text}}
-async function refresh(){files=null;let reading=!S;if(reading)far_(()=>reading);
-  try{const s=await api('/api/state');exp_=s.experiment;const f=s.config.input||s.config.output?await api('/api/folders'):[],o=f.length?(await api('/api/overview')).overview:null,rec=await api('/api/recent');
-    S=s;job=s.job;F=f;O=o;Recent=rec;OddAll=[];ownAxes();editing=null;picking=false;opening='';main.inert=false;R=R0=Rone=Rnow=Rtyped=null;Rseq++;Rbusy=false;Ropen=false;D={};sel=new Set([...sel].filter(n=>row(n)));draw()}
-  catch(e){opening='';main.inert=false;shown='';main.innerHTML=`<h1 class="say">The app isn't answering <span>${esc(e.message)} Start it again with Start.command, then reload this page.</span></h1>`}
-  finally{reading=false}
+    if(Op!==o)return;if(!w)continue;
+    const now=JSON.stringify([w.doing,w.done]);if(now!==last){last=now;o.moved=Date.now()}
+    const s=Math.round((Date.now()-o.at)/1000),still=Math.round((Date.now()-o.moved)/1000);
+    o.name=o.name||w.name;o.text=`${far_(w)}${s>9?`, ${s} seconds so far`:''}.`;o.still=still>19?`Nothing new for ${still} seconds. The folder may be on a drive that doesn't answer. You can wait, or choose another folder.`:'';
+    if(!o.shown){o.shown=true;shown='';main.inert=false;main.innerHTML='';scrollTo(0,0)}
+    openingPage()}}
+function openingPage(){show(main,`<div class="bar"><span>${route()[0]==='folders'?'Step 1':'&nbsp;'}</span></div><h1 class="say">Opening ${esc(Op.name||'the app')} ${SPIN}</h1><p class="sum" id="far">${esc(Op.text)}</p>${Op.name?`<div class="actions"><button class="btn quiet" data-leave ${Op.leaving?'disabled':''}>Choose another folder</button></div>`:''}${Op.still?`<p class="small soft">${esc(Op.still)}</p>`:''}`)}
+// Close the experiment that is open, or still being opened, and show the start page. Nothing of it changes; it stays in Past scans.
+async function leave(){const o=Op;if(o){o.leaving=true;openingPage()}
+  try{await api('/api/config',{input:'',output:''})}catch(e){if(o&&Op===o){o.leaving=false;openingPage()}return say(e.message,6000)}
+  o?.stop.abort();ended();S=null;shown='';sel.clear();pathWarn=null;history.replaceState(null,'','#folders');await refresh()}
+let reads=0,readNo=0,failed=false;   // how often everything is being read now, the last one that began (only that one counts), and if it failed
+// Read everything again. True once it is shown
+async function refresh(o=S?null:begin('')){files=null;failed=false;const n=++readNo,sig=o?.stop.signal;reads++;
+  try{for(let i=0;;i++)try{const s=await api('/api/state?fresh=1',undefined,sig);if(n!==readNo)return;exp_=s.experiment;
+      const f=s.config.input||s.config.output?await api('/api/folders',undefined,sig):[],ov=f.length?(await api('/api/overview',undefined,sig)).overview:null,rec=await api('/api/recent',undefined,sig);
+      if(n!==readNo)return;
+      S=s;job=s.job;F=f;O=ov;Recent=rec;OddAll=[];ownAxes();editing=null;picking=false;ended();R=R0=Rone=Rnow=Rtyped=null;Rseq++;Rbusy=false;Ropen=false;D={};sel=new Set([...sel].filter(n=>row(n)));draw();return true}
+    catch(e){if(n!==readNo||sig?.aborted)return;
+      if(!e.data?.changed||i>3)throw e;await new Promise(r=>setTimeout(r,700))}}     // something was removed while it was read
+  catch(e){const name=Op?.name||base(S?.config.input||S?.config.output||'');ended();failed=true;shown='';
+    main.innerHTML=e.status?`<div class="bar"><span>&nbsp;</span></div><h1 class="say">${esc(name||'The folder')} couldn't be opened. <span>${esc(e.message)}</span></h1><div class="actions"><button class="btn" data-retry>Try again</button><button class="btn quiet" data-leave>Choose another folder</button></div>`
+      :`<h1 class="say">The app isn't answering <span>${esc(e.message)} Start it again with Start.command, then reload this page.</span></h1>`}
+  finally{reads--}
 }
 // while processing: poll; reload folder rows whenever a folder finishes
 // Every few seconds: is the app running, are the scans and the results still there, and is it still this experiment?
 let lost=0,files=null,filesNew=null;     // the scans as the page shows them; a change that was seen once
-async function look(){if(document.hidden||opening||updating_())return;let h;
+async function look(){if(document.hidden||Op||reads||updating_())return;let h;
   try{h=await api('/api/here')}catch(e){if(++lost===2)$('#down').hidden=false;return}
-  const back=lost>1;lost=0;$('#down').hidden=true;if(!S)return refresh();
+  const back=lost>1;lost=0;$('#down').hidden=true;if(Op||reads)return;if(!S)return back||!failed?refresh():undefined;
   if(h.experiment!==exp_)return moved();
   if(back||h.gone!==S.output_missing||!!S.config.input&&h.scans===S.input_missing){if(editing||$('dialog[open]'))return;await refresh();if(job.running)watch();else if(!back)say(S.output_missing?'The results folder is gone':S.input_missing?"The scans aren't connected any more":'The folders are back',6000);return}
   // Scans added, removed or replaced meanwhile: read again once nothing changes any more (copying takes a while)
@@ -814,9 +852,9 @@ let pathWarn=null;   // a results folder from another experiment, waiting for th
 async function setPaths(force,beside,together){pathWarn=null;
   const input=$('#in').value.trim().replace(/\/+$/,'');let output=$('#out').value.trim();const was=S.config;
   if(input&&input!==was.input&&(!output||output===was.output))output=null;   // the app finds the one it had, or a free one
-  opening=base(input||output);main.inert=true;draw();far_(()=>!!opening);
-  try{const c=await api('/api/config',{input,output,force:!!force,beside:!!beside,together:!!together});sel.clear();await refresh();if(c.inside_of)say(`The scans are further down, so ${base(c.inside_of)}/${c.input.slice(c.inside_of.length+1)} was opened`,8000);else if(c.how)say(c.how==='last'?'Using the results folder these scans had last time':c.how==='beside'?`Results will go next to the scans, in ${base(c.output)}`:`Nothing can be saved next to these scans, so results will go to ${c.output}`,c.how==='new'?9000:6000)}
-  catch(e){opening='';main.inert=false;if(e.status===409&&e.data?.places){pathWarn={input,output:"",places:e.data.places,total:e.data.total,without:e.data.without};draw();return}
+  const o=begin(base(input||output));draw();
+  try{const c=await api('/api/config',{input,output,force:!!force,beside:!!beside,together:!!together},o.stop.signal);sel.clear();if(!await refresh(o))return;if(c.inside_of)say(`The scans are further down, so ${base(c.inside_of)}/${c.input.slice(c.inside_of.length+1)} was opened`,8000);else if(c.how)say(c.how==='last'?'Using the results folder these scans had last time':c.how==='beside'?`Results will go next to the scans, in ${base(c.output)}`:`Nothing can be saved next to these scans, so results will go to ${c.output}`,c.how==='new'?9000:6000)}
+  catch(e){if(Op!==o)return;ended();if(e.status===409&&e.data?.places){pathWarn={input,output:"",places:e.data.places,total:e.data.total,without:e.data.without};draw();return}
     if(e.status===409&&e.data?.owner){pathWarn={input,output:output||'',owner:e.data.owner,free:e.data.free};draw();return}
     draw();say(e.message,7000)}
 }
@@ -829,7 +867,10 @@ main.addEventListener('click',async e=>{
   try{
     if(d.open){location.hash=d.open;return}
     if(d.pick){if(S.platform==='Darwin'){say('Choose the folder in the window that opened',0);const r=await api('/api/pick',{prompt:d.pick==='in'?'Choose the experiment folder with the scans':'Choose a folder for the results',start:$('#'+d.pick).value.split('/').slice(0,-1).join('/')});say('');if(r.path){$('#'+d.pick).value=r.path;setPaths()}}else browse(d.pick)}
-    else if('fresh' in d){opening=base(S.config.input||S.config.output);main.inert=true;draw();try{await api('/api/config',{input:S.config.input,output:S.config.output,fresh:true,force:true})}finally{opening='';main.inert=false}await refresh()}
+    else if('leave' in d)leave();
+    else if('download' in d)download();
+    else if('retry' in d){S=null;main.innerHTML='<h1 class="say">Opening the app</h1>';refresh()}
+    else if('fresh' in d){const o=begin(base(S.config.input||S.config.output));draw();try{await api('/api/config',{input:S.config.input,output:S.config.output,fresh:true,force:true},o.stop.signal)}catch(e){if(Op!==o)return;ended();draw();throw e}await refresh(o)}
     else if('allrecent' in d)openPast();
     else if('labels' in d)openLabels();
     else if(d.recent){const r=JSON.parse(d.recent);$('#in').value=r.input;$("#out").value=r.output;setPaths(true)}
@@ -862,10 +903,10 @@ main.addEventListener('click',async e=>{
     else if(d.colall)findCols(F.filter(f=>f.status==='done'&&f.edges?.some(e=>e!==+d.colall)).map(f=>f.name),undefined,+d.colall);
     else if(d.colgo){const [n,z]=shownStack();if(z)pickCol((sliceAt(n,z).sel||(d.colgo>0?0:1))+ +d.colgo,true)}
     else if('adjreset' in d){resetAdj(false)}
-    else if('adjall' in d){commitAdj(true)}
+    else if('adjall' in d){const a=adj;dropAdj();commitAdj(true,a)}
     else if(d.p){if(d.p in AX0)setAxes(P.kind,{[d.p]:JSON.parse(d.v)});else P[d.p]=JSON.parse(d.v);try{localStorage.setItem('plot2',JSON.stringify(P))}catch(e){};plot();if(t.tagName==='A')e.preventDefault()}
     else if(d.reveal!==undefined){await api('/api/reveal',{path:d.reveal})}
-    else if(d.store){const names=d.store==='*'?F.filter(f=>f.status==='done'&&f.saved!=='saved').map(f=>f.name):[d.store];say('Saving…',0);const r=await api('/api/save',{folders:names});F=r.folders;names.forEach(n=>delete D[n]);plotKey='';const bad=Object.values(r.failed||{});say(bad.length?bad.join(' '):r.saved.length?`Saved ${plural(r.saved.length,'folder')}${r.skipped.length?`; ${r.skipped.length} not ready`:''}`:'Nothing to save',5000);draw()}
+    else if(d.store){const names=d.store==='*'?F.filter(f=>f.status==='done'&&f.saved!=='saved').map(f=>f.name):[d.store];say('Saving…',0);const r=await api('/api/save',{folders:names});F=r.folders;names.forEach(n=>delete D[n]);plotKey='';const bad=uniq(Object.values(r.failed||{}));say(bad.length?bad.join(' '):r.saved.length?`Saved ${plural(r.saved.length,'folder')}${r.skipped.length?`; ${r.skipped.length} not ready`:''}`:'Nothing to save',5000);draw()}
     else if(d.resetask){resetAsk=d.resetask==='1';draw()}
     else if(d.engine){if(!t.disabled){document.querySelectorAll('[data-engine]').forEach(b=>b.setAttribute('aria-pressed',b===t))}}
     else if(t.id==='save'||t.id==='reset'){const s=t.id==='reset'?S.defaults:{engine:$('[data-engine][aria-pressed=true]').dataset.engine};S.settings=await api('/api/settings',s);F=await api('/api/folders');D={};R=R0=Rone=Rnow=Rtyped=null;resetAsk=false;draw();say('Settings saved')}
@@ -890,17 +931,17 @@ function strip(name,file){const v=seenIn(name),s=D[name].summary,z=stacksOf(name
   return `<div class="strip">${lab('Captures',!onZ,back)}<div class="cdots">${s.map(r=>dot(r,!r.use)).join('')}</div>${z.length?`${lab(z.length>1?'Z-stacks':'Z-stack',onZ,z[0])}<div class="cdots">${z.map(r=>dot(r)).join('')}</div>`:''}</div>`}
 function watchSeen(name,file){clearTimeout(seenTimer);const f=row(name);if(RO()||!f||(f.seen||[]).includes(file))return;
   seenTimer=setTimeout(async()=>{const [v,arg]=route();if(v!=='images'||arg.split('/')[0]!==name)return;const cur=arg.split('/')[1]||D[name]?.summary?.[0]?.file;if(cur!==file)return;
-    f.seen=[...(f.seen||[]),file];const el=$('.strip');if(el&&D[name]?.summary)el.outerHTML=strip(name,file);
+    f.seen=[...(f.seen||[]),file];const el=$('.strip');if(el&&D[name]?.summary)el.outerHTML=strip(name,file);if($('#looked'))$('#looked').textContent=looked(f);
     try{const r=await api('/api/seen',{folder:name,file}),g=row(name);if(g)g.seen=[...new Set([...r.seen,...(g.seen||[])])]}catch(e){}},300)}
 async function checkAndNext(){
   const [v,arg]=route(),name=arg.split('/')[0],f=row(name);if(!['positions','images'].includes(v)||!f)return;
   if(v!=='positions'&&f.status==='new')return say('Process this folder first');
   if(RO())return say("Results only: marks can't be changed",4000);
   const left=v==='images'?unseen(name).length:0;
-  let noted=false;
+  let noted=false;const was=f.checks[v];      // Enter on a checked one goes on
   try{if(!f.checks[v]){F[F.findIndex(x=>x.name===name)]=await api('/api/check',{folder:name,step:v,on:true});noted=left>0;say(left?`${name}: checked. ${left} ${left===1?'image':'images'} not looked at yet`:`${name}: checked`,left?5000:undefined)}
     const i=F.findIndex(x=>x.name===name),n=[...F.slice(i+1),...F.slice(0,i)].find(x=>['live','fix'].includes(state(v,x)));
-    if(n)location.hash=to(v,n.name);else{draw();if(!noted)say(`Every folder is checked in this step`,4000)}}catch(err){say(err.message,6000)}
+    if(n)location.hash=to(v,n.name);else if(was)location.hash=nextStep(v)[0];else{draw();if(!noted)say(`Every folder is checked in this step`,4000)}}catch(err){say(err.message,6000)}
 }
 async function uncheck(){const [v,arg]=route(),name=arg.split('/')[0];if(!['positions','images'].includes(v)||!row(name)?.checks[v])return;try{F[F.findIndex(x=>x.name===name)]=await api('/api/check',{folder:name,step:v,on:false});draw();say(`${name}: check removed`)}catch(err){say(err.message,6000)}}
 const inOrder=name=>[...(D[name]?.summary||[]),...stacksOf(name)],stacksOf=name=>(D[name]?.zstacks||[]).filter(z=>!z.error);   // as ↑ and ↓ go through them
@@ -966,7 +1007,7 @@ document.addEventListener('keydown',e=>{if(e.metaKey||e.ctrlKey||e.altKey||e.tar
 addEventListener('resize',()=>requestAnimationFrame(point));
 const root=document.documentElement;try{const m=localStorage.getItem('mode');if(m)root.dataset.mode=m}catch(e){}
 $('#mode').onclick=()=>{const cs=getComputedStyle(root).colorScheme,dark=cs==='dark'||cs!=='light'&&matchMedia('(prefers-color-scheme:dark)').matches;root.dataset.mode=dark?'light':'dark';try{localStorage.setItem('mode',root.dataset.mode)}catch(e){}};
-$('#foot').innerHTML='Runs on this computer only. <span id="ver"></span>';
+$('#foot').innerHTML='Runs on this computer only. <a class="text" href="https://github.com/enpuyou/thb-confocal-process#use-it" target="_blank" rel="noopener">Help</a> <span id="ver"></span>';
 refresh().then(()=>{if(job.running)watch()});
 // ---------- saving plots: a name, the formats, and whether each panel gets its own file too.
 // The list of saved plots comes from plots/ in the results folder, so it shows what's really there.
@@ -1035,7 +1076,7 @@ function plotHas(r){const n=F.length,hide=FG().hide||[],hideC=FG().hide_conditio
     out=F.filter(f=>!miss.has(f.name)&&(hide.includes(f.name)||hideC.includes(f.group))),k=n-miss.size-out.length,stale=F.filter(f=>f.saved==='unsaved'&&f.changed.includes('counts')&&!miss.has(f.name)&&!out.includes(f)).map(f=>f.name);
   const why=[miss.size&&`Not saved yet: ${[...miss].join(', ')}. Save them on step 4.`,out.length&&`Left out under All plots: ${out.map(f=>f.name).join(', ')}.`].filter(Boolean).join('\n');
   return `${why?`${term(`${k} of ${plural(n,'folder')}`,why)} ${k===1?'is':'are'}`:n===1?'The folder is':`All ${n} folders are`} in the plots${stale.length?`, ${term(`${stale.length} as saved earlier`,`Changed since they were saved: ${stale.join(', ')}. The plots show what was saved. Save them again on step 4.`)}`:''}.`}
-function plotLead(){const what=green()?P.measures==='cells'?'How many colonies an image has':'How much of the image is stained':P.measures==='cells'?'How many live and dead colonies an image has':'How much of the image is live and dead',
+function plotLead(){const what=green()?P.measures==='cells'?'How many colonies an image has':'How much of the image is stained':P.measures==='cells'?'How many green (all stained) and red (dead) colonies an image has':'How much of the image is live and dead',
     use=' Point at a dot or bar for its numbers, click a dot to open its folder.';
   return {compare:`${what}.${use}`,days:`${what}.${use}`,
     profile:`The image in bands, from the center side on the left to the outer side. Point at a dot for its numbers.`,
@@ -1179,7 +1220,7 @@ async function openReport(){const g=$('#report'),[v]=route(),st=STEPS.find(s=>s.
   <label for="repsay">What went wrong? One sentence is enough.</label><textarea id="repsay" rows="2" placeholder="For example: the image didn't change when I moved the slider">${esc(REP.say)}</textarea>
   <details><summary>See what goes with it</summary><p class="small soft">Your last steps, the settings, recent errors and how the open folder was read. No counts or other results. You can change the text.</p><textarea id="repfacts" class="facts" rows="11" spellcheck="false" aria-label="What goes with the report">${esc(REP.facts)}</textarea>
   ${REP.open?`<label class="chk small"><input type="checkbox" id="repname"> Say which one is open: ${esc(REP.open)}</label>`:''}</details>
-  <p class="small soft">This opens GitHub with everything filled in, and you send it there. You need a GitHub account, and <b>everyone can read it</b>. Paths and folder names are left out.</p>
+  <p class="small soft">This opens GitHub with everything filled in, and you send it there. You need a GitHub account, and <b>everyone can read it</b>. Paths and the names of folders and scans are left out.</p>
   <div class="actions"><button class="btn" id="repgo" ${REP.say.trim()?'':'disabled'}>Open on GitHub</button><button class="act" id="repcopy" ${REP.say.trim()?'':'disabled'}>Copy the report</button><button class="text" id="repno">Cancel</button></div>`;
   if(!g.open)g.showModal();$('#repsay').focus()}
 $('#bugbtn').addEventListener('click',e=>{hideTip();openReport()});

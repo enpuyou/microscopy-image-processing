@@ -6,6 +6,7 @@ it's newer and you click Update, the ZIP is downloaded to .update/new and checke
 then swaps the files while the app isn't running. Nothing is sent to GitHub except the request itself.
 """
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -20,7 +21,7 @@ URL = os.environ.get("CELLPIPE_UPDATE_URL") or \
     "https://github.com/enpuyou/thb-confocal-process/releases/latest/download"
 ZIP, INFO, MANIFEST, STAGE = "thb-confocal-process.zip", "version.json", "files.json", ".update"
 RESTART = 75          # exit code that asks start.py to install the downloaded update
-KEEP = (".venv", STAGE, ".git", "app_config.json")   # never part of an update
+KEEP = (".venv", STAGE, ".git", "app_config.json", "scan_facts.json")   # never part of an update
 _seen = {"at": 0.0, "info": None, "error": None}
 
 
@@ -90,7 +91,7 @@ def download():
         raise ValueError("This is already the newest version.")
     try:
         data = _get(ZIP, 60)
-    except OSError:
+    except (OSError, http.client.HTTPException):     # also when it stops in the middle
         raise ValueError("The download didn't finish. Nothing was changed; try again.")
     bad = ValueError("The download wasn't complete. Nothing was changed; try again.")
     if hashlib.sha256(data).hexdigest() != info["sha256"]:

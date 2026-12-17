@@ -38,7 +38,7 @@ GEL = 1.34         # refractive index of a watery gel
 
 def find(folder, ignore=()):
     """The .nd2 files in a folder with more than one slice."""
-    return sorted((p for p in core.matching(folder, "*.nd2")
+    return sorted((p for p in core.matching(folder, core.ND2)
                    if name_of(p) not in ignore and survey.read(p)["kind"] == "stack"), key=core.natural_key)
 
 
@@ -83,6 +83,7 @@ def depth_factor(na, immersion):
 
 def slice_image(path, i, rotation, ranges, over):
     """One slice as a jpeg, turned like the sum. ranges: {channel: (black, full)}, over: on brightfield."""
+    survey.must_be_here(path)
     with nd2.ND2File(path) as f:
         names = [c.channel.name for c in f.metadata.channels]
         a = np.array(f.read_frame(i))

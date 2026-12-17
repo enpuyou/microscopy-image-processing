@@ -1,5 +1,6 @@
 # local state and environments
 app_config.json
+scan_facts.json
 .venv/
 __pycache__/
 .pytest_cache/
