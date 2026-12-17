@@ -196,3 +196,27 @@ def test_the_app_serves_slices_only_from_the_stack_of_the_sum(app):
     with open(path, "wb") as f:
         f.write(b"another file")
     assert stack()["depth_factor"] is None
+
+
+def test_brightfield_is_adjusted_kept_and_reset(app):
+    d, work = os.path.join(app.out, "A3_P1"), os.path.join(app.out, ".cellpipe_work", "A3_P1")
+    img = lambda f, end: np.asarray(Image.open(os.path.join(f, "images", STACK + end + ".png")).convert("RGB")).astype(int)
+    before, std = entry(d), zstack.standard(60)
+    assert "TD" not in before["display"]
+    r = app.post("/api/zstack", folder="A3_P1", file=STACK, ranges={**std, "TD": [60, 200]})["zstacks"][0]
+    assert r["adjusted"] and r["display"]["TD"] == [60, 200]
+    assert (img(work, "") == img(d, "")).all() and not (img(work, "_composite") == img(d, "_composite")).all()
+    blue = lambda f: img(f, "_composite")[..., 2]       # only brightfield has blue
+    assert abs(blue(work) - np.clip((blue(d) - 60) * 255 / 140, 0, 255)).max() <= 2
+    app.post("/api/process", folders=["A3_P1"])         # processing again keeps it
+    app.wait()
+    assert entry(work)["display"]["TD"] == [60, 200]
+    r = app.post("/api/zstack", folder="A3_P1", file=STACK, ranges={**std, "TD": [0, 255]})["zstacks"][0]
+    assert not r["adjusted"] and r["display"] == before["display"]      # as in results from before
+    assert (img(work, "_composite") == img(d, "_composite")).all()
+
+
+def test_brightfield_of_a_slice(app):
+    q = dict(folder="A3_P1", file=STACK, z=30, over=1, FITC="500,3600", TRITC="1000,3100")
+    get = lambda **kw: np.asarray(Image.open(io.BytesIO(urllib.request.urlopen(f"http://127.0.0.1:{app.port}/api/slice?" + urllib.parse.urlencode({**q, **kw})).read()))).astype(int)
+    assert (get() == get(TD="0,255")).all() and get(TD="0,100").mean() > get().mean() + 20 and get(over=0, TD="0,100").mean() < get().mean()

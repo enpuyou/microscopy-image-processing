@@ -31,7 +31,7 @@ import numpy as np
 import pandas as pd
 from PIL import Image
 
-from cellpipe import brightness, colonies, core, overview as overviews, particles_py, pipeline, survey, updates, zstack
+from cellpipe import brightness, colonies, core, overview as overviews, particles_py, pipeline, report, survey, updates, zstack
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(HERE, "web")
@@ -494,15 +494,45 @@ def results_owner(out):
 
 
 def free_results(inp):
-    """A results folder for these scans in Documents that no other experiment uses."""
-    first = os.path.join(RESULTS_HOME, os.path.basename(inp))
+    """A results folder for these scans that no other experiment uses: next to them, as <scans>_processed, or in
+    Documents if nothing can be made there (a read-only drive, the top of a drive)."""
+    name = os.path.basename(inp)
+    beside = os.path.join(os.path.dirname(inp), name + "_processed")
+    if name and not os.path.ismount(inp):
+        path = _free(beside, inp, "_")
+        if can_make(path):
+            return path
+    return _free(os.path.join(RESULTS_HOME, name or "Scans"), inp, " ")
+
+
+def _free(first, inp, sep):
     n, path = 1, first
     while os.path.exists(path):
         owner = results_owner(path)
-        if owner and same_folder(owner, inp) or not owner and os.path.isdir(path) and not os.listdir(path):
+        if owner and (same_folder(owner, inp) or moved_along(owner, inp, path)) \
+                or not owner and os.path.isdir(path) and not os.listdir(path):
             break
-        n, path = n + 1, f"{first} {n + 1}"
+        n, path = n + 1, f"{first}{sep}{n + 1}"
     return path
+
+
+def moved_along(owner, inp, out):
+    """Results next to their scans that were made while the drive had another name (another computer): the scans
+    aren't where the results say, but ones with the same name are right beside them."""
+    return not os.path.isdir(owner) and re.split(r"[\\/]", owner.rstrip("\\/"))[-1] == os.path.basename(inp) \
+        and same_folder(os.path.dirname(out), os.path.dirname(inp))
+
+
+def can_make(path):
+    """Can this folder be written? Tried, because permissions alone don't tell on network and Windows drives."""
+    try:
+        if os.path.isdir(path):
+            return os.access(path, os.W_OK)
+        os.mkdir(path)
+        os.rmdir(path)
+        return True
+    except OSError:
+        return False
 
 
 def same_folder(a, b):
@@ -702,6 +732,67 @@ def shown_settings():
     return S
 
 
+def known_names():
+    """Names that say which experiment this is, to leave out of a problem report."""
+    names = set(result_names()) | set(scans())
+    for r in [config] + config["recent"]:
+        names |= {os.path.basename(str(r.get(k) or "").rstrip("/")) for k in ("input", "output")}
+    return names
+
+
+def about_this():
+    """The open experiment in a few lines, without names."""
+    if not config["input"] and not config["output"]:
+        return ["No folders chosen"]
+    S, names = shown_settings(), scan_folders()
+    d = S["display"]
+    return [f"{len(names)} scan folder{'' if len(names) == 1 else 's'}, {'results only, ' if results_only() else ''}"
+            f"{'separate places' if layout_kind() == 'spots' else 'tube cuts'}, {'green and red' if has_red() else 'green only'}",
+            f"Green {d['FITC'][0]} to {d['FITC'][1]}" + (f", red {d['TRITC'][0]} to {d['TRITC'][1]}" if has_red() else "") +
+            f", smallest colony {S['min_size']} px, {pipeline.counted_by(S, has_red())}"]
+
+
+def about_folder(name, file=None):
+    """What is needed to trace a problem with one scan folder: its state, what is flagged, how each scan was
+    placed and turned (relative to the first, so not where on the stage), and how the open image is shown.
+    No counts or other results: those are the user's to publish."""
+    path = scan_folders().get(name)
+    if name not in scan_folders():
+        return []
+    try:
+        ori, warnings, n = layout(path, name)
+        row = folder_row(name, path)
+        out = [f"{n} images, {row['status']}, {'saved' if row['saved'] == 'saved' else 'not saved' if row['saved'] == 'none' else 'changed since saved'}"
+               + (f", needs processing again: {', '.join(row['why'])}" if row["why"] else "") + (", being processed" if job["current"] == name else "")]
+        if name in job["errors"]:
+            out.append("Failed: " + job["errors"][name])
+        found = ((overview() or {}).get("findings") or {}).get(name, []) if path else []
+        out += [f"Flagged: {w}" for w in warnings[:6]] + [f"Unusual: {f['text']}" for f in found[:4]]
+        info = read_info(review_dir(name)) or {}
+        if file:
+            s = os.path.join(review_dir(name), "summary.csv")
+            r = next((r for r in pd.read_csv(s).to_dict("records") if r["file"] == file), None) if os.path.isfile(s) else None
+            z = next((z for z in info.get("zstacks") or [] if z["file"] == file), None)
+            if r:
+                show = [f"{c} {r[c + '_display_lo']:g} to {r[c + '_display_hi']:g}, counted above {r[c + '_threshold']:g}" for c in ("green", "red")
+                        if pd.notna(r.get(c + "_display_lo")) and pd.notna(r.get(c + "_threshold"))]
+                out.append(f"Open image: {'; '.join(show)}; {r['width_px']} x {r['height_px']} px" +
+                           (f"; flagged: {r['qc_flags']}" if pd.notna(r.get("qc_flags")) else ""))
+            elif z:
+                out.append("Open z-stack: " + (z.get("error") or f"{z['slices']} slices, turned {z['rotation_ccw_deg']}, shown {json.dumps(z['display'])}"))
+        if path and ori:
+            ims = {f: m for f, m in survey.files(path).items() if f in ori}
+            first = min(ims.values(), key=lambda m: (m["when"] is None, m["when"])) if ims else None
+            for f in sorted(ims, key=core.natural_key)[:24]:
+                m, o = ims[f], ori[f]
+                t = f", {(m['when'] - first['when']).total_seconds() / 60:.0f} min" if m["when"] and first["when"] else ""
+                out.append(f"{f}: x {(m['x'] - first['x']) / 1000:.2f}, y {(m['y'] - first['y']) / 1000:.2f} mm{t}, cut {o['cut'] + 1}, turned {o['rot']}"
+                           + ("" if o["use"] else ", not used"))
+        return out
+    except Exception as e:      # a report must also work when the folder is what is broken
+        return [f"The folder could not be read: {type(e).__name__}: {e}"]
+
+
 def scan_folders():
     """{name: path} of the folders the app works with. Results only: {name: None}."""
     s = scans()
@@ -822,7 +913,7 @@ def folder_row(name, path):
                retake_notes=[w for w in warnings if w.startswith("retakes at one spot")], status=status, qc=0, green=None, red=None, stained=None,
                saved=saved_state(name, path, S, status, info) if config["output"] else "none",
                adjusted=len((info or {}).get("adjusted") or {}),
-               why=pipeline.what_changed(path, info, with_layout(S)) if status == "outdated" else [],
+               why=pipeline.what_changed(path, info, with_layout(S), review_dir(name)) if status == "outdated" else [],
                counted=pipeline.counted_by(info["settings"], "TRITC" in info.get("channels", ["TRITC"])) if info else None)
     marks = load_checks().get(name, {}) if config["output"] else {}
     row["checks"] = {k: check_ok(k, marks.get(k), path, info) for k in ("positions", "images")}
@@ -866,7 +957,7 @@ def slice_picture(name, q):
         return None, "This z-stack isn't among the scans."
     try:
         i = int(q["z"])
-        ranges = {c: [int(v) for v in q[c].split(",")] for c in e["channels"] if c in zstack.DISPLAY}
+        ranges = {c: [int(v) for v in q[c].split(",")] for c in e["channels"] if c in zstack.DISPLAY or c == "TD" and c in q}
     except (KeyError, ValueError):
         return None, "Each channel needs a range."
     if not 0 <= i < e["slices"] or not all(len(r) == 2 and r[0] < r[1] for r in ranges.values()):
@@ -1038,6 +1129,7 @@ def run_job():
                 job["errors"].pop(name, None)
         except Exception as e:
             traceback.print_exc()
+            report.note_error()
             with lock:      # what is wrong with the results folder or the drive would stop every folder: say it once
                 if isinstance(e, ResultsProblem) or isinstance(e, OSError) and (
                         e.errno in (errno.ENOSPC, errno.EROFS) or not os.path.isdir(config["input"]) or results_gone()):
@@ -1333,10 +1425,10 @@ class Handler(BaseHTTPRequestHandler):
                     return self.fail(404, "not found")
                 import tifffile
                 entry = next((z for z in (read_info(review_dir(name)) or {}).get("zstacks") or [] if z["file"] == file), None)
-                if entry:   # a z-stack sum: 32-bit, the channels it has, and brightfield already scaled to 0-255
+                if entry:   # a z-stack sum: 32-bit, the channels it has, and brightfield in standard greys
                     sums = zstack.load_sums(review_dir(name), entry)
                     if "TD" in sums:
-                        sums["TD"] = zstack.brightfield(sums["TD"])
+                        sums["TD"] = zstack.grey(sums["TD"])
                     a = np.stack(list(sums.values())).astype("<f4")
                 else:
                     a = tifffile.imread(f)          # green, red if there is one, brightfield
@@ -1357,6 +1449,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.fail(404, "not found")
         except Exception as e:
             traceback.print_exc()
+            report.note_error()
             return self.fail(500, plain(e))
 
     def do_POST(self):
@@ -1388,11 +1481,25 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, {"to": v})
             if p == "/api/config":
                 inp = tidy(b.get("input", config["input"]))
-                how = ""
-                if b.get("output", "") is None:     # where it was last time, else a new one that is free
+                how, inside_of = "", ""
+                if b.get("input") and os.path.isdir(inp) and not pipeline.find_scan_folders(inp):
+                    places = pipeline.deeper(inp)       # the scan folders are further down: go there, or ask where
+                    if len(places) == 1:
+                        inside_of, inp = inp, places[0][0]
+                    elif places:
+                        return self.send(409, {"error": f"{os.path.basename(inp)} holds several experiments. Choose one of them.",
+                                               "places": [dict(path=p, name=os.path.relpath(p, inp), folders=n) for p, n in places[:200]]})
+                settings = None
+                if b.get("beside"):         # chosen on step 1: move from the folder it got to one next to the scans
+                    out, how = free_results(inp), "beside"
+                    old = os.path.join(config["output"], EXP_SETTINGS)
+                    if same_folder(inp, config["input"]) and os.path.isfile(old) and not result_names():
+                        settings = old
+                elif b.get("output", "") is None:     # where it was last time, else a new one that is free
                     last = next((r["output"] for r in config["recent"] if r["input"] == inp and r["output"] and not r.get("removed")
                                  and (os.path.isdir(r["output"]) or not r.get("made"))), "")
-                    out, how = last or free_results(inp), "last" if last else "new"
+                    out = last or free_results(inp)
+                    how = "last" if last else "beside" if same_folder(os.path.dirname(out), os.path.dirname(inp)) else "new"
                 else:
                     out = tidy(b.get("output", config["output"]))
                 if inp and not os.path.isdir(inp):
@@ -1405,7 +1512,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.fail(400, "There are scans in this folder, so it can't be used for results: saving could replace them. "
                                           f"Choose another folder. ({os.path.relpath(scans_in(out), out)})")
                 owner = results_owner(out) if inp and out and os.path.isdir(out) else None
-                if owner and not same_folder(owner, inp) and not b.get("force"):
+                if owner and not same_folder(owner, inp) and not moved_along(owner, inp, out) and not b.get("force"):
                     return self.send(409, {"error": f"This results folder has results from another scan folder: {owner}",
                                            "owner": owner, "free": free_results(inp)})
                 if b.get("fresh"):      # the results folder is gone, and the person wants to start again there
@@ -1422,9 +1529,12 @@ class Handler(BaseHTTPRequestHandler):
                     config.update(input=inp, output=out)
                     remember(opened=time.strftime("%Y-%m-%dT%H:%M:%S"), removed=False)
                     save_config()
+                    if settings and not os.path.exists(os.path.join(out, EXP_SETTINGS)):
+                        os.makedirs(out, exist_ok=True)
+                        shutil.copyfile(settings, os.path.join(out, EXP_SETTINGS))
                     if inp and out and os.path.isdir(out):
                         claim_results()
-                return self.send(200, dict(config, how=how, experiment=experiment()))
+                return self.send(200, dict(config, how=how, inside_of=inside_of, experiment=experiment()))
             if p == "/api/recent":      # take one off the list of past scans, or put it back. No files change
                 with lock:
                     r = known(b.get("input"), b.get("output"))
@@ -1594,7 +1704,7 @@ class Handler(BaseHTTPRequestHandler):
                         return self.fail(409, "This folder is being processed. Wait for it to finish.")
                 if ranges is not None:
                     try:
-                        ranges = {c: [int(ranges[c][0]), int(ranges[c][1])] for c in zstack.DISPLAY if c in ranges}
+                        ranges = {c: [int(ranges[c][0]), int(ranges[c][1])] for c in zstack.ORDER if c in ranges}
                     except (KeyError, TypeError, ValueError, IndexError):
                         return self.fail(400, "ranges must be {FITC: [lo, hi], TRITC: [lo, hi]}")
                     if not ranges or not all(lo < hi for lo, hi in ranges.values()):
@@ -1670,6 +1780,10 @@ class Handler(BaseHTTPRequestHandler):
                     os.makedirs(config["output"], exist_ok=True)
                     write_json(os.path.join(config["output"], FIGURE), f)
                 return self.send(200, f)
+            if p == "/api/report":      # the text of a problem report; the page shows it, nothing is sent
+                return self.send(200, {"text": report.text(b.get("page") or {}, about_this(), b.get("problems") or [], known_names(),
+                                                            b.get("steps") or [], about_folder(b.get("folder"), b.get("file"))),
+                                       "url": report.REPO + "/issues/new"})
             if p == "/api/cancel":
                 with lock:
                     job["total"] -= len(job["queue"])
@@ -1696,6 +1810,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.fail(404, "not found")
         except Exception as e:
             traceback.print_exc()
+            report.note_error()
             return self.fail(500, plain(e))
 
 
@@ -1716,6 +1831,7 @@ def main():
             __import__("cellpipe.plots")
         except Exception:
             traceback.print_exc()
+            report.note_error()
             if updates.trying():
                 os._exit(1)     # start.py puts the previous version back
             return

@@ -76,6 +76,19 @@ def settings_with_defaults(s=None):
     return out
 
 
+def _turned_otherwise(src, info, S, dest):
+    """Were scans used or turned in another way than now? Only folders with a layout problem can be: which
+    scans make up a cut has been worked out better since."""
+    if not [w for w in info.get("layout_warnings") or info.get("warnings") or [] if not w.startswith("retakes")]:
+        return False
+    try:
+        t = pd.read_csv(os.path.join(dest, "summary.csv"))
+        ori = check_layout(src, info["settings"].get("layout", "tube"), S["ignore"].get(os.path.basename(src.rstrip("/")), []))[0]
+        return any(r.file in ori and (bool(r.use), int(r.rotation_ccw_deg)) != (ori[r.file]["use"], ori[r.file]["rot"]) for r in t.itertuples())
+    except (OSError, ValueError, KeyError, AttributeError):
+        return False
+
+
 def counted_by(settings, red=True):
     """How a folder was counted, in words."""
     S = settings_with_defaults(settings)
@@ -94,6 +107,27 @@ def find_scan_folders(root):
     subs = sorted((d for d in core.matching(root, "*") if os.path.isdir(d)), key=lambda d: core.natural_key(d + "."))
     survey.read_ahead(subs)
     return [d for d in subs if core.find_captures(d)]
+
+
+def deeper(root, levels=4, most=5000):
+    """Folders further down that hold scan folders, when root itself doesn't: [(path, number of scan folders)].
+    Goes by the names of the files, so a whole drive can be looked through; stops after `most` folders."""
+    found, todo, seen = {}, [(root, 0)], 0
+    while todo and seen < most:
+        d, level = todo.pop(0)
+        seen += 1
+        try:
+            with os.scandir(d) as it:
+                entries = [e for e in it if not e.name.startswith(".")]
+            if level and any(e.name.lower().endswith(".nd2") for e in entries):
+                up = os.path.dirname(d)
+                found[up] = found.get(up, 0) + 1
+                continue        # what is inside a scan folder isn't another experiment
+            if level < levels:
+                todo += [(e.path, level + 1) for e in sorted(entries, key=lambda e: core.natural_key(e.name)) if e.is_dir()]
+        except OSError:
+            continue
+    return sorted(((p, n) for p, n in found.items() if p != root), key=lambda x: core.natural_key(x[0]))
 
 
 def same_files(a, b):
@@ -600,10 +634,10 @@ def folder_status(src, dest, settings=None):
         info = json.load(open(ri))
     except (OSError, ValueError):
         return "new", None
-    return ("outdated" if what_changed(src, info, settings) else "done"), info
+    return ("outdated" if what_changed(src, info, settings, dest) else "done"), info
 
 
-def what_changed(src, info, settings=None):
+def what_changed(src, info, settings=None, dest=None):
     """Why a folder needs processing again: the list of what differs from how it was processed. Without the
     scans it can't be processed, so then its results are taken as they are."""
     if src is None:
@@ -620,6 +654,8 @@ def what_changed(src, info, settings=None):
     out += [what for k, what in (("display", "brightness"), ("min_size", "smallest"), ("engine", "engine")) if was.get(k) != S[k]]
     if S["layout"] != "auto" and was.get("layout", "tube") != S["layout"]:      # results from before there was a choice are tube cuts
         out.append("layout")
+    elif dest and _turned_otherwise(src, info, S, dest):
+        out.append("turned")
     if info.get("versions", {}).get("pipeline") != PIPELINE_VERSION or \
             was.get("threshold") == "fixed" and info.get("adjusted") and not info.get("own_cutoffs", False):
         out.append("method")

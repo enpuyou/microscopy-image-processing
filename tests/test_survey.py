@@ -198,3 +198,19 @@ def test_choosing_another_layout_needs_processing_again(app):
 def test_bad_choices_are_refused(app):
     for body in (dict(layout="circle"), dict(names={"D": "color"}), dict(ignore=dict(folder="nope", item="x"))):
         assert app.call("/api/setup", body)[0] == 400
+
+
+def test_an_image_in_the_wrong_folder_is_found(describe):
+    a, b = cut(), {n: {**m, "x": m["x"] + 60000, "when": m["when"] + datetime.timedelta(hours=1)} for n, m in cut().items()}
+    a["Captured 9"] = b.pop("Captured 5")
+    o = describe({"P1": a, "P2": b})
+    got = [f for f in o["findings"]["P1"] if f["rule"] == "folder"]
+    assert len(got) == 1 and got[0]["file"] == "Captured 9" and "missing from P2" in got[0]["text"] and "between its images" in got[0]["text"]
+    assert not [f for f in o["findings"]["P1"] if f["rule"] == "order"]
+    assert not any(f["rule"] == "folder" for v in describe({"P1": cut(), "P2": cut()})["findings"].values() for f in v)
+
+
+def test_a_stack_not_quite_at_an_image_is_reported(describe):
+    v = cut()
+    v["ND"] = scan(4000 + 900, 0, kind="stack", slices=60)
+    assert any("0.9 mm from the nearest image, so it isn't turned" in t for t in texts(describe({"P1": v}), "P1"))

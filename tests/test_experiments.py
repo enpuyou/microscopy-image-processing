@@ -119,3 +119,63 @@ def test_plots_are_drawn_again_when_the_names_are_read_differently(tmp_path):
     was = plots._roles(str(tmp_path))
     (tmp_path / "cellpipe_settings.json").write_text('{"names": {"D": "condition"}}')
     assert plots._roles(str(tmp_path)) != was
+
+
+def test_scans_further_down_are_found(app, tmp_path):
+    """A folder that holds the experiment in a subfolder opens that; one with several asks which."""
+    top = tmp_path / "top"
+    shutil.copytree(app.scans, top / "JZ9_A", symlinks=True)
+    code, r = app.call("/api/config", {"input": str(top), "output": None})[:2]
+    assert code == 200 and r["input"] == str(top / "JZ9_A") and r["inside_of"] == str(top)
+    assert [f["name"] for f in app.get("/api/folders")] == ["A3_P1"]
+    shutil.copytree(app.scans, top / "more" / "JZ9_B", symlinks=True)
+    code, r = app.call("/api/config", {"input": str(top), "output": None})[:2]
+    assert code == 409 and [(p["name"], p["folders"]) for p in r["places"]] == [("JZ9_A", 1), (os.path.join("more", "JZ9_B"), 1)]
+    (tmp_path / "empty").mkdir()
+    assert app.call("/api/config", {"input": str(tmp_path / "empty"), "output": None})[0] == 200
+
+
+def test_results_go_next_to_the_scans(app, tmp_path):
+    """<scans>_processed beside the scans, made only when there is something to save, and never over other files."""
+    inp = tmp_path / "JZ9"
+    shutil.copytree(app.scans, inp, symlinks=True)
+    beside = tmp_path / "JZ9_processed"
+    r = app.post("/api/config", input=str(inp), output=None)
+    assert r["output"] == str(beside) and r["how"] == "beside" and not beside.exists()
+    app.post("/api/setup", range=[600, 3600], red=[1000, 3100])
+    assert (beside / "cellpipe_source.json").is_file() or (beside / "cellpipe_settings.json").is_file()
+    taken = tmp_path / "JZ8_processed"      # someone's own folder of that name
+    shutil.copytree(app.scans, tmp_path / "JZ8", symlinks=True)
+    taken.mkdir()
+    (taken / "notes.txt").write_text("mine")
+    assert app.post("/api/config", input=str(tmp_path / "JZ8"), output=None)["output"] == str(tmp_path / "JZ8_processed_2")
+
+
+@pytest.mark.skipif(os.name == "nt" or not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs a folder that can't be written")
+def test_results_go_to_documents_if_nothing_can_be_saved_there(app, tmp_path):
+    drive = tmp_path / "drive"
+    shutil.copytree(app.scans, drive / "JZ9", symlinks=True)
+    drive.chmod(0o555)
+    try:
+        r = app.post("/api/config", input=str(drive / "JZ9"), output=None)
+    finally:
+        drive.chmod(0o755)
+    assert r["how"] == "new" and r["output"] == os.path.join(app.dir, "home", "JZ9")
+
+
+def test_results_are_found_again_when_the_drive_has_another_name(app, tmp_path):
+    import json
+    shutil.copytree(app.scans, tmp_path / "JZ9", symlinks=True)
+    out = tmp_path / "JZ9_processed"
+    out.mkdir()
+    (out / "cellpipe_source.json").write_text(json.dumps({"input": "E:\\scans\\JZ9", "name": "JZ9"}))
+    assert app.post("/api/config", input=str(tmp_path / "JZ9"), output=None)["output"] == str(out)
+
+
+def test_results_folder_can_be_moved_beside_before_processing(app, tmp_path):
+    shutil.copytree(app.scans, tmp_path / "JZ9", symlinks=True)
+    app.post("/api/config", input=str(tmp_path / "JZ9"), output=str(tmp_path / "elsewhere"))
+    app.post("/api/setup", range=[700, 3600], red=[1000, 3100])
+    r = app.post("/api/config", input=str(tmp_path / "JZ9"), output="", beside=True)
+    assert r["output"] == str(tmp_path / "JZ9_processed")
+    assert app.get("/api/state")["settings"]["display"]["FITC"] == [700, 3600]

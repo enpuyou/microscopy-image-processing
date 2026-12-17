@@ -135,3 +135,10 @@ def test_git_clone_does_not_update_itself(copy):
     (copy.dir / ".git").mkdir()
     s = updates.status()
     assert s["clone"] and s["blocked"] and not s["newer"]
+
+
+def test_a_git_clone_can_still_ask_for_the_newest_version(copy):
+    copy.release(NEED)
+    (copy.dir / ".git").mkdir()
+    s = updates.status(now=True)
+    assert s["newer"] and s["latest"] and s["blocked"]

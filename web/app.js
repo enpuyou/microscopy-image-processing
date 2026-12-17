@@ -7,7 +7,11 @@ const enc=p=>p.split('/').map(encodeURIComponent).join('/');
 // The address of a page of a folder (and one of its files); names can have any character
 const to=(step,name,file)=>`${step}-${encodeURIComponent(name)}${file?'/'+encodeURIComponent(file):''}`;
 let exp_='';   // the experiment this page shows: sent along, so an old window can't change another one
-const api=async(u,body)=>{const r=await fetch(u,body===undefined?{headers:mine(u)}:{method:'POST',headers:{'Content-Type':'application/json',...mine(u)},body:JSON.stringify(body)});const j=await r.json().catch(()=>({error:'No answer from the app. Is it still running?'}));if(j?.moved&&!r.ok)moved();if(!r.ok)throw Object.assign(new Error(j.error||r.statusText),{status:r.status,data:j});return j};
+// The last messages of trouble, for "Report a problem"
+const PROBLEMS=[],problem=t=>{PROBLEMS.push(String(t));PROBLEMS.splice(0,PROBLEMS.length-5)};
+addEventListener('error',e=>problem(e.message&&`${e.message} (${(e.filename||'').split('/').pop()}:${e.lineno})`||'A picture or file could not be loaded'));
+addEventListener('unhandledrejection',e=>problem(e.reason?.message||e.reason));
+const api=async(u,body)=>{const r=await fetch(u,body===undefined?{headers:mine(u)}:{method:'POST',headers:{'Content-Type':'application/json',...mine(u)},body:JSON.stringify(body)});const j=await r.json().catch(()=>({error:'No answer from the app. Is it still running?'}));if(j?.moved&&!r.ok)moved();if(!r.ok)problem(`${u.split('?')[0]}: ${j.error||r.statusText}`);if(!r.ok)throw Object.assign(new Error(j.error||r.statusText),{status:r.status,data:j});return j};
 const mine=u=>exp_&&!/^\/api\/(state|config|update|here|recent|dirs|pick)/.test(u)?{'X-Experiment':exp_}:{};
 let movedAt=0;const moved=()=>{if(Date.now()-movedAt<3000)return;movedAt=Date.now();setTimeout(async()=>{await refresh();location.hash='folders';say(`${base(S.config.input||S.config.output)} was opened in another window, so this page shows it now`,8000)})};
 // Help. A word that needs explaining carries the explanation itself (dotted line: point at it, Tab to it or
@@ -89,7 +93,7 @@ const statusText=f=>{
 // Flagged images are for looking at and may be fine; the rest has to be done again or corrected.
 const badWord=id=>id==='images'?'flagged':id==='folders'&&F.every(f=>!f.layout_warnings.length&&!job.errors?.[f.name])?'to process again':'to fix';
 const old=()=>F.filter(f=>f.status==='outdated'),againBtn=a=>RO()?'':`<button class="btn" data-again="${esc(JSON.stringify(a.map(f=>f.name)))}">Process ${a.length===1?esc(a[0].name):plural(a.length,'folder')} again</button>`;
-const WHY={files:'the scan files',counting:'what counts',brightness:'the brightness',smallest:'the smallest colony',engine:'the engine',layout:'the layout',method:'the app'};
+const WHY={files:'the scan files',counting:'what counts',brightness:'the brightness',smallest:'the smallest colony',engine:'the engine',layout:'the layout',turned:'how the scans are turned',method:'the app'};
 // What changed since these folders were processed, and how they were counted if that is different now
 const whyOld=a=>{const w=uniq(a.flatMap(f=>f.why||[])).map(k=>WHY[k]||k),t=w.length?cap(w.join(', ').replace(/, ([^,]*)$/,' and $1')):'The settings, files or method',c=uniq(a.filter(f=>f.why?.includes('counting')).map(f=>f.counted)).filter(Boolean);
   return `${t} changed since ${a.length===1?esc(a[0].name)+' was':`${a.length} folders were`} processed.${c.length===1?` Counted then: ${esc(c[0][0].toLowerCase()===c[0][0]||c[0].startsWith('Fiji')?c[0]:c[0][0].toLowerCase()+c[0].slice(1))}.`:''}`};
@@ -133,8 +137,10 @@ function zoomAt(v,f,cx,cy){const r=v.getBoundingClientRect(),w=r.width,px=(cx-r.
 const SLICE={};   // name/file -> {z: slice shown, ranges: brightness other than the standard}
 const onSlices=()=>layer==='slover'||layer==='slice';
 const sliceAt=(name,z)=>SLICE[`${name}/${z.file}`]||=({z:(z.slices-1)>>1,ranges:null});
-const sliceStd=z=>Object.fromEntries(Object.keys(z.standard).map(c=>[c,S.settings.display[c]])),sliceRanges=(name,z)=>sliceAt(name,z).ranges||sliceStd(z);
-const sliceSrc=(name,z,i=sliceAt(name,z).z)=>`/api/slice?folder=${encodeURIComponent(name)}&file=${encodeURIComponent(z.file)}&z=${i}&over=${layer==='slover'?1:0}${Object.entries(sliceRanges(name,z)).map(([c,r])=>`&${c}=${r}`).join('')}&v=${z.source[1]}-${z.rotation_ccw_deg}`;
+// Brightfield of a z-stack is set in greys of its standard picture, so one choice fits the sum and every slice
+const withTD=(z,r)=>z.channels.includes('TD')?{...r,TD:r.TD||[0,255]}:r;
+const sliceStd=z=>withTD(z,Object.fromEntries(Object.keys(z.standard).map(c=>[c,S.settings.display[c]]))),sliceRanges=(name,z)=>sliceAt(name,z).ranges||sliceStd(z);
+const sliceSrc=(name,z,i=sliceAt(name,z).z)=>`/api/slice?folder=${encodeURIComponent(name)}&file=${encodeURIComponent(z.file)}&z=${i}&over=${layer==='slover'?1:0}${Object.entries(sliceRanges(name,z)).filter(([c])=>c!=='TD'||layer==='slover').map(([c,r])=>`&${c}=${r}`).join('')}&v=${z.source[1]}-${z.rotation_ccw_deg}`;
 const depthUm=(z,i)=>Math.round(i*z.step_um*(z.depth_factor||1)),sliceText=(z,i)=>`${i+1} of ${z.slices}${z.step_um?`, ${depthUm(z,i)} µm`:''}`;
 function depthBar(name,z){const i=sliceAt(name,z).z;return `<div class="dep"><span class="soft">${term('Depth',`Which slice is shown, and how far it is from the first one.${z.depth_factor>1?`\nLight bends where it enters the gel, so the focus moves about ${z.depth_factor.toFixed(2)} times as far as the stage (${Math.round((z.slices-1)*z.step_um)} µm in all). The depth is corrected for that.`:''}`)}</span><input type="range" data-slice min="0" max="${z.slices-1}" step="1" value="${i}" aria-label="Slice"><span class="num" style="min-width:${sliceText(z,z.slices-1).length}ch">${sliceText(z,i)}</span></div>`}
 let sliceBusy=false,sliceNext=false,sliceDir=1;const sliceKept=[];
@@ -205,14 +211,14 @@ const sgn=v=>v>0?'+'+v:String(v);
 const RO=()=>!!S?.results_only,roNote=what=>`<p class="small soft">Results only: ${what} needs the scans. Connect them and reload.</p>`;
 function adjRows(cur){if(RO())return `<tr><td colspan="3">${roNote('adjusting brightness and contrast')}</td></tr>`;const z=adj?.std,chs=z?Object.keys(z):green()?['FITC']:['FITC','TRITC'],r=z?cur.display:rangesOf(cur),changed=chs.some(c=>r[c][0]!==std(c)[0]||r[c][1]!==std(c)[1]);
   const bc=Object.fromEntries(chs.map(c=>[c,toBC(c,r[c])]));
-  const cell=(ch,k,lab)=>{const v=bc[ch][k==='b'?0:1];return `<td colspan="2"><div class="sl"><input type="range" min="-100" max="100" step="1" value="${Math.max(-100,Math.min(100,v))}" data-bc="${ch}" data-k="${k}" aria-label="${lab}"><output>${sgn(v)}</output></div></td>`};
-  const raw=!fixedCut()&&S.settings.threshold_on==='raw',tipB='Higher makes the image brighter'+(z||raw?`. It only changes how the image looks${adj.slice?', and is not saved':''}.`:', and more of it counts as stained.');
+  const cell=(ch,k,lab)=>{const off=ch==='TD'&&noTD,v=bc[ch][k==='b'?0:1];return `<td colspan="2"><div class="sl"><input type="range" min="-100" max="100" step="1" value="${Math.max(-100,Math.min(100,v))}" data-bc="${ch}" data-k="${k}" aria-label="${lab}" ${off?'disabled':''}><output>${sgn(v)}</output></div></td>`};
+  const raw=!fixedCut()&&S.settings.threshold_on==='raw',noTD=z&&layer!=='zcomp'&&layer!=='slover',tipB='Higher makes the image brighter'+(z||raw?`. It only changes how the image looks${adj.slice?', and is not saved':''}.`:', and more of it counts as stained.');
   // one channel per group, each slider across both columns so it is long enough for small moves
-  const group=(ch,name)=>`<tr class="grp"><td colspan="3">${name}</td></tr>
+  const group=(ch,name)=>`<tr class="grp"><td colspan="3">${name}${ch==='TD'&&noTD?' <span class="soft">not in this layer</span>':''}</td></tr>
   <tr><th scope="row">${term('Brightness',tipB)}</th>${cell(ch,'b',name+' brightness')}</tr>
   <tr><th scope="row">Contrast</th>${cell(ch,'c',name+' contrast')}</tr>
-  <tr><th scope="row" class="small">Shows</th><td colspan="2" class="small soft" data-range="${ch}">${r[ch][0]} to ${r[ch][1]}</td></tr>`;
-  return `<tbody class="adj">${chs.map(c=>group(c,c==='FITC'?'Green':'Red')).join('')}
+  <tr><th scope="row" class="small">${ch==='TD'?term('Shows','Greys of the standard picture: 0 is its black, 255 its white.'):'Shows'}</th><td colspan="2" class="small soft" data-range="${ch}">${r[ch][0]} to ${r[ch][1]}</td></tr>`;
+  return `<tbody class="adj">${chs.map(c=>group(c,{FITC:'Green',TRITC:'Red',TD:'Brightfield'}[c])).join('')}
   <tr class="acts"><th scope="row" class="small soft">0 is standard</th><td colspan="2" class="small"><div>${changed?`<button class="text" data-adjreset data-tip="Back to the standard for this image only">Reset</button>`:''}${!z&&changed?`<button class="text" data-adjall data-tip="Use these settings for every capture in ${esc(adj?.name)}">Use for all captures</button>`:''}</div></td></tr></tbody>`}
 async function previewAdj(){if(!adj)return;if(adj.slice){const [name,z]=shownStack();if(z){sliceAt(name,z).ranges=Object.fromEntries(Object.keys(adj.std).map(c=>[c,adj[c]]));showSlice()}return}if(adj.std)return previewStack();const r=await rawData(adj.name,adj.file).catch(e=>{say(e.message,5000)});if(!r||!adj)return;
   const views=[...document.querySelectorAll('#view,#bigview')];if(!views.length)return;
@@ -226,13 +232,13 @@ async function previewAdj(){if(!adj)return;if(adj.slice){const [name,z]=shownSta
 function showLive(views,cv){const r={w:cv.width,h:cv.height};
   views.forEach(v=>{let c=v.querySelector('canvas.live');if(!c){c=document.createElement('canvas');c.className='live';v.appendChild(c)}c.width=r.w;c.height=r.h;c.getContext('2d').drawImage(cv,0,0);const img=v.querySelector('img');c.dataset.rot=img?.dataset.rot||0});
   applyZoom()}
-// A z-stack sum: channels as recorded, brightfield (already 0-255) added in the composite.
+// A z-stack sum: channels as recorded, brightfield (in standard greys) added in the composite.
 async function previewStack(){const a=adj,r=await rawData(a.name,a.file).catch(e=>{say(e.message,5000)});if(!r||adj!==a)return;
   const views=[...document.querySelectorAll('#view,#bigview')];if(!views.length)return;
   const n=r.w*r.h,ch=c=>{const i=a.channels.indexOf(c);return i<0?null:r.d.subarray(i*n,(i+1)*n)},G=ch('FITC'),R=ch('TRITC'),T=layer==='zcomp'?ch('TD'):null;
   const v8=(A,c,i)=>A?Math.max(0,Math.min(255,(A[i]-a[c][0])*255/(a[c][1]-a[c][0]))):0;
   const cv=document.createElement('canvas');cv.width=r.w;cv.height=r.h;const ctx=cv.getContext('2d'),im=ctx.createImageData(r.w,r.h),o=im.data;
-  for(let i=0,j=0;i<n;i++,j+=4){const t=T?T[i]:0;o[j]=v8(R,'TRITC',i)+t;o[j+1]=v8(G,'FITC',i)+t;o[j+2]=t;o[j+3]=255}
+  for(let i=0,j=0;i<n;i++,j+=4){const t=T?Math.max(0,Math.min(255,Math.round((T[i]-a.TD[0])*255/(a.TD[1]-a.TD[0])))):0;o[j]=v8(R,'TRITC',i)+t;o[j+1]=v8(G,'FITC',i)+t;o[j+2]=t;o[j+3]=255}
   ctx.putImageData(im,0,0);showLive(views,cv)}
 async function setStack(ranges){const a=adj;try{const d=await api('/api/zstack',{folder:a.name,file:a.file,ranges});D[a.name]=d;const f=row(a.name);if(f)Object.assign(f,{version:d.version,saved:d.saved,changed:d.changed});draw()}catch(e){say(e.message,6000)}}
 async function commitAdj(all){if(!adj)return;if(adj.slice)return draw();if(adj.std)return setStack(Object.fromEntries(Object.keys(adj.std).map(c=>[c,adj[c]])));const a=adj,body={folder:a.name,file:a.file,ranges:green()?{FITC:a.FITC}:{FITC:a.FITC,TRITC:a.TRITC},all:!!all};
@@ -353,7 +359,7 @@ const views={
   },
   settings(){
     const s=S.settings,d=S.defaults;
-    if(!S.config.output)return `<h1 class="say">Settings <span>Choose a results folder first. Settings are saved with each experiment's results.</span></h1><p><a href="#folders">Choose folders</a></p>`;
+    if(!S.config.output)return `<h1 class="say">Settings <span>Choose a results folder first. Settings are saved with each experiment's results.</span></h1><p><a href="#folders">Choose folders</a></p>${updateBox()}`;
     return `<h1 class="say"><span>Settings for this experiment</span>Saved in the results folder, so everyone who opens it uses the same.</h1>
     <div class="two part" style="margin-top:32px"><section><h2>Particle analysis</h2>
       <label class="f">Engine<div class="seg" style="margin:0"><button data-engine="python" aria-pressed="${s.engine==='python'}">Python</button><button data-engine="imagej" aria-pressed="${s.engine==='imagej'}" ${S.java?'':'disabled'}>Fiji${S.java?'':' (optional, not installed)'}</button></div></label>
@@ -361,7 +367,7 @@ const views={
 </section>
       <section><h2>Brightness and counting</h2><p class="small">${needRange()?'Not chosen yet.':`${cap(rangeText())}, for every image. ${countText()}.`}${canRange()?` <button class="act" data-rangeopen>${needRange()?'Choose':'Change'} on step 1</button>`:''}</p>
       <p class="small soft" style="margin-top:8px">${canRange()?'Step 1 shows what a change does to the images and the counts.':job.running?'Can be changed when processing has finished.':'The scans are needed to change this.'}</p></section></div>
-    <div class="actions part"><button class="btn" id="save">Save settings</button>${resetAsk?`<span>Back to the defaults?${F.some(f=>f.status==='done')?` ${plural(F.filter(f=>f.status==='done').length,'folder')} may need processing again.`:''}</span><button class="btn quiet" id="reset">Yes, use the defaults</button><button class="text" data-resetask="0">Keep mine</button>`:'<button class="text" data-resetask="1">Back to defaults…</button>'}<span class="small soft">Folders processed with other settings will show “Process again” on step 1.</span></div>`;
+    <div class="actions part"><button class="btn" id="save">Save settings</button>${resetAsk?`<span>Back to the defaults?${F.some(f=>f.status==='done')?` ${plural(F.filter(f=>f.status==='done').length,'folder')} may need processing again.`:''}</span><button class="btn quiet" id="reset">Yes, use the defaults</button><button class="text" data-resetask="0">Keep mine</button>`:'<button class="text" data-resetask="1">Back to defaults…</button>'}<span class="small soft">Folders processed with other settings will show “Process again” on step 1.</span></div>${updateBox()}`;
   }
 };
 // ---------- step 1. What the scans are and what looks unusual comes from cellpipe/survey.py.
@@ -377,18 +383,18 @@ const range2=a=>{const v=a.map(x=>x[0]).sort(num);return v.length<2?v[0]??'–':
 const posLink=(n,t)=>`<a class="act" href="#${to('positions',n)}">${esc(t||n)}</a>`;
 
 // Folders of separate places whose positions aren't checked yet and that have nothing to look at there
-const PLACE=['count','copy','order','name','days','set','unreadable','stack-place'],calm=()=>spots()?F.filter(f=>state('positions',f)==='live'&&!f.retakes&&!findingsOf(f.name).some(x=>!x.fine&&PLACE.includes(x.rule))):[];
+const PLACE=['folder','count','copy','order','name','days','set','unreadable','stack-place'],calm=()=>spots()?F.filter(f=>state('positions',f)==='live'&&!f.retakes&&!findingsOf(f.name).some(x=>!x.fine&&PLACE.includes(x.rule))):[];
 const findingsOf=n=>O?.findings[n]||[];
 const allFindings=()=>O?F.flatMap(({name:n})=>findingsOf(n).map(x=>({...x,folder:n}))):[];
 // One row per kind of finding, whatever the folder, so the same remark isn't repeated
 const TITLE={stacks:'Z-stacks missing',count:'Unusual number of places',name:'Unusual image name',order:'Image taken out of order',copy:'The same scan twice',days:'Scanned on several days',
-  objective:'Different objective',um:'Different pixel size',zoom:'Different scanner zoom',average:'Different line averaging',channels:'Different channels',width:'Different image size',slices:'Unusual number of slices','stack-place':'Z-stack at another place',unreadable:'Files that can’t be read',other:'Files the app can’t use',set:'A folder may be missing',alike:'Condition written differently',settings:'Taken with other settings'};
+  objective:'Different objective',um:'Different pixel size',zoom:'Different scanner zoom',average:'Different line averaging',channels:'Different channels',width:'Different image size',slices:'Unusual number of slices',folder:'Image in the wrong folder','stack-place':'Z-stack away from the images',unreadable:'Files that can’t be read',other:'Files the app can’t use',set:'A folder may be missing',alike:'Condition written differently',settings:'Taken with other settings'};
 // The list keeps what it had when the page was opened: what is settled stays in its place with an Undo, so
 // the next button isn't suddenly under the pointer.
 let OddAll=[];
 function oddItems(){const now=allFindings(),key=x=>x.folder+'|'+x.id,by=new Map(now.map(x=>[key(x),x])),out=x=>!!x.file&&(S.settings.ignore?.[x.folder]||[]).includes(x.file),had=new Set(OddAll.map(key));
   OddAll=OddAll.map(x=>({...x,...by.get(key(x)),out:out(x),gone:!by.has(key(x))})).filter(x=>!x.gone||x.out).concat(now.filter(x=>!had.has(key(x))).map(x=>({...x,before:x.fine})));return OddAll}
-const RANK=['unreadable','other','copy','settings','count','set','alike'];
+const RANK=['unreadable','other','folder','copy','settings','count','set','alike'];
 function kinds(fine,of=oddItems().filter(x=>!!x.before===!!fine)){const by={};
   of.forEach(x=>(by[x.rule]||=[]).push(x));
   return Object.entries(by).map(([k,l])=>{const x=l[0],[r,c]=/^(gain|laser)-/.test(k)?k.split('-'):[k],n=uniq(l.map(y=>y.folder)).length,i=RANK.indexOf(r);
@@ -415,9 +421,10 @@ function findingList(name){const a=findingsOf(name).filter(x=>!x.fine),ro=RO()||
 
 // 1. next (left) and settled (right). The path fields are always there, hidden until they are changed,
 // because the folder pickers fill them in.
-const pathRow=(id,t,k,val,force)=>editing===id||force?`<div><dt><label for="${id}">${t}</label></dt><dd class="edit"><input id="${id}" value="${esc(val)}" placeholder="${id==='in'?'/Volumes/…/JZ2_017':'A separate folder for the results'}" spellcheck="false"><button class="btn quiet little" data-pick="${id}">Choose…</button></dd>${force?'':'<button class="act" data-edit="">Cancel</button>'}</div>`
+const dirOf=p=>p.replace(/[\\/]+$/,'').replace(/[\\/][^\\/]*$/,''),canBeside=()=>S.config.input&&!S.input_missing&&dirOf(S.config.input)!==dirOf(S.config.output)&&!F.some(f=>f.status!=='new');
+const pathRow=(id,t,k,val,force)=>editing===id||force?`<div><dt><label for="${id}">${t}</label></dt><dd class="edit"><input id="${id}" value="${esc(val)}" placeholder="${id==='in'?'/Volumes/…/JZ2_017':'A separate folder for the results'}" spellcheck="false"><button class="btn quiet little" data-pick="${id}">Choose…</button>${id==='out'&&!force&&canBeside()?`<button class="act" data-beside style="flex-basis:100%;text-align:left">Put them next to the scans: ${esc(base(S.config.input))}_processed</button>`:''}</dd>${force?'':'<button class="act" data-edit="">Cancel</button>'}</div>`
   :`<div><dt>${t}</dt><dd class="p" title="${esc(val)}">${esc(shortPath(val||'–'))}<input id="${id}" type="hidden" value="${esc(val)}"></dd>${job.running?'':`<button class="act" data-edit="${id}" aria-label="Change the ${t.toLowerCase()} folder">Change</button>`}</div>`;
-function pathWarnBox(){const w=pathWarn;return w?`<div class="pwarn" role="alert"><p><span class="warn">This results folder holds ${esc(base(w.owner))}'s results.</span></p>
+function pathWarnBox(){const w=pathWarn;if(w?.places)return `<div class="pwarn" role="alert"><p><b>${esc(base(w.input))} holds ${w.places.length} experiments.</b> Which one do you want to open?</p><div class="places">${w.places.map((p,i)=>`<button class="pasto" data-place="${i}"><b>${esc(p.name)}</b><span class="soft">${plural(p.folders,'scan folder')}</span></button>`).join('')}</div><div class="actions"><button class="text" data-pw="keep">Cancel</button></div></div>`;return w?`<div class="pwarn" role="alert"><p><span class="warn">This results folder holds ${esc(base(w.owner))}'s results.</span></p>
   <p class="small soft">Using it for ${esc(base(w.input))} mixes the two experiments in the plots and the summary, and folders with the same names (like A3_P1) would be replaced when you save them.</p>
   <div class="acts"><button class="btn" data-pw="new" data-tip="${esc(w.free)}">Use a new folder for ${esc(base(w.input))}</button><button class="btn quiet" data-pw="anyway">Use it anyway</button><button class="act" data-pw="cancel">Cancel</button></div></div>`:''}
 let Recent={total:0,list:[]};   // other experiments used on this computer, from /api/recent
@@ -446,7 +453,7 @@ function startBox(){const c=S.config,rec=recents(),w=pathWarn,
   f=(id,t,hint,val,ph)=>`<div><label for="${id}">${t}</label><span class="small soft">${hint}</span><div class="in"><input id="${id}" value="${esc(val)}" placeholder="${ph}" spellcheck="false"><button class="btn ${id==='out'||S.output_missing?'quiet':''}" data-pick="${id}">Choose…</button></div></div>`;
   return `<div class="bar"><span>Step 1</span></div><h1 class="say">${opening?`Opening ${esc(opening)} ${SPIN}`:head}</h1>${S.output_missing&&!w&&!opening?`<div class="actions"><button class="btn" data-pick="out">Choose it again…</button><button class="btn quiet" data-fresh>Start a new one there</button></div><p class="small soft">Nothing is written until you choose. If the folder is on a drive, connect it and this page continues by itself.</p>`:''}<div class="start">
   ${f('in','Scans','The folder that holds the scan folders (for example JZ2_017), or one scan folder (for example A3_P1). The scans are only read.',w?w.input:c.input,'/Volumes/…/JZ2_017')}
-  ${f('out','Results','A separate folder. It gets one subfolder per scan folder.',w?w.output:c.output,'Filled in when you choose the scans')}
+  ${f('out','Results','A separate folder, next to the scans unless you choose another. It gets one subfolder per scan folder.',w?w.output:c.output,'Filled in when you choose the scans, for example /Volumes/…/JZ2_017_processed')}
   ${pathWarnBox()}${rec?`<div><span class="small soft">Or go on with</span><div class="recent2" style="margin-top:8px">${rec}</div></div>`:''}</div>`}
 function nextBox(){
   const c=S.config,done=F.filter(f=>f.status==='done'),todo=F.filter(f=>f.status!=='done'),all=todo.length===F.length,n=F.length,open=O?openKinds().length:0,ims=F.reduce((a,f)=>a+f.n,0),rt=F.reduce((a,f)=>a+f.retakes,0),
@@ -603,7 +610,7 @@ const CHCOLS='<colgroup><col style="width:96px"><col><col></colgroup>';
 function stackView(name,f,d,z){
   const td=z.channels.includes('TD'),live=!!z.depth_factor&&!RO(),sl=[...(td?['slover']:[]),'slice'],keys=[...(td?['zcomp']:[]),'zsum',...(spots()?[]:['orig']),...(live?sl:[])];
   if(!keys.includes(layer))layer=keys[0];const on=onSlices();
-  adj=on?{name,file:z.file,slice:true,std:sliceStd(z),channels:z.channels,...sliceRanges(name,z)}:{name,file:z.file,std:z.standard,channels:z.channels,...z.display};
+  adj=on?{name,file:z.file,slice:true,std:sliceStd(z),channels:z.channels,...sliceRanges(name,z)}:{name,file:z.file,std:withTD(z,z.standard),channels:z.channels,...withTD(z,z.display)};
   const cols=Object.keys(z.standard).map(c=>c==='FITC'?'green':'red').join(' and ');
   const depth=z.step_um?` over ${Math.round((z.slices-1)*z.step_um)} µm`:'';
   V=viewer(name,f,z,keys,'',live?[]:sl,on?depthBar(name,z):'');
@@ -611,7 +618,7 @@ function stackView(name,f,d,z){
       <div class="vhead"><h2>${esc(name)} · ${esc(z.file)}</h2><p class="small soft">${spots()&&z.like?`Same spot as ${esc(z.like)}.`:z.like?`Same spot as ${esc(z.like)}, turned ${z.rotation_ccw_deg}° counterclockwise.`:z.note?`<span class="warn">${esc(cap(z.note))}.</span>`:'Not turned.'}</p>${strip(name,z.file)}${(watchSeen(name,z.file),'')}${stackNotes(name,f,d)}</div>
       <div class="vimg">${V.img}${V.note}</div>
       <div class="facts side"><div><h3>${on?term('Single slices',`One slice of the z-stack at a time, as recorded, turned like the sum.\nShown with the standard brightness of the single images. Read from the scan when you look at it; nothing is saved.`):term('Z-stack sum',`All slices added up, as Fiji's “Z Project, Sum Slices” does. Cells at different depths overlap, so nothing is counted.\nThe standard brightness is ${green()?'the range chosen on step 1':"the range from the lab's A2_P1 image"}, scaled to the number of slices.`)} <span class="soft" style="font-weight:400;margin-left:6px">not counted</span></h3><dl><dt>Slices</dt><dd>${z.slices}${on&&z.step_um?` over ${depthUm(z,z.slices-1)} µm of gel`:depth}</dd><dt>Channels</dt><dd>${cols}${td?', brightfield':''}</dd><dt>Files</dt><dd><button class="text" data-reveal="${esc(d.rel)}/images/${esc(z.file)}.png">Show images</button></dd></dl></div>${on?colPanel(name,f,z):''}
-      <table class="ch">${CHCOLS}${f.status==='done'?adjRows(on?{...z,display:sliceRanges(name,z)}:z):''}</table></div></div>${V.big}</section>`}
+      <table class="ch">${CHCOLS}${f.status==='done'?adjRows({...z,display:on?sliceRanges(name,z):withTD(z,z.display)}):''}</table></div></div>${V.big}</section>`}
 // What a flag is about (k: the row it belongs to), in a word or two (t) and in full (why)
 const FLAG=[[/nothing stained/,'none','Nothing stained'],[/^background/,'bg','Bright background'],[/saturated/,'sat','Saturated'],[/no (green|red) signal/,'none','No signal'],[/no (green|red) particles/,'none','No colonies'],[/less sharp/,'blur','Not sharp']];
 const flagsOf=r=>(r.qc_flags||'').split('; ').filter(Boolean).map(x=>{const f=FLAG.find(([re])=>re.test(x))||[,'none',cap(x)];return {k:f[1],t:f[2],c:(x.match(/\b(green|red)\b/)||[])[1],why:cap(x)+'.'}});
@@ -741,14 +748,15 @@ async function browse(target,path){
   if(!dlg.open)dlg.showModal();
 }
 // A new scan folder with the results folder left as it was gets its own results folder: the one it
-// used last time, or a new one in Documents. The app asks before using results from another scan folder.
+// used last time, or a new one next to the scans. The app asks before using results from another scan folder.
 let pathWarn=null;   // a results folder from another experiment, waiting for the person to choose
-async function setPaths(force){pathWarn=null;
+async function setPaths(force,beside){pathWarn=null;
   const input=$('#in').value.trim().replace(/\/+$/,'');let output=$('#out').value.trim();const was=S.config;
   if(input&&input!==was.input&&(!output||output===was.output))output=null;   // the app finds the one it had, or a free one
   opening=base(input||output);main.inert=true;draw();
-  try{const c=await api('/api/config',{input,output,force:!!force});sel.clear();await refresh();if(c.how)say(c.how==='last'?'Using the results folder these scans had last time':`Results will go to a new folder in Documents: ${base(c.output)}`,6000)}
-  catch(e){opening='';main.inert=false;if(e.status===409&&e.data?.owner){pathWarn={input,output:output||'',owner:e.data.owner,free:e.data.free};draw();return}
+  try{const c=await api('/api/config',{input,output,force:!!force,beside:!!beside});sel.clear();await refresh();if(c.inside_of)say(`The scans are further down, so ${base(c.inside_of)}/${c.input.slice(c.inside_of.length+1)} was opened`,8000);else if(c.how)say(c.how==='last'?'Using the results folder these scans had last time':c.how==='beside'?`Results will go next to the scans, in ${base(c.output)}`:`Nothing can be saved next to these scans, so results will go to ${c.output}`,c.how==='new'?9000:6000)}
+  catch(e){opening='';main.inert=false;if(e.status===409&&e.data?.places){pathWarn={input,output:"",places:e.data.places};draw();return}
+    if(e.status===409&&e.data?.owner){pathWarn={input,output:output||'',owner:e.data.owner,free:e.data.free};draw();return}
     draw();say(e.message,7000)}
 }
 
@@ -1048,6 +1056,8 @@ main.addEventListener('click',e=>{const t=e.target.closest('[data-fg]');if(!t||t
   else if(d.fg==='leave'){const box=t.closest('p');box.innerHTML=`<input data-fg="reason" data-k="${esc(d.k)}" placeholder="Why (optional), e.g. out of focus" aria-label="Why leave it out" style="width:100%;margin-bottom:8px"><button class="btn" data-fg="leave-ok" data-k="${esc(d.k)}">Leave out</button> <button class="text" data-fg="cancel">Cancel</button>`;box.querySelector('input').focus()}
   else if(d.fg==='leave-ok'){const r=t.closest('p').querySelector('input');(f.leave_out||(f.leave_out={}))[d.k]=r.value.trim();saveFG(f).then(()=>say('Left out of the plots'))}
   else if(d.fg==='cancel')draw()});
+main.addEventListener('click',e=>{if(e.target.closest('[data-beside]')){editing=null;setPaths(false,true)}});
+main.addEventListener('click',e=>{const b=e.target.closest('[data-place]');if(!b||!pathWarn?.places)return;const p=pathWarn.places[+b.dataset.place].path;pathWarn=null;if(!$('#in')){editing='in';draw()}$('#in').value=p;if($('#out'))$('#out').value='';setPaths()});
 main.addEventListener('click',e=>{const b=e.target.closest('[data-pw]');if(!b||!pathWarn)return;const w=pathWarn;
   if(b.dataset.pw==='new'){pathWarn=null;draw();$('#in').value=w.input;$('#out').value=w.free;setPaths()}
   else if(b.dataset.pw==='anyway'){pathWarn=null;draw();$('#in').value=w.input;$('#out').value=w.output;setPaths(true)}
@@ -1083,17 +1093,60 @@ function hookFigure(fig=$('.pout .figure')){const r=plotRes;plotScale();if(fig)f
   fig.onclick=()=>{if(cur?.open){t.hidden=true;location.hash=to('images',cur.open)}}}
 
 
+// What was done lately, for a report: pages opened, buttons and sliders by their own names. Never what was typed
+const TRAIL=[],T0=Date.now(),trail=t=>{const l=TRAIL[TRAIL.length-1];if(l&&l.t===t)return void(l.at=Date.now());TRAIL.push({t,at:Date.now()});TRAIL.splice(0,TRAIL.length-12)};
+const called=b=>(b.getAttribute('aria-label')||b.textContent||b.dataset.tip||b.id||'').replace(/\s+/g,' ').trim().slice(0,60);
+const where=()=>{const [v,arg='']=route(),s=STEPS.find(x=>x.id===v);return `Opened ${s?'step '+s.n:v}${arg?', '+arg.replace('/',', '):''}`};
+trail(where());addEventListener('hashchange',()=>trail(where()));
+document.addEventListener('click',e=>{const b=e.target.closest?.('button,summary,a.btn,[role=button]');if(b&&!b.closest('#report')&&b.id!=='bugbtn'&&called(b))trail(`Clicked “${called(b)}”`)},true);
+document.addEventListener('change',e=>{const t=e.target;if(t.closest?.('#report')||!t.matches?.('select,input[type=range],input[type=checkbox]'))return;
+  const n=called(t)||(t.labels?.[0]?called(t.labels[0]):'')||t.id;trail(`Set “${n}” to ${t.type==='checkbox'?(t.checked?'on':'off'):t.matches('select')?t.selectedOptions[0]?.textContent.trim().slice(0,40):t.value}`)},true);
+const steps=()=>TRAIL.map(x=>{const s=Math.round((Date.now()-x.at)/1000);return `${x.t}, ${s<90?s+' s':Math.round(s/60)+' min'} ago`});
+
+// ---------- Report a problem: the person writes what happened, sees what goes with it, and opens GitHub's own
+// page for a new issue with that filled in. The app sends nothing itself. The sentence stays until it is used.
+const REP={say:'',facts:'',name:false,url:''};
+function openNow(){const [v,arg='']=route(),[name,file]=arg.split('/');return row(name)?[name,file||v==='images'&&D[name]?.summary?.[0]?.file].filter(Boolean):[]}
+const repBody=()=>`**What happened**\n\n${REP.say.trim()}\n\n**About the app**\n\n${REP.facts.trim()}`;
+async function openReport(){const g=$('#report'),[v]=route(),st=STEPS.find(s=>s.id===v),n=navigator.userAgent.match(/(Edg|Firefox|Chrome|Version)\/[\d.]+/);
+  const [fo='',fi='']=openNow();REP.open=[fo,fi].filter(Boolean).join(', ');REP.name=false;
+  const page={step:st?`Step ${st.n}, ${st.name}`:cap(v),layer:v==='images'?LAYERS[layer]?.[0]:'',window:`${innerWidth} x ${innerHeight}`,browser:n?n[0].replace('Version','Safari').replace('Edg/','Edge/').replace('/',' '):''};
+  try{const r=await api('/api/report',{page,problems:PROBLEMS,steps:steps(),folder:fo,file:fi});REP.facts=r.text;REP.url=r.url}catch(e){return say(e.message,6000)}
+  g.innerHTML=`<h2 id="report-t">Report a problem</h2>
+  <label for="repsay">What went wrong? One sentence is enough.</label><textarea id="repsay" rows="2" placeholder="For example: the image didn't change when I moved the slider">${esc(REP.say)}</textarea>
+  <details><summary>See what goes with it</summary><p class="small soft">Your last steps, the settings, recent errors and how the open folder was read. No counts or other results. You can change the text.</p><textarea id="repfacts" class="facts" rows="11" spellcheck="false" aria-label="What goes with the report">${esc(REP.facts)}</textarea>
+  ${REP.open?`<label class="chk small"><input type="checkbox" id="repname"> Say which one is open: ${esc(REP.open)}</label>`:''}</details>
+  <p class="small soft">This opens GitHub with everything filled in, and you send it there. You need a GitHub account, and <b>everyone can read it</b>. Paths and folder names are left out.</p>
+  <div class="actions"><button class="btn" id="repgo" ${REP.say.trim()?'':'disabled'}>Open on GitHub</button><button class="act" id="repcopy" ${REP.say.trim()?'':'disabled'}>Copy the report</button><button class="text" id="repno">Cancel</button></div>`;
+  if(!g.open)g.showModal();$('#repsay').focus()}
+$('#bugbtn').addEventListener('click',e=>{hideTip();openReport()});
+$('#report').addEventListener('input',e=>{const t=e.target;
+  if(t.id==='repsay'){REP.say=t.value;$('#repgo').disabled=$('#repcopy').disabled=!t.value.trim()}
+  else if(t.id==='repfacts')REP.facts=t.value;
+  else if(t.id==='repname'){const l=`- Open: ${REP.open}`,f=$('#repfacts');REP.facts=t.checked?`${l}\n${REP.facts}`:REP.facts.split('\n').filter(x=>x!==l).join('\n');f.value=REP.facts}});
+$('#report').addEventListener('click',async e=>{const g=$('#report'),b=e.target.closest('button');if(!b)return;
+  if(b.id==='repno')return g.close();
+  if(b.id==='repcopy'){try{await navigator.clipboard.writeText(repBody());say('Copied. Paste it into a message or an email',5000)}catch(x){say('The browser didn\'t allow copying. Select the text instead',5000)}return g.close()}
+  if(b.id==='repgo'){const t=REP.say.trim().split('\n')[0],title=t.length>80?t.slice(0,79)+'…':t;let body=repBody();
+    while(encodeURIComponent(body).length>6500)body=body.slice(0,-200);     // longer addresses are refused
+    window.open(`${REP.url}?title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`,'_blank','noopener');REP.say='';g.close()}});
+
 // ---------- updates: the app looks for a newer release on GitHub, and installs it when asked.
-let U=null,updating=false;
+let U=null,updating=false,lookedUp=null;     // lookedUp: when the person last looked for an update, and what came out
+function updateBox(){return `<section class="part" id="updbox"><h2>Version and updates</h2><p class="small">You have version ${esc(U?.version||'')}. The app looks for a newer one when you open it.</p>
+  <div class="actions"><button class="btn quiet" id="updcheck2" ${lookedUp==='…'?'disabled':''}>Check for updates</button>${U?.newer?`<button class="btn" id="updshow">See version ${esc(U.latest)}</button>`:''}<span class="small soft" role="status">${lookedUp==='…'?'Checking…':lookedUp?esc(lookedUp):''}</span></div></section>`}
+const drawUpdateBox=()=>{const b=$('#updbox');if(b)b.outerHTML=updateBox()};
 async function checkUpdate(now){
-  try{U=await api('/api/update'+(now?'?now=1':''))}catch(e){return}
+  try{U=await api('/api/update'+(now?'?now=1':''))}catch(e){if(now){lookedUp=null;say(e.message,5000);drawUpdateBox()}return}
+  if(now)lookedUp=U.newer?`Version ${U.latest} is available.`:U.error?"Couldn't reach GitHub. Check the internet connection.":`You have the newest version. Checked at ${new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}.`;
+  drawUpdateBox();
   $('#upd').hidden=!U.newer;
   $('#ver').innerHTML=`Version ${esc(U.version)}.${U.clone?'':` <button class="text" id="updcheck">Check for updates</button>`}`;
   let seen='';try{seen=localStorage.getItem('updseen')}catch(e){}
   const l=U.last,key=l?`${l.from}>${l.to}:${l.state}`:'';
   if(l&&key!==seen&&l.state!=='trying'){try{localStorage.setItem('updseen',key)}catch(e){}
     say(l.state==='done'?`Updated to version ${l.to}`:`Version ${l.to} didn't start, so the app went back to version ${U.version}`,8000)}
-  if(now)U.newer?showUpdate():say(U.error?"Couldn't reach GitHub. Check the internet connection.":'You have the newest version',5000)}
+  if(now)U.newer?showUpdate():$('#updbox')?say(''):say(U.error?"Couldn't reach GitHub. Check the internet connection.":'You have the newest version',5000)}
 function showUpdate(msg){const d=$('#update');
   d.innerHTML=`<h2 id="update-t" style="margin-bottom:4px">Version ${esc(U.latest)} is available</h2><p class="small soft">You have version ${esc(U.version)}.</p>
   ${U.notes.length?`<ul class="small">${U.notes.map(n=>`<li>${esc(n)}</li>`).join('')}</ul>`:''}
@@ -1111,7 +1164,7 @@ async function runUpdate(){if(updating)return;updating=true;const from=U.version
     if(Date.now()-t>180000)m.textContent="This is taking longer than usual. Look at the app's terminal window; if it has closed, start the app again.";
     setTimeout(wait,1000)};setTimeout(wait,1500)}
 $('#update').addEventListener('cancel',e=>{if(updating)e.preventDefault()});
-document.addEventListener('click',e=>{const t=e.target.closest('#upd,#updcheck,#updgo,#updno');if(!t)return;
-  if(t.id==='upd')showUpdate();else if(t.id==='updcheck'){say('Checking…',0);checkUpdate(true)}else if(t.id==='updgo')runUpdate();else $('#update').close()});
+document.addEventListener('click',e=>{const t=e.target.closest('#upd,#updcheck,#updcheck2,#updshow,#updgo,#updno');if(!t)return;
+  if(t.id==='upd'||t.id==='updshow')showUpdate();else if(t.id==='updcheck2'){lookedUp='…';drawUpdateBox();checkUpdate(true)}else if(t.id==='updcheck'){say('Checking…',0);checkUpdate(true)}else if(t.id==='updgo')runUpdate();else $('#update').close()});
 checkUpdate();
 }

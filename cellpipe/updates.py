@@ -66,11 +66,11 @@ def check(now=False):
 
 def status(now=False):
     why, clone = can_update(), os.path.exists(os.path.join(ROOT, ".git"))
-    info = None if clone else check(now)
+    info = None if clone and not now else check(now)     # a clone isn't updated here, but can still ask
     newer = bool(info) and number(info["version"]) > number(VERSION)
     return {"version": VERSION, "newer": newer, "latest": info["version"] if info else None,
             "notes": info.get("notes", []) if newer else [], "blocked": why, "clone": clone,
-            "error": None if clone else _seen["error"], "last": _state()}
+            "error": None if clone and not now else _seen["error"], "last": _state()}
 
 
 def safe(path):

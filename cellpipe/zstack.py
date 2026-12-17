@@ -31,6 +31,7 @@ DISPLAY = {"FITC": [12982, 111962], "TRITC": [18921, 64569]}
 # Brightfield brightness differs a lot between sessions, so it is scaled by its own median. These
 # factors give the same grey as the hand-made SUM_ND Acquisition_composite.png.
 TD_RANGE = (-0.15339, 2.51494)
+TD_STANDARD = [0, 255]
 ORDER = ("FITC", "TRITC", "TD")
 GEL = 1.34         # refractive index of a watery gel
 
@@ -86,7 +87,7 @@ def slice_image(path, i, rotation, ranges, over):
         names = [c.channel.name for c in f.metadata.channels]
         a = np.array(f.read_frame(i))
     ch = dict(zip(names, a.reshape((len(names),) + a.shape[-2:])))
-    ch = {c: core.rotate(ch[c], rotation) for c in ORDER if c in ch and (c in ranges or c == "TD" and over)}
+    ch = {c: core.rotate(ch[c], rotation) for c in ORDER if c in ch and (over if c == "TD" else c in ranges)}
     plain, composite = render(ch, ranges)
     b = io.BytesIO()
     Image.fromarray(plain if composite is None else composite).save(b, "JPEG", quality=93, subsampling=0)
@@ -94,12 +95,14 @@ def slice_image(path, i, rotation, ranges, over):
 
 
 def turn(x, y, positions, orientations):
-    """(rotation, matching capture) from the capture at the same stage position, or (0, None)."""
+    """(rotation, matching capture) from the capture at the same stage position, or (0, None). Further than
+    survey.SAME_SPOT
+    it can be another side: a real stack, 0.9 mm from the nearest capture, shows the side next to it."""
     positions = {n: p for n, p in positions.items() if n in orientations}
     if not positions:
         return 0, None
     d, n = min((math.hypot(x - px, y - py), n) for n, (px, py) in positions.items())
-    return (orientations[n]["rot"], n) if d < core.RETAKE_UM else (0, None)
+    return (orientations[n]["rot"], n) if d < survey.SAME_SPOT else (0, None)
 
 
 def standard(slices, channels=("FITC", "TRITC"), display=None):
@@ -116,9 +119,25 @@ def to8(a, lo, hi):
     return np.clip(np.rint((a.astype(float) - lo) / (hi - lo) * 255), 0, 255)
 
 
-def brightfield(a):
+def grey(a):
+    """Brightfield in standard greys, not clipped: 0 is black and 255 white in the standard picture."""
     med = float(np.median(a)) or 1.0
-    return to8(a, TD_RANGE[0] * med, TD_RANGE[1] * med)
+    return (a / med - TD_RANGE[0]) / (TD_RANGE[1] - TD_RANGE[0]) * 255
+
+
+def brightfield(a, show=None):
+    """show: (black, full) in standard greys, TD_STANDARD if not given. So one choice fits sums and single slices."""
+    if show is None or list(show) == TD_STANDARD:
+        med = float(np.median(a)) or 1.0
+        return to8(a, TD_RANGE[0] * med, TD_RANGE[1] * med)
+    return to8(grey(a), *show)
+
+
+def adjusted(use, std):
+    """Other than standard? Brightfield is in use only when it was changed, as in results from before it could be."""
+    if use.get("TD") == TD_STANDARD:
+        del use["TD"]
+    return use != std
 
 
 def render(sums, ranges):
@@ -128,7 +147,7 @@ def render(sums, ranges):
     plain = np.dstack([r, g, np.zeros(shape)])
     over = None
     if "TD" in sums:
-        over = np.clip(plain + brightfield(sums["TD"])[..., None], 0, 255).astype(np.uint8)
+        over = np.clip(plain + brightfield(sums["TD"], ranges.get("TD"))[..., None], 0, 255).astype(np.uint8)
     return plain.astype(np.uint8), over
 
 
@@ -156,14 +175,15 @@ def process(path, dest, positions, orientations, ranges=None, progress=None, tub
     rot, like = turn(info.pop("x"), info.pop("y"), positions, orientations)
     sums = {c: core.rotate(a, rot) for c, a in sums.items()}
     std = standard(info["slices"], [c for c in sums if c in DISPLAY], display)
-    use = {c: list((ranges or {}).get(c, std[c])) for c in std}
+    use = {c: list((ranges or {}).get(c, std.get(c, TD_STANDARD))) for c in [*std, *(["TD"] if "TD" in sums else [])]}
+    changed = adjusted(use, std)
     _images(dest, f"SUM_{name}", sums, use)
     um = info["um_per_px"]
     _replace(os.path.join(dest, "raw_oriented", f"SUM_{name}.tif"), lambda p: tifffile.imwrite(
         p, np.stack(list(sums.values())).astype(np.float32), imagej=True, resolution=(1 / um, 1 / um),
         metadata={"axes": "CYX", "unit": "um"}))
     return dict(file=f"SUM_{name}", source=signature(path), channels=list(sums), rotation_ccw_deg=rot, like=like,
-                **info, display=use, standard=std, adjusted=use != std,
+                **info, display=use, standard=std, adjusted=changed,
                 note="" if like or not tube else "no capture at this stage position, so it wasn't turned")
 
 
@@ -193,9 +213,11 @@ def adjust(dest, file, ranges):
     e = next((z for z in info.get("zstacks") or [] if z["file"] == file and not z.get("error")), None)
     if not e:
         raise ValueError(f"{file} is not in this folder")
-    use = {c: list((ranges or {}).get(c, e["standard"][c])) for c in e["standard"]}
+    std = e["standard"]
+    use = {c: list((ranges or {}).get(c, std.get(c, TD_STANDARD))) for c in [*std, *(["TD"] if "TD" in e["channels"] else [])]}
+    changed = adjusted(use, std)
     _images(dest, file, load_sums(dest, e), use)
-    e.update(display=use, adjusted=use != e["standard"])
+    e.update(display=use, adjusted=changed)
     info.update(edited=datetime.now().isoformat(timespec="seconds"), edits=info.get("edits", 0) + 1)
     _write_info(dest, info)
     return e

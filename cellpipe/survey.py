@@ -12,6 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from statistics import median
 
 import nd2
+import numpy as np
 
 from . import core
 
@@ -21,6 +22,7 @@ COLOR = {"FITC": "green", "TRITC": "red", "TD": "brightfield"}
 WAVELENGTH = {"488": "green", "561": "red"}
 MOST = 0.8       # a setting shared by this share of the files is the experiment's; the rest stand out
 USUAL = 0.6      # the same for counts per folder
+SAME_SPOT = 600  # um: a z-stack this close to an image shows the same side of the cut, so it is turned like it
 FAR = 1.5        # laser power or gain this many times above or below the experiment's median is out of range
 
 
@@ -224,11 +226,13 @@ def _stem(name):
     return m[1], int(m[2] or 0)
 
 
-def _spots(ims):
-    """Number of different places: images closer than a retake's distance are one."""
+def _spots(ims, tube=False):
+    """Number of different places: images closer than a retake's distance are one, unless they are of two cuts."""
     if not ims:
         return 0
-    import numpy as np
+    if tube:
+        ori, _ = core.orientations({n: (m["x"], m["y"]) for n, m in ims.items()}, {n: m["when"] for n, m in ims.items()})
+        return sum(o["use"] for o in ori.values())
     names = list(ims)
     return len(core._retake_groups(names, np.array([(ims[n]["x"], ims[n]["y"]) for n in names], dtype=float)))
 
@@ -264,7 +268,7 @@ def check_folder(ims, stacks, usual, tube):
     add = lambda rule, text, file=None, fact="": out.append(dict(rule=rule, file=file, text=text, fact=fact))
     odd, missing = _numbering(ims, usual["stem"], usual["starts_at_0"]) if usual["stem"] is not None else ([], [])
     out += odd
-    n = _spots(ims)
+    n = _spots(ims, tube)
     if usual["spots"] and n != usual["spots"]:
         what = f" {_join(missing)} {'is' if len(missing) == 1 else 'are'} missing." if missing and n < usual["spots"] else ""
         add("count", f"{n} places scanned, most folders have {usual['spots']}.{what}", fact=n)
@@ -319,8 +323,8 @@ def check_folder(ims, stacks, usual, tube):
         if usual["slices"] and abs(m["slices"] - usual["slices"]) > 0.05 * usual["slices"]:
             add("slices", f"{a} has {m['slices']} slices, most have {usual['slices']}.", a)
         near = min((((m["x"] - i["x"]) ** 2 + (m["y"] - i["y"]) ** 2) ** 0.5 for i in ims.values()), default=0)
-        if tube and near > core.RETAKE_UM:
-            add("stack-place", f"{a} isn't at the place of any image, so it can't be turned.", a)
+        if tube and near > SAME_SPOT:
+            add("stack-place", f"{a} is {near / 1000:.1f} mm from the nearest image, so it isn't turned.", a)
     return out
 
 
@@ -351,7 +355,7 @@ def describe(folders, roles=None, layout="auto", ignore=None):
     usual = {k: _common([tuple(m[k]) if k == "channels" else m[k] for m in all_im], MOST) for k in SETTINGS}
     if usual["channels"]:
         usual["channels"] = list(usual["channels"])
-    usual.update(stem=stem, spots=per([_spots(v) for v in ims.values()]), stacks=per([len(v) for v in stacks.values()]),
+    usual.update(stem=stem, spots=per([_spots(v, lay == "tube") for v in ims.values()]), stacks=per([len(v) for v in stacks.values()]),
                  slices=_common([m["slices"] for v in stacks.values() for m in v.values()], USUAL),
                  starts_at_0=bool(per([any(_stem(f) == (stem, 0) for f in v) for v in ims.values()])))
     colors = sorted({c for m in all_im for c in m["gain"]})
@@ -359,13 +363,14 @@ def describe(folders, roles=None, layout="auto", ignore=None):
         usual[what] = {c: median(m[what][c] for m in all_im if c in m[what]) for c in colors}
 
     findings = {n: [] for n in folders}
+    stray = _check_places(ims, findings) if lay == "tube" else {}
     for n in folders:
         for f, m in used[n].items():
             if m["kind"] == "unreadable":
                 findings[n].append(dict(rule="unreadable", file=f, text=f"{f} can't be read. It may be damaged or only partly copied."))
             elif m["kind"] == "other":
                 findings[n].append(dict(rule="other", file=f, text=f"{f} is a time series, has several positions or is a color image. The app doesn't use it."))
-        findings[n] += check_folder(ims[n], stacks[n], usual, lay == "tube")
+        findings[n] += check_folder({f: m for f, m in ims[n].items() if f not in stray.get(n, ())}, stacks[n], usual, lay == "tube")
     _check_sets(read, findings)
     _check_alike(read, findings)
     for n, fs in findings.items():
@@ -402,6 +407,29 @@ def _by_group(ims, read, c):
     for n, v in ims.items():
         g[group_label(read[n])] += v.values()
     return [[k, _counts(v, "gain", c)] for k, v in sorted(g.items(), key=lambda i: core.natural_key(i[0]))]
+
+
+def _check_places(ims, findings):
+    """An image that has no cut in its own folder but is the missing side of one in another: in the wrong
+    folder. Returns {folder: [files]}."""
+    stray = defaultdict(list)
+    at = {n: {f: (m["x"], m["y"]) for f, m in v.items()} for n, v in ims.items()}
+    when = {n: {f: m["when"] for f, m in v.items()} for n, v in ims.items()}
+    lay = {n: core.orientations(at[n], when[n])[0] for n in ims if ims[n]}
+    cuts = {n: [[f for f, o in ori.items() if o["cut"] == c and o["use"]] for c in sorted({o["cut"] for o in ori.values()})] for n, ori in lay.items()}
+    for n in lay:
+        for f in [c[0] for c in cuts[n] if len(c) == 1 and len(cuts[n]) > 1]:
+            for other in lay:
+                three = next((c for c in cuts[other] if other != n and len(c) == 3 and
+                              core._cross(np.array([at[n][f]] + [at[other][g] for g in c], dtype=float))), None)
+                if three:
+                    stray[n].append(f)
+                    t, ts = when[n][f], sorted(w for w in when[other].values() if w)
+                    also = " and was taken between its images" if t and ts and ts[0] < t < ts[-1] else ""
+                    findings[n].append(dict(rule="folder", file=f, fact=other, text=f"{f} is probably in the wrong folder: it is the side that "
+                                            f"is missing from {other} ({_join(three)}){also}. If so, move the file to {other}."))
+                    break
+    return stray
 
 
 def _check_sets(read, findings):

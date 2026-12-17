@@ -29,7 +29,11 @@ When there's a new version, **Update available** appears at the top of the page.
 for updates* at the bottom of the page. Scans, results and the folders you chose aren't touched. If the new version
 doesn't start, the app goes back to the one you had.
 
-The app asks GitHub for the newest version number when you open it, and sends nothing about you or your data. Changes
+**Report a problem** (the bug in the top bar) opens GitHub's page for a new issue, filled in with your sentence, your last
+steps, the settings, recent errors and how the open folder was read (no counts or other results). You can look at all of it first and send it yourself; issues are public, so paths and folder names are left out.
+
+The app asks GitHub for the newest version number when you open it, and sends nothing about you or your data.
+*Check for updates* in Settings looks again at any time. Changes
 you made to the app's own code are replaced by an update. A `git clone` doesn't update itself; use `git pull`.
 
 Copies downloaded before version 1.0.0 don't have the button: download the app once more with the link above. To keep
@@ -45,7 +49,7 @@ the folders you chose, copy `app_config.json` from the old app folder to the new
 |---|---|
 | 1 Choose folders | Pick the experiment folder with the scan folders (for example `JZ2_017`, holding `A3_P1`, `A3_P2`, …), and a **separate, empty** results folder. The top of the page says what to do next. Below it are the folders, laid out by condition and day (or sample), and what looks unusual. Then **Process all**. |
 | 2 Check positions | For each cut of the tube: where the scans were taken and each one after turning. The tube center should be on the left in every image. Folders of separate places with nothing odd about them can be marked as right together. If such a folder has a stitched overview (`Large Image`), it is shown with a box where each scan was taken; a click on a box or image opens it on step 3. |
-| 3 Check images and counts | Each capture large, with the counted colonies outlined. Switch layers with the buttons (outlines, what is counted, composite, green, red, brightfield, as scanned). On the right: live and dead area, colonies, thresholds and quality flags. Adjust **Brightness** and **Contrast** for green or red if a capture needs it; the counts update when you let go of the slider. |
+| 3 Check images and counts | Each capture large, with the counted colonies outlined. Switch layers with the buttons (outlines, what is counted, composite, green, red, brightfield, as scanned). On the right: live and dead area, colonies, thresholds and quality flags. Adjust **Brightness** and **Contrast** for green or red if a capture needs it; the counts update when you let go of the slider. A z-stack has the same sliders for brightfield too. |
 | 4 Save | Nothing is written to the results folder until you save here. **Save** copies every checked folder into the results folder and updates `experiment_summary.csv`. Only an earlier save is replaced: files you added to a saved folder stay, and a folder with scans, or one the app didn't make, is never replaced. |
 | 5 Plots | Compare conditions, follow them over the days, see live and dead area from the tube center to the outer layer, or each colony's position and size. **Save…** asks for a name and the formats (PNG at 500 dpi, SVG, PDF; each panel on its own if you like) and writes them, with a CSV of the numbers, to `<results>/plots/`. The list at the bottom shows every saved plot. |
 
@@ -78,7 +82,9 @@ Tips:
 - **One results folder per experiment.** Everything the app knows (what's processed, saved, checked, settings,
   plot choices) lives in the results folder, so choosing an old one picks up where you left off. When you choose
   another scan folder and leave the results folder as it was, the app switches to that scan folder's own results
-  folder: the one it used last time (see *Past scans*), or a new one in Documents. If you point a scan folder at a
+  folder: the one it used last time (see *Past scans*), or a new one next to the scans, named after them (`JZ2_017_processed` beside
+  `JZ2_017`; made when there is something to save). Where nothing can be saved, for example on a read-only drive, it uses
+  `Documents/THB Confocal Process results` and says so. If you point a scan folder at a
   results folder that holds another experiment's results, a note on step 1 asks first (use a new
   folder, use it anyway, or cancel), because the two would be mixed and folders
   with the same names would be replaced. The results folder records its scan folder in `cellpipe_source.json`.
@@ -97,10 +103,14 @@ Tips:
   Z-stacks (`.nd2` files with more than one slice, whatever their name) are added up into one image each, turned
   like the capture taken at the same spot. They are for looking at and are never counted. Other files are ignored.
   Folders processed by an earlier version show *Add up z-stacks* on step 1; their counts and checks stay as they are.
+- If the scan folders are further down than the folder you choose, the app opens the folder that holds them, or lists them
+  if there are several experiments.
 - Two layouts, recognised from the stage positions (step 1 shows which, and you can change it): *4 around each tube cut*, turned
   so the tube center is on the left, and *separate spots* on a sample, which aren't turned.
 - Each cut of the tube has 4 scans, one per side. In both layouts, two scans less than 1 mm apart are treated as a retake: the
-  newer one is used. Anything that doesn't fit is flagged on step 1 and 2 instead of guessed.
+  newer one is used. Two cuts that lie so close together that their scans overlap (a piece may have floated) are told
+  apart by their shape and the order of the scans. If one lies right on the other, step 1 asks
+  you to leave one out if it is the same cut scanned twice. Anything that doesn't fit is flagged on step 1 and 2 instead of guessed.
 - Channels: FITC = green (all stained), TRITC = red (dead), TD = brightfield. Scans without red are
   processed too, see below.
 
@@ -150,7 +160,7 @@ the number of places, z-stacks or slices that at least 60% of its folders have.
 | Time | an image was taken after higher-numbered ones, a folder was scanned on several days, or two files are the same scan |
 | Settings | objective, pixel size, zoom, averaging or channels differ from the rest (an image that differs in several is listed once) |
 | Laser and gain | laser power or detector gain is more than 1.5 times above or below the median of the experiment. Smaller differences are expected; the strips under the groups show the gain |
-| Files | a file is damaged, or a z-stack has another number of slices or isn't at the place of any image |
+| Files | a file is damaged, or a z-stack has another number of slices or is more than 0.6 mm from every image; an image without a cut in its own folder is the missing side of a cut in another one, so it is probably in the wrong folder |
 
 Nothing is changed by itself. For each one, choose *It's fine* or, if it is about one file, *Leave this scan out* (the file
 stays where it is; *Use it again* undoes it). Something marked as fine stays so until what was found changes. These choices are kept in `cellpipe_settings.json` with the results.
@@ -270,6 +280,7 @@ In the results folder itself: `experiment_summary.csv` (all saved folders' summa
 | `cellpipe/plots.py` | the plots (matplotlib) |
 | `cellpipe/methods.py` | the methods text on step 4 |
 | `start.py` | starts the app and installs updates (`Start.command` and `Start.bat` run it) |
+| `cellpipe/report.py` | the text for *Report a problem* |
 | `cellpipe/updates.py` | looks for a new release and downloads it |
 | `release.py` | makes a release (only in a `git clone`) |
 | `tests/` | automated tests |
@@ -310,12 +321,15 @@ The first sets the version, runs the tests and builds the files in `dist/`; the 
 - **Retakes and layout checks** (`cellpipe/core.py`): captures within 1 mm of each other are the same spot; the
   newest is used and the older ones get `use=False`. Each folder is then checked: a multiple of 4 spots, exactly
   4 scans per cut, one scan per side, each scan within 30° of a side, similar distances to the cut center.
+  If there is a problem, the app looks for complete cuts first: 4 scans on the 4 sides of one center, taken one after
+  the other. That is used if it puts more scans in complete cuts, so overlapping cuts aren't taken for retakes and one
+  scan far away doesn't disturb the rest.
   Problems are shown in the app, written to `warnings.txt`, and marked in the `layout_flags` column.
 - **Brightness/contrast**: fixed display ranges (default green 500–3600, red 1000–3100 of 4095). They set the saved images and, by default, the threshold too: it is picked on the image as displayed, like the old Fiji macro. Changeable per experiment on step 1 (*Brightness*).
 - **Z-stack sums** (`cellpipe/zstack.py`): the standard range is the one of the lab's hand-made A2_P1
   `SUM_ND Acquisition.png` (green 12982–111962, red 18921–64569 for 60 slices), scaled to the number of slices and
   adjustable per stack on step 3 (scans without red: the experiment's own range, scaled). The sums are calculated in Python and are
-  the same as Fiji's *Z Project, Sum Slices*: checked with ImageJ 1.54p on a 60- and a 235-slice stack, no pixel differed. Brightfield is scaled by its own median. A stack more than 1 mm from every capture
+  the same as Fiji's *Z Project, Sum Slices*: checked with ImageJ 1.54p on a 60- and a 235-slice stack, no pixel differed. Brightfield is scaled by its own median, and its sliders work in greys of that picture. A stack more than 0.6 mm from every capture
   isn't turned, and step 3 says so.
 - **Image quality**: flags a channel with no signal above the display range (nothing is counted then), a channel with more than 0.5% saturated pixels, a channel with no particles, and a
   brightfield less than half as sharp (variance of the Laplacian) as the folder's median.

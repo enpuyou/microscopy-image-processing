@@ -408,9 +408,9 @@ td b{white-space:nowrap}
 .set select{width:auto;max-width:100%;min-height:30px;padding:3px 8px;margin-left:-9px;background:none;border-color:transparent}
 .set select:disabled{opacity:1;appearance:none}
 .set select:hover:enabled{background:var(--tint)}
-.set .edit{display:flex;gap:8px}
+.set .edit{display:flex;gap:8px;flex-wrap:wrap}
 .set .edit .btn{flex:none}
-.set .edit input{min-height:34px;padding:5px 10px}
+.set .edit input{flex:1 1 100px;min-width:0;min-height:34px;padding:5px 10px}
 
 /* 2. the one required choice: the only tinted block on the page */
 .choose{display:grid;grid-template-columns:minmax(0,304px) minmax(0,1fr);gap:28px 48px;margin-top:36px;padding:28px 32px 30px;border-radius:12px;background:var(--band2)}
@@ -679,3 +679,25 @@ td b{white-space:nowrap}
 .col1 .step{display:flex;justify-content:space-between;align-items:center;min-height:34px}
 .col1 .step .act{min-width:34px;font-size:17px}
 .col1 .step .act:last-child{text-align:right}
+
+/* report a problem */
+#bugbtn{margin-right:-12px}
+#report h2{margin-bottom:14px}
+#report label{display:block;font-size:13.5px;margin:14px 0 6px}
+#report .chk{display:flex;align-items:center;gap:8px;margin:10px 0 0}
+#report textarea{display:block;width:100%;padding:8px 12px;resize:vertical;line-height:1.45;font:inherit;color:inherit;background:var(--tint);border:1px solid transparent;border-radius:8px}
+#report textarea:hover{border-color:var(--edge)}
+#report textarea.facts{font-size:13px;color:var(--soft)}
+#report p{margin:14px 0 0}
+#report .actions{margin-top:18px}
+#report .actions{gap:10px 20px}
+
+/* a folder that holds several experiments */
+.places{max-height:40vh;overflow:auto;margin:10px 0}
+.places .pasto{display:flex;width:100%;gap:16px;justify-content:space-between;padding:7px 8px;border-radius:6px;text-align:left}
+.places .pasto:hover{background:var(--tint)}
+.places b{font-weight:500;overflow-wrap:anywhere}.places span{flex:none}
+
+#report summary{cursor:pointer;font-size:13.5px;margin-top:14px}
+#report details p{margin:8px 0}
+#report[open]{margin-top:12vh;max-height:80vh;overflow:auto}   /* opening the details must not move it */
