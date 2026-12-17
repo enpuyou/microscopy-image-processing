@@ -19,9 +19,12 @@ Output, in <dest>/:
     run_info.json                 settings, versions, input files; written last, so its presence
                                   means the folder finished
 """
+import copy
 import filecmp
+import hashlib
 import json
 import os
+import re
 import shutil
 import platform
 from datetime import datetime
@@ -57,6 +60,8 @@ SETUP = {
     "layout": "auto",              # auto | tube (4 scans around each cut, turned) | spots (separate places, not turned)
     "names": {},                   # corrections to how folder names are read: {"D": "day", …}
     "ignore": {},                  # files left out by the user: {folder: [names]}
+    "scans": {},                   # scans turned or used by hand on step 2: {folder: {name: {"size": bytes, "turn": degrees, "use": true}}}
+    "labels": {},                  # condition, sample, day, position typed in on step 1: {folder: {"sample": "3"}}
     "fine": {},                    # findings the user marked as fine: {folder or "": [ids]}
     "range_set": False,            # scans without red: the brightness range was chosen (cellpipe/brightness.py)
 }
@@ -76,14 +81,12 @@ def settings_with_defaults(s=None):
     return out
 
 
-def _turned_otherwise(src, info, S, dest):
-    """Were scans used or turned in another way than now? Only folders with a layout problem can be: which
-    scans make up a cut has been worked out better since."""
-    if not [w for w in info.get("layout_warnings") or info.get("warnings") or [] if not w.startswith("retakes")]:
-        return False
+def _turned_otherwise(src, info, S, dest, name):
+    """Were scans used or turned in another way than now? By hand since, or because which scans are retakes
+    and which make up a cut has been worked out better."""
     try:
         t = pd.read_csv(os.path.join(dest, "summary.csv"))
-        ori = check_layout(src, info["settings"].get("layout", "tube"), S["ignore"].get(os.path.basename(src.rstrip("/")), []))[0]
+        ori = check_layout(src, info["settings"].get("layout", "tube"), S["ignore"].get(name, []), S["scans"].get(name))[0]
         return any(r.file in ori and (bool(r.use), int(r.rotation_ccw_deg)) != (ori[r.file]["use"], ori[r.file]["rot"]) for r in t.itertuples())
     except (OSError, ValueError, KeyError, AttributeError):
         return False
@@ -100,71 +103,154 @@ def counted_by(settings, red=True):
     return f"From {g:g}% of full green and {r:g}% of full red"
 
 
-def find_scan_folders(root):
-    """Scan folders under root: root itself if it holds captures, else its subfolders that do."""
-    if core.find_captures(root):
-        return [root]
-    subs = sorted((d for d in core.matching(root, "*") if os.path.isdir(d)), key=lambda d: core.natural_key(d + "."))
-    survey.read_ahead(subs)
-    return [d for d in subs if core.find_captures(d)]
+LEVELS = 4          # how far down scans are looked for
+MOST = 5000         # folders looked through at most, so choosing a whole drive ends
 
 
-def deeper(root, levels=4, most=5000):
-    """Folders further down that hold scan folders, when root itself doesn't: [(path, number of scan folders)].
-    Goes by the names of the files, so a whole drive can be looked through; stops after `most` folders."""
-    found, todo, seen = {}, [(root, 0)], 0
-    while todo and seen < most:
+def _folders_with_scans(root):
+    """Every folder in and under root with .nd2 files in it, by name only (fast, also for a whole drive).
+    Processed folders are passed over."""
+    found, todo, seen = [], [(root, 0)], 0
+    while todo and seen < MOST:
         d, level = todo.pop(0)
         seen += 1
         try:
             with os.scandir(d) as it:
                 entries = [e for e in it if not e.name.startswith(".")]
-            if level and any(e.name.lower().endswith(".nd2") for e in entries):
-                up = os.path.dirname(d)
-                found[up] = found.get(up, 0) + 1
-                continue        # what is inside a scan folder isn't another experiment
-            if level < levels:
-                todo += [(e.path, level + 1) for e in sorted(entries, key=lambda e: core.natural_key(e.name)) if e.is_dir()]
+            if any(e.name.lower().endswith(".nd2") for e in entries):
+                found.append(d)
+            elif any(e.name == "run_info.json" for e in entries):
+                continue        # a processed folder: there are no scans in it
+            if level < LEVELS:
+                todo += [(e.path, level + 1) for e in sorted(entries, key=lambda e: core.natural_key(e.name + ".")) if e.is_dir()]
         except OSError:
             continue
-    return sorted(((p, n) for p, n in found.items() if p != root), key=lambda x: core.natural_key(x[0]))
+    return found
+
+
+def find_scan_folders(root):
+    """{name: path} of all scan folders in and under root: the ones with single images in them. A folder
+    further down is named after the way to it (EZ_D50/P1 is EZ_D50_P1), so two of them can't be mixed up."""
+    root = root.rstrip("/") or root
+    ds = _folders_with_scans(root)
+    survey.read_ahead(ds)
+    ds = [d for d in ds if core.find_captures(d)]
+    out = {}
+    for d in ds:
+        way = os.path.relpath(d, os.path.dirname(root) if root in ds else root).split(os.sep)
+        name = first = "_".join(way)
+        n = 1
+        while name in out:
+            n, name = n + 1, f"{first}_{n + 1}"
+        out[name] = d
+    return dict(sorted(out.items(), key=lambda x: core.natural_key(x[0] + ".")))
+
+
+def places(root):
+    """Where the scan folders under root are, when that is in more than one place: ([(folder, number of
+    scan folders)], names of folders with only z-stacks or overviews). A scan folder with others inside it
+    counts as one place with them. Looks at no more than is needed to tell if a folder has single images."""
+    from concurrent.futures import ThreadPoolExecutor
+    root = root.rstrip("/") or root
+    ds = _folders_with_scans(root)
+    with ThreadPoolExecutor(8) as pool:
+        good = dict(zip(ds, pool.map(lambda d: any(survey.is_capture(p) for p in core.matching(d, "*.nd2")), ds)))
+    full = [d for d in ds if good[d]]
+    inside = {d: next((p for p in full if d.startswith(p + os.sep) and p != root), None) for d in full}
+    holds = {p for p in inside.values() if p}
+    count = {}
+    for d in full:
+        p = inside[d] or (d if d in holds or d == root else os.path.dirname(d))
+        count[p] = count.get(p, 0) + 1
+    return sorted(count.items(), key=lambda x: core.natural_key(os.path.relpath(x[0], root) + ".")), [d for d in ds if not good[d]]
 
 
 def same_files(a, b):
-    """Two input signatures describe the same scans: same file names and sizes. Modification times
-    are kept in the signature but not compared, because copying scans (a download, a zip, a cloud
-    drive) often resets them while the files are the same."""
-    return [list(x[:2]) for x in (a or [])] == [list(x[:2]) for x in (b or [])]
+    """Two input signatures describe the same scans: same file names, sizes and times they were taken. All
+    single images of a microscope have the same size, so without the time a scan replaced by another one
+    isn't noticed (signatures from before version 1.4 don't have it). Modification times are kept in the
+    signature but not compared, because copying scans often resets them while the files are the same."""
+    a, b = a or [], b or []
+    return [list(x[:2]) for x in a] == [list(x[:2]) for x in b] and \
+        all(x[3] == y[3] for x, y in zip(a, b) if len(x) > 3 and len(y) > 3 and x[3] and y[3])
+
+
+def taken(path):
+    """When a scan was taken, as text. None if the file doesn't say."""
+    w = survey.read(path).get("when")
+    return w.isoformat() if w else None
+
+
+def same_scan(c, path):
+    """Is a choice made by hand about this file, and not about an earlier one with its name?"""
+    return c.get("size") in (None, os.path.getsize(path)) and c.get("taken") in (None, taken(path))
+
+
+def scans_state(root):
+    """Short text that changes when a scan in or under root is added, removed or replaced."""
+    out = []
+    for d in _folders_with_scans(root):
+        try:
+            with os.scandir(d) as it:
+                for e in it:
+                    if e.name.lower().endswith(".nd2") and not e.name.startswith("."):
+                        st = e.stat()
+                        out.append((d, e.name, st.st_size, st.st_mtime_ns))
+        except OSError:
+            continue
+    return hashlib.sha1(json.dumps(sorted(out)).encode()).hexdigest()[:12]
 
 
 def inputs_signature(folder, ignore=()):
-    """Names, sizes and modification times of the input files (to detect changed inputs)."""
+    """Name, size, modification time and time of taking of the input files (to detect changed inputs)."""
     sig = []
     for p in core.find_captures(folder, ignore):
         st = os.stat(p)
-        sig.append([os.path.basename(p), st.st_size, int(st.st_mtime)])
+        sig.append([os.path.basename(p), st.st_size, int(st.st_mtime), taken(p)])
     return sig
 
 
-def check_layout(folder, layout="tube", ignore=()):
-    """Fast layout check from metadata only. Returns (orientation info, warnings, n captures)."""
-    pos, times, broken = {}, {}, []
-    for p in core.find_captures(folder, ignore):
-        n = os.path.splitext(os.path.basename(p))[0]
-        if survey.read(p)["kind"] == "unreadable":
-            broken.append(f"{n} can't be read")
-            continue
-        pos[n], times[n] = core.read_meta(p)
-    if not pos:
+_layouts = {}       # what it depends on -> check_layout(): asked for often, and the same until a file or a choice changes
+
+
+def check_layout(folder, layout="tube", ignore=(), chosen=None):
+    """Fast layout check from metadata only. Returns (orientation info, warnings, n captures).
+    chosen: what the user decided on step 2, {name: {"size", "taken", "turn", "use"}}. It holds for that file only,
+    not for another one that has the name later."""
+    files = {os.path.splitext(os.path.basename(p))[0]: p for p in core.find_captures(folder)}
+    chosen = {n: c for n, c in (chosen or {}).items() if n in files and same_scan(c, files[n])}
+    key = (folder, layout, json.dumps([sorted(ignore), chosen, [(n, os.path.getsize(p), os.stat(p).st_mtime_ns) for n, p in files.items()]], sort_keys=True))
+    if key not in _layouts:
+        if len(_layouts) > 2000:
+            _layouts.clear()
+        _layouts[key] = _check_layout(files, layout, set(ignore), chosen)
+    return copy.deepcopy(_layouts[key])
+
+
+def _check_layout(files, layout, ignore, chosen):
+    broken = [f"{n} can't be read" for n, p in files.items() if n not in ignore and survey.read(p)["kind"] == "unreadable"]
+    ims = {n: m for n, m in ((n, survey.read(p)) for n, p in files.items()) if m["kind"] != "unreadable"}
+    here = {n: m for n, m in ims.items() if n not in ignore}
+    if not here:
         return {}, broken or ["no captures"], 0
-    ori, warnings = (core.spots if layout == "spots" else core.orientations)(pos, times)
-    return ori, broken + warnings, len(pos)
+    rule = core.spots if layout == "spots" else core.orientations
+    ori, warnings = rule(*survey.places(here))
+    if len(here) < len(ims) and any(not w.startswith("retakes") for w in warnings):
+        # a scan that was left out is missing in its cut: that is known, so it is no problem
+        full, said = rule(*survey.places(ims))
+        out = {n for n in ims if n not in here}
+        if not any(o["retake_of"] in out for n, o in full.items() if n in here):
+            said = [w for w in said if not any(re.search(rf"(?<!\w){re.escape(n)}(?! ?\w)", w) for n in out)]
+            if len(said) < len(warnings):
+                ori, warnings = {n: full[n] for n in ims if n in here}, said
+    warnings = core.by_hand(ori, warnings, chosen)
+    return ori, broken + warnings, len(here)
 
 
 def capture_positions(folder, ignore=()):
     """{capture: (stage x, stage y)} in um."""
-    return {os.path.splitext(os.path.basename(p))[0]: core.read_meta(p)[0] for p in core.find_captures(folder, ignore)
-            if survey.read(p)["kind"] != "unreadable"}
+    ims = {os.path.splitext(os.path.basename(p))[0]: survey.read(p) for p in core.find_captures(folder, ignore)}
+    return {n: (m["x"], m["y"]) for n, m in ims.items() if m["kind"] != "unreadable"}
 
 
 def _versions(engine):
@@ -514,20 +600,21 @@ def work_token(info):
     return f"{(info or {}).get('finished')}|{(info or {}).get('edits', 0)}"
 
 
-def process_folder(src, dest, settings=None, progress=None, ij=None, adjustments=None):
+def process_folder(src, dest, settings=None, progress=None, ij=None, adjustments=None, name=None):
     """Process one scan folder into dest. progress(done, total, message) is called as it goes.
     adjustments: {capture: {"FITC": [lo, hi], "TRITC": [lo, hi]}} display ranges that replace
-    the experiment's for those captures (or, for a z-stack sum, the standard ones).
+    the experiment's for those captures (or, for a z-stack sum, the standard ones). name: what the
+    folder is called in the experiment, if not by its own name.
 
     Returns the summary DataFrame. run_info.json is written last.
     """
     S = settings_with_defaults(settings)
     say = progress or (lambda *a: None)
     src = src.rstrip("/")
-    name = os.path.basename(src)
-    ignore = S["ignore"].get(name, [])
+    name = name or os.path.basename(src)
+    ignore, chosen = S["ignore"].get(name, []), S["scans"].get(name) or {}
     if S["layout"] == "auto":
-        S["layout"] = survey.detect_layout([src], S["ignore"])
+        S["layout"] = survey.detect_layout({name: src}, S["ignore"])
     files = core.find_captures(src, ignore)
     if not files:
         raise ValueError(f"{src}: no captures")
@@ -548,7 +635,7 @@ def process_folder(src, dest, settings=None, progress=None, ij=None, adjustments
     stacks = zstack.find(src, ignore)
     total = len(files) + len(stacks) + 1
     say(0, total, "reading stage positions")
-    ori, warnings = check_layout(src, S["layout"], ignore)[:2]
+    ori, warnings = check_layout(src, S["layout"], ignore, chosen)[:2]
     if S["engine"] == "imagej" and ij is None:
         from . import particles_ij as ij
         ij.start()
@@ -573,7 +660,7 @@ def process_folder(src, dest, settings=None, progress=None, ij=None, adjustments
                          np.stack([rot[c] for c in order]), imagej=True,
                          resolution=(1 / um, 1 / um), metadata={"axes": "CYX", "unit": "um"})
         row = dict(folder=name, file=n, use=o["use"], cut=o["cut"], rotation_ccw_deg=o["rot"],
-                   retake_of=o["retake_of"], layout_flags=o["flags"],
+                   retake_of=o["retake_of"], set_by_hand=o["by_hand"], layout_flags=o["flags"],
                    acquired=when.isoformat(sep=" ") if when else "",
                    stage_x_um=round(sx), stage_y_um=round(sy), um_per_px=round(um, 4),
                    width_px=rot["FITC"].shape[1], height_px=rot["FITC"].shape[0])
@@ -592,13 +679,14 @@ def process_folder(src, dest, settings=None, progress=None, ij=None, adjustments
     sums = zstack.process_all(
         stacks, dest, capture_positions(src, ignore), ori, adjustments,
         lambda i, n, d, t: say(len(files) + i, total, f"adding up {n}, slice {d} of {t}"),
-        S["layout"] == "tube", S["display"] if not red else None)
+        S["layout"] == "tube", S["display"] if not red else None, chosen)
     say(total - 1, total, "checking image quality")
     layout_warnings = list(warnings)
     summary, warnings = _write_tables(dest, pd.DataFrame(rows), bands, layout_warnings, S)
     info = {
         "folder": name, "source": os.path.abspath(src), "finished": datetime.now().isoformat(timespec="seconds"),
-        "settings": {**{k: v for k, v in S.items() if k != "fine"}, "ignore": {name: ignore} if ignore else {}},
+        "settings": {**{k: v for k, v in S.items() if k not in ("fine", "labels")}, "ignore": {name: ignore} if ignore else {},
+                     "scans": {name: chosen} if chosen else {}},
         "versions": _versions(S["engine"]), "inputs": inputs_signature(src, ignore), "microscope": microscope(files),
         "channels": ["FITC", "TRITC"] if red else ["FITC"],
         "n_captures": len(files), "n_used": int(summary["use"].sum()), "warnings": warnings,
@@ -637,15 +725,17 @@ def folder_status(src, dest, settings=None):
     return ("outdated" if what_changed(src, info, settings, dest) else "done"), info
 
 
-def what_changed(src, info, settings=None, dest=None):
+def what_changed(src, info, settings=None, dest=None, name=None):
     """Why a folder needs processing again: the list of what differs from how it was processed. Without the
     scans it can't be processed, so then its results are taken as they are."""
     if src is None:
         return []
     S, was = settings_with_defaults(settings), info["settings"]
+    name = name or info.get("folder") or os.path.basename(src.rstrip("/"))
     out = []
-    if not same_files(info.get("inputs"), inputs_signature(src, S["ignore"].get(os.path.basename(src.rstrip("/")), []))):
-        out.append("files")
+    if not same_files(info.get("inputs"), inputs_signature(src, S["ignore"].get(name, []))):
+        old = (was.get("ignore") or {}).get(name, [])      # other files, or the same ones with a scan left out or taken back?
+        out.append("scans" if set(old) != set(S["ignore"].get(name, [])) and same_files(info.get("inputs"), inputs_signature(src, old)) else "files")
     if S["threshold"] != "auto" and (was.get("threshold", "image") != S["threshold"] or
                                      S["threshold"] == "fixed" and settings_with_defaults(was)["count_from"] != S["count_from"]):
         out.append("counting")
@@ -654,7 +744,7 @@ def what_changed(src, info, settings=None, dest=None):
     out += [what for k, what in (("display", "brightness"), ("min_size", "smallest"), ("engine", "engine")) if was.get(k) != S[k]]
     if S["layout"] != "auto" and was.get("layout", "tube") != S["layout"]:      # results from before there was a choice are tube cuts
         out.append("layout")
-    elif dest and _turned_otherwise(src, info, S, dest):
+    elif dest and _turned_otherwise(src, info, S, dest, name):
         out.append("turned")
     if info.get("versions", {}).get("pipeline") != PIPELINE_VERSION or \
             was.get("threshold") == "fixed" and info.get("adjusted") and not info.get("own_cutoffs", False):
@@ -662,10 +752,14 @@ def what_changed(src, info, settings=None, dest=None):
     return out
 
 
-def write_experiment_summary(out_root):
-    """Concatenate every finished folder's summary.csv into <out_root>/experiment_summary.csv."""
+def write_experiment_summary(out_root, only=None):
+    """Concatenate every finished folder's summary.csv into <out_root>/experiment_summary.csv. only: the
+    folders of the experiment as it is now, so one that was renamed isn't in it twice."""
     parts = []
+    mine = lambda folder: only is None or os.path.basename(folder) in only
     for ri in sorted(core.matching(out_root, "*", "run_info.json")):
+        if not mine(os.path.dirname(ri)):
+            continue
         s = os.path.join(os.path.dirname(ri), "summary.csv")
         if os.path.exists(s):
             t = pd.read_csv(s)
@@ -674,7 +768,7 @@ def write_experiment_summary(out_root):
             parts.append(t.assign(counted=counted_by(S, "red_count" in t), smallest_px=S["min_size"]))
     if parts:
         pd.concat(parts, ignore_index=True).to_csv(os.path.join(out_root, "experiment_summary.csv"), index=False)
-    found = [pd.read_csv(p) for p in sorted(core.matching(out_root, "*", "colonies", "*.csv"))]
+    found = [pd.read_csv(p) for p in sorted(core.matching(out_root, "*", "colonies", "*.csv")) if mine(os.path.dirname(os.path.dirname(p)))]
     found = [t for t in found if len(t)]
     if found:
         pd.concat(found, ignore_index=True).to_csv(os.path.join(out_root, "experiment_colonies.csv"), index=False)

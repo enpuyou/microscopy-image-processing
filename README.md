@@ -70,6 +70,8 @@ Tips:
 - Settings (smallest particle size, standard brightness/contrast) are saved in the results folder, so everyone who
   opens that results folder uses the same ones. Leave the engine on **Python**.
 - If you change a setting, folders processed before show "Process again" on step 1, and steps 3 to 5 have a button for it. Then check and save.
+- If you add, remove, rename or replace scans, the open page notices within about 15 seconds, and the folders concerned show "Process again" too.
+  *Process again* (or *Process some again*) beside the main button processes any folders you tick, whether something changed or not.
 - The row of steps hides after 3 seconds without use; its colored lines stay. Scroll up a little, or rest the
   pointer at the top edge or where it was, to get it back. Keys don't bring it back.
 - *Past scans* on step 1 shows the three last experiments, and *All* the whole list with where each one is now and a search. A
@@ -95,22 +97,29 @@ Tips:
   - `<condition letter><sample number>_P<position>`, for example `A3_P1` (condition A, sample 3, position 1).
   - Parts with `_` between them, for example `FI_D3_r1` (condition FI, day 3, replicate 1) or `D0_r1` (no condition).
     A number right after a name is the sample: `WT3` is condition WT, sample 3.
+    A number that is the same in every name, such as the experiment's, isn't taken for a sample. `P1` or `pos1` alone is a position.
     If a part is read wrongly, correct it once on step 1; it then counts for every folder.
+  - For names that can't tell, *Change* beside it opens a table with the condition, sample, day and position of each folder, filled in
+    from the names. What you type wins over the name and is kept with the results. It changes how the plots group the folders;
+    nothing is processed again. Folders with the same condition, day and sample are positions on one sample: they are averaged.
 
   The plots group by these names. Days are kept apart as their own groups (`FI day 3`), and have
   their own plot, *Over the days*.
 - In each folder, the scans are the `.nd2` files with a single image, whatever their name.
   Z-stacks (`.nd2` files with more than one slice, whatever their name) are added up into one image each, turned
-  like the capture taken at the same spot. They are for looking at and are never counted. Other files are ignored.
+  like the capture taken at the same spot, or by the side of the cut they are on. *Turn* on step 3 corrects it. They are for looking at and are never counted. Other files are ignored.
   Folders processed by an earlier version show *Add up z-stacks* on step 1; their counts and checks stay as they are.
-- If the scan folders are further down than the folder you choose, the app opens the folder that holds them, or lists them
-  if there are several experiments.
+- If the scan folders are further down than the folder you choose, the app opens the folder that holds them. If they are in
+  several places it lists these, and can open all of them together. Folders further down are named after the way to them
+  (`EZ_D50_P1`).
 - Two layouts, recognised from the stage positions (step 1 shows which, and you can change it): *4 around each tube cut*, turned
   so the tube center is on the left, and *separate spots* on a sample, which aren't turned.
-- Each cut of the tube has 4 scans, one per side. In both layouts, two scans less than 1 mm apart are treated as a retake: the
-  newer one is used. Two cuts that lie so close together that their scans overlap (a piece may have floated) are told
+- Each cut of the tube has 4 scans, one per side. In both layouts, two scans closer than half the width of an image (0.9 mm
+  at 10x, 0.4 mm at 20x) are treated as a retake: the newer one is used. Two cuts that lie so close together that their scans overlap (a piece may have floated) are told
   apart by their shape and the order of the scans. If one lies right on the other, step 1 asks
   you to leave one out if it is the same cut scanned twice. Anything that doesn't fit is flagged on step 1 and 2 instead of guessed.
+- On step 2 you can correct single scans: *Turn* (90° at a time), *Don't use*, *Use it as well* for a retake, *Use it* for a scan on
+  no cut, and *Undo*. This is kept with the results, for exactly that file, and used each time the folder is processed.
 - Channels: FITC = green (all stained), TRITC = red (dead), TD = brightfield. Scans without red are
   processed too, see below.
 
@@ -193,7 +202,7 @@ settings or had brightness and contrast adjusted by hand.
 Send the whole results folder; it holds the results, settings, checks, adjustments, plot choices and saved plots.
 
 - **With the scans too:** they choose both folders on step 1 and everything is as you left it. Scans are recognised
-  by file names and sizes, so a download or zip that resets file dates doesn't count as a change. If their scans
+  by file names, sizes and the time each was taken, so a download or zip that resets file dates doesn't count as a change. If their scans
   sit at another path, choose "Use it anyway" when the app says the results belong to another scan folder.
 - **Results only:** they choose only the results folder (leave the scan folder empty). The app shows the folders,
   images, counts, results and plots, read-only. Processing, positions, brightness and contrast, checks and saving
@@ -207,6 +216,8 @@ Send the whole results folder; it holds the results, settings, checks, adjustmen
 - **A folder shows a problem (orange):** open it on step 1 or 2; the message says what didn't fit (for example a
   missing scan). Its other results are still made.
 - **It says it needs uv:** see Install above.
+- **The first start takes long:** it downloads about 100 MB, and the Mac or virus scanner then looks through the new files. The window
+  says what it is doing and for how long; the page opens by itself.
 - **"The results folder isn't there":** it was moved, renamed, or its drive isn't connected. Connect the drive, or choose the
   folder again on step 1. Nothing is written until then.
 - **"The app isn't running":** the window that Start opened was closed. Start the app again; the page continues by itself.
@@ -244,7 +255,7 @@ Each saved scan folder has its own complete set in `<results>/<folder>/`:
 
 | Path | What |
 |---|---|
-| `summary.csv` | one row per capture: `use` (False = older capture replaced by a retake), cut, rotation, `layout_flags`, `qc_flags`, green/red counts, areas, thresholds, particle size counts (1, 2–4, 5–9, 10+ px), saturation, background, sharpness (`focus`), `live_px`, `dead_px`, `live_density_pct`, `dead_density_pct`, `dead_fraction_pct` (live/dead by area), and `composite_*` (old notebook formula, for comparison) |
+| `summary.csv` | one row per capture: `use` (False = older capture replaced by a retake, or on no cut), cut, rotation, `set_by_hand` (what you corrected on step 2), `layout_flags`, `qc_flags`, green/red counts, areas, thresholds, particle size counts (1, 2–4, 5–9, 10+ px), saturation, background, sharpness (`focus`), `live_px`, `dead_px`, `live_density_pct`, `dead_density_pct`, `dead_fraction_pct` (live/dead by area), and `composite_*` (old notebook formula, for comparison) |
 | `area_profile.csv` | live and dead pixels in 16 vertical bands per capture, from the tube-center side (left) to the outer side |
 | | *Without red:* `stained_px` and `stained_density_pct` instead of the live, dead, red and composite columns, and no `_C2` files |
 | `particles/<name>_C1.csv`, `_C2.csv` | one row per particle: Area, X, Y, Circ., AR, Round, Solidity (pixel units), as Fiji's Results table |
@@ -305,10 +316,13 @@ everything committed:
 
 ```
 uv run --no-project python release.py 1.1.0 "What's new, in a short line" "Another line"
+uv run --no-project python release.py --check
 uv run --no-project python release.py --publish
 ```
 
-The first sets the version, runs the tests and builds the files in `dist/`; the second pushes and publishes them.
+The first sets the version, runs the tests and builds the files in `dist/`. The second installs that build as a new user
+would, with nothing downloaded before, and updates the version that is out now to it. The third pushes and publishes, and
+refuses if the second hasn't passed for this build. `--check` works on a Mac.
 
 ## How it works
 
@@ -318,7 +332,7 @@ The first sets the version, runs the tests and builds the files in `dist/`; the 
 - **Orientation**: captures are grouped into cuts by stage position (k-means, 4 scans per cut). The direction
   from each cut's center to a scan gives the rotation (multiples of 90°) that puts the center on the left
   and the outer wall on the right. Check it in the app's step 2.
-- **Retakes and layout checks** (`cellpipe/core.py`): captures within 1 mm of each other are the same spot; the
+- **Retakes and layout checks** (`cellpipe/core.py`): captures closer than half an image's width are the same spot; the
   newest is used and the older ones get `use=False`. Each folder is then checked: a multiple of 4 spots, exactly
   4 scans per cut, one scan per side, each scan within 30° of a side, similar distances to the cut center.
   If there is a problem, the app looks for complete cuts first: 4 scans on the 4 sides of one center, taken one after

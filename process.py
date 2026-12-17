@@ -48,12 +48,11 @@ def main():
         red = survey.has_red(folders)
         settings["min_size"] = a.min_size if a.min_size is not None else 1 if red else brightness.SMALLEST
         if not a.green and not red:
-            settings["display"]["FITC"] = brightness.suggest_for([p for f in folders for p in core.find_captures(f)])
+            settings["display"]["FITC"] = brightness.suggest_for([p for f in folders.values() for p in core.find_captures(f)])
             print("No red channel. Green brightness range for every image: {} to {}".format(*settings["display"]["FITC"]))
-        for f in folders:
-            name = os.path.basename(f.rstrip("/"))
+        for name, f in folders.items():
             s = pipeline.process_folder(f, os.path.join(a.out, name), settings,
-                                        progress=lambda d, t, m: print(f"  {name} [{d}/{t}] {m}"))
+                                        progress=lambda d, t, m: print(f"  {name} [{d}/{t}] {m}"), name=name)
             cols = ["file", "use", "cut", "rotation_ccw_deg", "green_count", "red_count", "stained_density_pct", "qc_flags"]
             print(s[[c for c in cols if c in s]].to_string(index=False))
     pipeline.write_experiment_summary(a.out)

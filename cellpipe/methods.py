@@ -39,7 +39,12 @@ def write(out_root, folders):
         raise ValueError("No folder is saved yet. Save some on step 4 first.")
     t = pd.concat(tables, ignore_index=True)
     used = t[t["use"].astype(bool)]
-    retakes = len(t) - len(used)
+    gone = t[~t["use"].astype(bool)]
+    retakes = int(gone["retake_of"].notna().sum()) if "retake_of" in gone else len(gone)
+    sideless = len(gone) - retakes
+    hand = t["set_by_hand"].astype(object).fillna("") if "set_by_hand" in t else pd.Series([], dtype=str)
+    turned, kept = int(hand.str.contains("turned").sum()), int(hand.str.contains("used").sum())
+    dropped = sum(len(v) for i in infos for v in (i["settings"].get("ignore") or {}).values())
     notes = []
 
     def same(label, get):
@@ -98,7 +103,10 @@ def write(out_root, folders):
             "brightfield channels. " if red else "green fluorescence (FITC; [stain or fluorescent protein]) and brightfield channels. ") +
          f"In total, {_n(len(used), 'image')} from {_n(len(infos), 'scan folder')} were analyzed"
          + (f"; {_n(retakes, 'image')} retaken at the same stage position {'was' if retakes == 1 else 'were'} "
-            "replaced by the newer image." if retakes else ".")]
+            "replaced by the newer image." if retakes else ".")
+         + (f" {_n(sideless, 'image')} that belonged to no cross-section {'was' if sideless == 1 else 'were'} not used." if sideless else "")
+         + (f" By hand, {_join(hands)}." if (hands := [f"{_n(k, 'image')} {'was' if k == 1 else 'were'} {what}" for k, what in (
+             (turned, "turned"), (kept, "kept that the rules would have left out"), (dropped, "left out")) if k]) else "")]
     s.append("Images were processed with a custom Python pipeline (THB Confocal Process, "
              f"version {versions.get('pipeline', '?')}; https://github.com/enpuyou/thb-confocal-process)."
              + (" Scans were grouped into tube cross-sections by stage position and rotated in steps of 90° so that the "

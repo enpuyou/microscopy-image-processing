@@ -27,6 +27,21 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
+
+
+def still_loading(done, every=10):
+    """Says in the terminal window that the app is still starting. The first time, the Mac or the virus scanner
+    looks through the new libraries, which takes long and looks as if nothing happened."""
+    t = time.monotonic()
+    while not done.wait(every):
+        print(f"  still loading, {time.monotonic() - t:.0f} seconds so far", flush=True)
+
+
+_loaded = threading.Event()
+if __name__ == "__main__":
+    print("Loading the app. The first start after an install or update can take a minute or two.", flush=True)
+    threading.Thread(target=still_loading, args=(_loaded,), daemon=True).start()
+
 import numpy as np
 import pandas as pd
 from PIL import Image
@@ -142,8 +157,15 @@ def exp_settings():
 
 
 def left_out(path):
-    """Files of a scan folder that the user left out on step 1."""
-    return exp_settings()["ignore"].get(os.path.basename(path.rstrip("/")), [])
+    """Files of a scan folder that the user left out on step 1 or 2."""
+    return exp_settings()["ignore"].get(called(path), [])
+
+
+_called = {}     # path of a scan folder -> what it is called, see scans()
+
+
+def called(path):
+    return _called.get(path) or os.path.basename(path.rstrip("/"))
 
 
 _recent = {}     # what -> (time, inputs, value)
@@ -171,7 +193,7 @@ def _layout_kind():
         return S["layout"]
     folders = scans()
     if folders:
-        return survey.detect_layout(folders.values(), S["ignore"])
+        return survey.detect_layout(folders, S["ignore"])
     for n in result_names():        # results only: as they were processed
         return ((read_info(review_dir(n)) or {}).get("settings") or {}).get("layout", "tube")
     return "tube"
@@ -185,7 +207,7 @@ def has_red():
 def _has_red():
     folders = scans()
     if folders:
-        return survey.has_red(folders.values(), exp_settings()["ignore"])
+        return survey.has_red(folders, exp_settings()["ignore"])
     infos = [read_info(review_dir(n)) or {} for n in result_names()]
     return not infos or any("TRITC" in i.get("channels", ["TRITC"]) for i in infos)
 
@@ -433,7 +455,7 @@ def overview():
     if not folders:
         return None
     S = exp_settings()
-    o = survey.describe(folders, S["names"], S["layout"], S["ignore"])
+    o = survey.describe(folders, S["names"], S["layout"], S["ignore"], S["labels"])
     for name, fs in o["findings"].items():
         for f in fs:
             f["fine"] = f["id"] in S["fine"].get(name, [])
@@ -452,6 +474,15 @@ def change_setup(b):
         if not isinstance(b["names"], dict) or any(r not in survey.ROLES for r in b["names"].values()):
             raise ValueError("bad name parts")
         S["names"] = {str(k): r for k, r in b["names"].items()}
+    if "labels" in b:       # what was typed in, where it differs from what the names say
+        if not isinstance(b["labels"], dict) or any(not isinstance(v, dict) for v in b["labels"].values()):
+            raise ValueError("bad labels")
+        read, S["labels"] = survey.read_names(list(scans()), S["names"])[0], {}
+        for n, v in b["labels"].items():
+            own = {k: " ".join(str(v[k]).split())[:60] for k in survey.FIELDS if k in v}
+            own = {k: x for k, x in own.items() if n in read and x != read[n][k]}
+            if own:
+                S["labels"][n] = own
     if "range" in b:
         new = {"FITC": [whole(v) for v in b["range"]], **({"TRITC": [whole(v) for v in b["red"]]} if "red" in b else {})}
         check_ranges(*new.values())
@@ -639,33 +670,37 @@ def _hash(x):
 
 
 def check_token(step, path, info):
-    """A mark counts only for what was looked at: the same input files, by name and size
+    """A mark counts only for what was looked at: the same input files, by name, size and time taken
     (positions), or the same processing run (images and counts). Without the scans (results
     only) the files are the ones recorded when the folder was processed."""
     if step == "positions":
         sig = pipeline.inputs_signature(path, left_out(path)) if path else (info or {}).get("inputs") or []
         # the layout is part of what was confirmed (left out for tube cuts: older marks don't have it)
-        return _hash([list(x[:2]) for x in sig] + (["spots"] if layout_kind() == "spots" else []))
+        hand = by_hand(called(path)) if path else {}
+        return _hash([[*x[:2], *x[3:4]] for x in sig] + (["spots"] if layout_kind() == "spots" else []) + ([hand] if hand else []))
     return (info or {}).get("finished")
 
 
 def check_ok(step, mark, path, info):
-    """Does a stored mark still count? Marks made before sizes-only tokens hashed the full
-    signature (with modification times); those still count while the files are unchanged."""
+    """Does a stored mark still count? Marks of earlier versions, made another way, do while the files are unchanged."""
     if not mark:
         return False
     if mark == check_token(step, path, info):
         return True
     if step == "positions":
         sig = pipeline.inputs_signature(path, left_out(path)) if path else (info or {}).get("inputs") or []
-        return mark == _hash(sig) and layout_kind() == "tube"
+        if path and by_hand(called(path)):
+            return False
+        # marks from before the time a scan was taken was part of them, and older ones with the modification time
+        spots = ["spots"] if layout_kind() == "spots" else []
+        return mark == _hash([list(x[:2]) for x in sig] + spots) or not spots and mark == _hash([list(x[:3]) for x in sig])
     return False
 
 
 def numbers(path):
     """A results table as text, without the columns that only older or newer versions of the app write."""
     t = pd.read_csv(path, dtype=str, keep_default_na=False)
-    return t.drop(columns=[c for c in t if c.endswith("_background_top")]).to_csv(index=False)
+    return t.drop(columns=[c for c in t if c.endswith("_background_top") or c == "set_by_hand" and not t[c].any()]).to_csv(index=False)
 
 
 def what_was_checked(folder):
@@ -703,7 +738,23 @@ def scans():
     """Scan folders in the input folder: {name: path}. Empty if there is none or it isn't connected."""
     if not config["input"] or not os.path.isdir(config["input"]):
         return {}
-    return {os.path.basename(p.rstrip("/")): p for p in pipeline.find_scan_folders(config["input"])}
+    found = recent("scans", lambda: pipeline.find_scan_folders(config["input"]))
+    _called.update({p: n for n, p in found.items()})
+    return dict(found)
+
+
+_files = {"at": 0, "root": None, "state": None}
+
+
+def files_now():
+    """Changes when scans are added, removed or replaced while the page is open. Looked up every 8 seconds at
+    most, and not while processing, when the drive is busy."""
+    root = config["input"]
+    if job["running"] or not root or not os.path.isdir(root):
+        return None
+    if _files["root"] != root or time.monotonic() - _files["at"] > 8:
+        _files.update(root=root, state=pipeline.scans_state(root), at=time.monotonic())
+    return _files["state"]
 
 
 def result_names():
@@ -818,16 +869,18 @@ def layout(path, name=None):
     if path is None:
         return results_layout(name)
     out, kind = left_out(path), layout_kind()
-    key = (path, kind, json.dumps(pipeline.inputs_signature(path, out)))
-    if key not in layout_cache:
-        layout_cache[key] = pipeline.check_layout(path, kind, out)
-    return layout_cache[key]
+    return pipeline.check_layout(path, kind, out, by_hand(called(path)))
+
+
+def by_hand(name):
+    """What was decided for single scans of a folder on step 2: {name: {"size", "turn", "use"}}."""
+    return exp_settings()["scans"].get(name) or {}
 
 
 def parse_name(name):
     """Condition, sample (or replicate), day and position, read from all folder names together."""
     S = exp_settings()
-    read = lambda: survey.read_names(list(scan_folders()), S["names"])[0]
+    read = lambda: survey.read_names(list(scan_folders()), S["names"], S["labels"])[0]
     return recent("names", read).get(name) or read()[name]      # read again for a folder that was just added
 
 
@@ -908,7 +961,7 @@ def folder_row(name, path):
     who = parse_name(name)
     used = [k for k, o in ori.items() if o["use"]]
     row = dict(name=name, path=path, **who, group=survey.group_label(who), n=n, used=len(used),
-               cuts=len({o["cut"] for o in ori.values()}), retakes=sum(1 for o in ori.values() if not o["use"]),
+               cuts=len({o["cut"] for o in ori.values() if not o.get("alone")}), retakes=sum(1 for o in ori.values() if o["retake_of"]),
                layout_warnings=[w for w in warnings if not w.startswith("retakes at one spot")],
                retake_notes=[w for w in warnings if w.startswith("retakes at one spot")], status=status, qc=0, green=None, red=None, stained=None,
                saved=saved_state(name, path, S, status, info) if config["output"] else "none",
@@ -970,10 +1023,14 @@ def folder_detail(name, path):
     caps = []
     for f, o in ori.items():
         caps.append(dict(file=f, cut=o["cut"], rot=o["rot"], angle=round(o["angle"], 1), dx=round(o["dx"]),
-                         dy=round(o["dy"]), use=o["use"], retake_of=o["retake_of"], flags=o["flags"]))
+                         dy=round(o["dy"]), use=o["use"], retake_of=o["retake_of"], flags=o["flags"], by_hand=o.get("by_hand", ""), alone=o.get("alone", False)))
     caps.sort(key=lambda c: core.natural_key(c["file"]))
+    known = survey.files(path) if path else {}
+    for c in caps:      # a scan without brightfield has no such picture
+        c["td"] = "TD" in (known.get(c["file"]) or {}).get("channels", ["TD"])
     d = folder_row(name, path)
-    d.update(captures=caps)
+    d.update(captures=caps, left_out=sorted((f for f in left_out(path) if f in survey.files(path) and
+                                             survey.read(os.path.join(path, f + ".nd2"))["kind"] == "image"), key=core.natural_key) if path else [])
     rd = review_dir(name)
     sp = os.path.join(rd, "summary.csv")
     d["zstacks"] = (read_info(rd) or {}).get("zstacks") or [] if d["status"] != "new" else []
@@ -994,15 +1051,16 @@ def folder_detail(name, path):
     return d
 
 
-def preview(path, file, kind):
-    """Oriented thumbnail made straight from the raw file (for folders not processed yet)."""
-    ori = layout(path)[0]
-    rot = ori[file]["rot"]
+def preview(path, file, kind, rot=None):
+    """Oriented thumbnail made straight from the raw file (for folders not processed yet). rot: as the page
+    shows it already, when it was just turned by hand."""
+    if rot not in (0, 90, 180, 270):
+        ori = layout(path)[0]
+        rot = ori[file]["rot"] if file in ori else 0      # left out: as it was scanned
     S = exp_settings()
-    key = (path, file, kind, rot, json.dumps(S["display"]))
+    key = (path, file, kind, json.dumps(S["display"]))     # kept as scanned, so turning it needs no reading
     if key not in preview_cache:
         ch = core.load(os.path.join(path, file + ".nd2"))[0]
-        ch = {k: core.rotate(v, rot) for k, v in ch.items()}
         if kind == "td" and "TD" in ch:
             arr = core.td8(ch["TD"])
         else:
@@ -1010,10 +1068,10 @@ def preview(path, file, kind):
             arr = core.composite(*(core.display8(ch[c], c, S["display"]) if c in ch else black for c in ("FITC", "TRITC")))
         im = Image.fromarray(arr)
         im.thumbnail((pipeline.THUMB, pipeline.THUMB))
-        b = io.BytesIO()
-        im.convert("RGB").save(b, "JPEG", quality=85)
-        preview_cache[key] = b.getvalue()
-    return preview_cache[key]
+        preview_cache[key] = im.convert("RGB")
+    b = io.BytesIO()
+    Image.fromarray(np.rot90(np.asarray(preview_cache[key]), rot // 90)).save(b, "JPEG", quality=85)
+    return b.getvalue()
 
 
 def map_picture(path, file, kind):
@@ -1113,7 +1171,7 @@ def run_job():
                 with adjust_lock:
                     w = ensure_work(name)
                 zstack.add_to_folder(path, w, load_adjustments().get(name, {}), lambda i, n, d, t: progress(
-                    d, t, f"adding up {n}, slice {d} of {t}"), left_out(path))
+                    d, t, f"adding up {n}, slice {d} of {t}"), left_out(path), by_hand(name))
                 with lock:
                     job["done"].append(name)
                     job["errors"].pop(name, None)
@@ -1122,7 +1180,7 @@ def run_job():
             # never rewritten in place
             before, was = what_was_checked(review_dir(name)), (read_info(review_dir(name)) or {}).get("finished")
             shutil.rmtree(work_dir(name), ignore_errors=True)
-            pipeline.process_folder(path, work_dir(name), S, progress, ij, load_adjustments().get(name, {}))
+            pipeline.process_folder(path, work_dir(name), S, progress, ij, load_adjustments().get(name, {}), name)
             keep_checks(name, before, was, (read_info(work_dir(name)) or {}).get("finished"))
             with lock:
                 job["done"].append(name)
@@ -1213,28 +1271,72 @@ def _there(r):
         return dict(state="gone", note="results folder not found")
     if scans_ or res:
         saved = len(core.matching(out, "*", "run_info.json")) if res else 0
-        return dict(state="ready" if scans_ else "results", note="" if scans_ or not inp else "scans not connected", saved=saved)
+        waiting = len({os.path.basename(os.path.dirname(p)) for p in core.matching(os.path.join(out, WORK), "*", "run_info.json")}
+                      - {os.path.basename(os.path.dirname(p)) for p in core.matching(out, "*", "run_info.json")}) if res else 0
+        return dict(state="ready" if scans_ else "results", note="" if scans_ or not inp else "scans not connected", saved=saved,
+                    unsaved=waiting, chosen=res and os.path.isfile(os.path.join(out, EXP_SETTINGS)))
     d = drive(inp or out)
     return dict(state="away", note=f"drive {d.split('/')[-1]} not connected" if d and not os.path.isdir(d + "/") else "folders not found")
 
 
-def recent_experiments(limit=0):
-    """The other experiments used here, newest first, and where they are now. The folders are looked up
-    per drive at the same time, for 2 seconds at most: a network drive that is away can take minutes."""
-    others = [r for r in config["recent"] if not r.get("removed") and (r["input"], r["output"]) != (config["input"], config["output"])]
-    out, by = [dict(r, state="away", note="no answer from its drive") for r in others[:limit or None]], {}
-    for r in out:
-        by.setdefault("/".join((r["input"] or r["output"]).split("/")[:3]), []).append(r)
+def _nothing_in(r):
+    """Nothing was ever made in this results folder: it isn't there and never was, or it only has the note of which
+    scans it belongs to, and settings that are the standard ones or also in a later results folder of these scans."""
+    out = r["output"]
+    if not out or not os.path.isdir(out):
+        return dict(empty=not r.get("made"))
+    if any(not n.startswith("._") and n not in (SOURCE, EXP_SETTINGS, ".DS_Store") for n in os.listdir(out)):
+        return dict(empty=False)
+
+    def chosen(folder):
+        try:
+            return pipeline.settings_with_defaults(json.load(open(os.path.join(folder, EXP_SETTINGS))))
+        except (OSError, ValueError, TypeError):
+            return None
+    mine = chosen(out)
+    if mine is None:        # none, or they can't be read: then don't say there is nothing
+        return dict(empty=not os.path.exists(os.path.join(out, EXP_SETTINGS)))
+    return dict(empty=mine == pipeline.settings_with_defaults({}) or any(mine == chosen(p) for p in r["later"] if p))
+
+
+def _look_up(rows, ask, where):
+    """Add ask(row) to each row. Folders are looked up per drive at the same time, for 2 seconds at most:
+    a network drive that is away can take minutes."""
+    by = {}
+    for r in rows:
+        by.setdefault("/".join(where(r).split("/")[:3]), []).append(r)
 
     def look(rs):
         for r in rs:
-            r.update(_there(r))
+            try:
+                r.update(ask(r))
+            except OSError:
+                pass
     threads = [threading.Thread(target=look, args=(rs,), daemon=True) for rs in by.values()]
     for t in threads:
         t.start()
     end = time.monotonic() + 2
     for t in threads:
         t.join(max(0, end - time.monotonic()))
+
+
+def recent_experiments(limit=0):
+    """The other experiments used here, newest first, and where they are now. One scan folder has several lines
+    only if there is something in each of the results folders: trying out results folders leaves no empty lines."""
+    now, later, others, again = (config["input"], config["output"]), {config["input"]: [config["output"]]}, [], []
+    for r in config["recent"]:
+        if (r["input"], r["output"]) == now:
+            continue
+        x = dict(r)
+        if x["input"] and x["input"] in later:
+            again.append(x)
+            x["later"] = list(later[x["input"]])
+        later.setdefault(x["input"], []).append(x["output"])
+        others.append(x)
+    _look_up(again, _nothing_in, lambda r: r["output"])
+    others = [{k: v for k, v in r.items() if k not in ("empty", "later")} for r in others if not r.get("removed") and not r.get("empty")]
+    out = [dict(r, state="away", note="no answer from its drive") for r in others[:limit or None]]
+    _look_up(out, _there, lambda r: r["input"] or r["output"])
     return dict(total=len(others), list=[dict(r, connected=r["state"] != "away") for r in out])
 
 
@@ -1289,6 +1391,44 @@ class Handler(BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length") or 0)
         return json.loads(self.rfile.read(n) or b"{}")
 
+    def one_scan(self, b):
+        """{folder, file, turn: degrees, use: true} or {undo: true}. Kept with the experiment's settings, for
+        this file only, and used each time the folder is processed."""
+        if not config["output"]:
+            return self.fail(400, "Choose a results folder first. These choices are kept with the results.")
+        name, file = b.get("folder"), str(b.get("file") or "")
+        path = scans().get(name)
+        stack = file.startswith("SUM_")
+        src = os.path.join(path or "", (file[4:] if stack else file) + ".nd2")
+        if not path or os.path.basename(src) not in os.listdir(path):
+            return self.fail(404, "This scan isn't there.")
+        if "turn" in b and b["turn"] not in (0, 90, 180, 270):
+            return self.fail(400, "Turn by 0, 90, 180 or 270 degrees.")
+        with lock:
+            if job["running"]:
+                return self.fail(409, "Wait until processing has finished.")
+            S = exp_settings()
+            mine = S["scans"].setdefault(name, {})
+            key = file[4:] if stack else file
+            old = mine.get(key) if key in mine and pipeline.same_scan(mine[key], src) else {}
+            new = {} if b.get("undo") else {**(old or {}), **{k: b[k] for k in ("turn", "use") if k in b}, "size": os.path.getsize(src), "taken": pipeline.taken(src)}
+            mine.pop(key, None)
+            if set(new) - {"size", "taken"}:
+                mine[key] = new
+            if not mine:
+                del S["scans"][name]
+            save_exp_settings(S)
+        if stack and read_info(review_dir(name)):
+            with adjust_lock:
+                w = ensure_work(name)
+                info = read_info(w)
+                rot = new.get("turn")
+                if rot is None:     # back to what the rule says
+                    m = survey.read(src)
+                    rot = core.side_of(m["x"], m["y"], pipeline.capture_positions(path, left_out(path)), layout(path, name)[0])[0]
+                e = zstack.turn_by_hand(w, file, rot, bool(new))
+        return self.send(200, dict(folder=folder_detail(name, path), settings=exp_settings()))
+
     def elsewhere(self):
         """True (and answered) if the page asking still shows another experiment than the one open now."""
         mine = self.headers.get("X-Experiment")
@@ -1323,9 +1463,11 @@ class Handler(BaseHTTPRequestHandler):
                                            java=java_available(), job=j, platform=platform.system()))
             if p == "/api/recent":
                 return self.send(200, recent_experiments(0 if q.get("all") else 4))
+            if p == "/api/far":         # asked while an experiment is being opened: how many scans are read
+                return self.send(200, {"name": os.path.basename(config["input"] or config["output"] or ""), "done": survey.far[0], "total": survey.far[1]})
             if p == "/api/here":        # asked every few seconds by an open page: is everything still as it shows?
                 return self.send(200, dict(experiment=experiment(), running=job["running"], results=os.path.isdir(config["output"]),
-                                           scans=os.path.isdir(config["input"]), gone=results_gone()))
+                                           scans=os.path.isdir(config["input"]), gone=results_gone(), files=files_now()))
             if p == "/api/overview":
                 return self.send(200, {"overview": overview()})
             if p == "/api/range":
@@ -1360,7 +1502,7 @@ class Handler(BaseHTTPRequestHandler):
                 path = scan_folders().get(q.get("folder", ""))
                 if not path:
                     return self.fail(404, "no such folder")
-                return self.send(200, preview(path, q["file"], q.get("kind", "td")), "image/jpeg", cache=True)
+                return self.send(200, preview(path, q["file"], q.get("kind", "td"), int(q["r"]) if q.get("r", "").isdigit() else None), "image/jpeg", cache=True)
             if p == "/api/slice":
                 pic, problem = slice_picture(q.get("folder", ""), q)
                 return self.send(200, pic, "image/jpeg", cache=True) if pic else self.fail(404, problem)
@@ -1482,13 +1624,18 @@ class Handler(BaseHTTPRequestHandler):
             if p == "/api/config":
                 inp = tidy(b.get("input", config["input"]))
                 how, inside_of = "", ""
-                if b.get("input") and os.path.isdir(inp) and not pipeline.find_scan_folders(inp):
-                    places = pipeline.deeper(inp)       # the scan folders are further down: go there, or ask where
-                    if len(places) == 1:
-                        inside_of, inp = inp, places[0][0]
-                    elif places:
-                        return self.send(409, {"error": f"{os.path.basename(inp)} holds several experiments. Choose one of them.",
-                                               "places": [dict(path=p, name=os.path.relpath(p, inp), folders=n) for p, n in places[:200]]})
+                was_open = any(r["input"] == inp and r.get("made") for r in config["recent"])
+                if b.get("input") and os.path.isdir(inp) and not b.get("together") and not b.get("force") and not was_open:
+                    found, other = pipeline.places(inp)     # scan folders further down: go there, or ask which
+                    here = [p for p, _ in found if p == inp]
+                    if len(found) == 1 and not here:
+                        inside_of, inp = inp, found[0][0]
+                    elif len(found) - len(here) > 1:
+                        return self.send(409, {"error": f"{os.path.basename(inp)} has scans in several places. Choose one of them.",
+                                               "places": [dict(path=p, name="" if p == inp else os.path.relpath(p, inp), folders=n) for p, n in found[:200]],
+                                               "total": sum(n for _, n in found), "without": [os.path.relpath(p, inp) for p in other[:200]]})
+                    elif not found and other:
+                        return self.fail(400, f"{os.path.basename(inp)} has only z-stacks and overviews, no single images, so there is nothing to count.")
                 settings = None
                 if b.get("beside"):         # chosen on step 1: move from the folder it got to one next to the scans
                     out, how = free_results(inp), "beside"
@@ -1573,6 +1720,8 @@ class Handler(BaseHTTPRequestHandler):
                     except (ValueError, AttributeError) as e:
                         return self.fail(400, str(e))
                 return self.send(200, dict(overview=overview(), settings=exp_settings(), layout=layout_kind()))
+            if p == "/api/scan":        # one scan turned or used by hand on step 2, or a z-stack turned on step 3
+                return self.one_scan(b)
             if p == "/api/process":
                 if not config["output"]:
                     return self.fail(400, "Choose an output folder first.")
@@ -1746,7 +1895,7 @@ class Handler(BaseHTTPRequestHandler):
                             continue
                         saved.append(name)
                     if saved:
-                        pipeline.write_experiment_summary(config["output"])
+                        pipeline.write_experiment_summary(config["output"], set(scan_folders()))
                 rows = [folder_row(n, path) for n, path in scan_folders().items()]
                 return self.send(200, dict(saved=saved, skipped=skipped, failed=failed, folders=rows))
             if p == "/api/plot/save":
@@ -1815,6 +1964,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
+    _loaded.set()
     load_config()
     url = f"http://127.0.0.1:{PORT}"
     try:
@@ -1823,7 +1973,7 @@ def main():
         print(f"The app is already running (or port {PORT} is busy). Opening {url}")
         webbrowser.open(url)
         return
-    print(f"THB Confocal Process is running at {url}\nKeep this window open while you use it. Press Ctrl+C to stop.")
+    print(f"THB Confocal Process is running at {url}\nKeep this window open while you use it. Press Ctrl+C to stop.", flush=True)
     srv.code = 0
 
     def warm():   # load matplotlib early; a new version counts as working once this and the page are up

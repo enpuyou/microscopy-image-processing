@@ -46,7 +46,7 @@ def test_composite_matches_the_hand_made_image(a2):
 
 def test_stack_is_turned_like_the_capture_at_its_spot(a2):
     ori = pipeline.check_layout(MANUAL)[0]
-    rot, like = zstack.turn(a2[1]["x"], a2[1]["y"], pipeline.capture_positions(MANUAL), ori)
+    rot, like, _ = core.side_of(a2[1]["x"], a2[1]["y"], pipeline.capture_positions(MANUAL), ori)
     assert (rot, like) == (ori["Captured"]["rot"], "Captured") and rot == 90
 
 
@@ -63,8 +63,8 @@ def test_range_follows_the_number_of_slices():
 
 
 def test_stack_away_from_every_capture_is_not_turned():
-    assert zstack.turn(9000, 0, {"a": (0, 0)}, {"a": {"rot": 90}}) == (0, None)
-    assert zstack.turn(50, 0, {"a": (0, 0)}, {"a": {"rot": 90}}) == (90, "a")
+    assert core.side_of(9000, 0, {"a": (0, 0)}, {"a": {"rot": 90}}) == (0, None, None)
+    assert core.side_of(50, 0, {"a": (0, 0)}, {"a": {"rot": 90}}) == (90, "a", None)
 
 
 def test_green_only_stack_has_no_red():

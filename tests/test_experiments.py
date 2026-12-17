@@ -105,6 +105,30 @@ def test_taking_one_off_the_list_deletes_nothing(app):
     assert app.post("/api/recent", input=app.scans, output=app.out, removed=False)["total"] == 1
 
 
+def test_trying_results_folders_leaves_no_empty_lines(app):
+    """The same scans opened with several results folders: only those with something in them are listed."""
+    at = {n: os.path.join(app.dir, n) for n in ("never", "label", "same", "settings", "work", "later")}
+    for n in ("label", "same", "settings", "work"):
+        os.makedirs(at[n])
+    for out in at.values():
+        app.post("/api/config", input=app.scans, output=out, force=True)
+        if out in (at["same"], at["settings"]):
+            app.post("/api/setup", labels={"A3_P1": {"sample": "9"}})
+        if out == at["work"]:
+            os.makedirs(os.path.join(out, ".cellpipe_work", "A3_P1"))
+            open(os.path.join(out, ".cellpipe_work", "A3_P1", "run_info.json"), "w").write("{}")
+    r = app.get("/api/recent", all=1)
+    assert [x["output"] for x in r["list"]] == [at["work"], at["settings"], app.out] and r["total"] == 3
+    assert [(x["saved"], x["unsaved"], x["chosen"]) for x in r["list"][:2]] == [(0, 1, False), (0, 0, True)]
+    # other scans open: the latest line of these stays, empty or not
+    other = os.path.join(app.dir, "other")
+    os.makedirs(other)
+    app.post("/api/config", input=other, output="")
+    assert [x["output"] for x in app.get("/api/recent", all=1)["list"]] == [at["later"], at["work"], at["settings"], app.out]
+    # and taking it off the list doesn't bring an empty one back
+    assert app.post("/api/recent", input=app.scans, output=at["later"], removed=True)["total"] == 3
+
+
 def test_a_list_of_200_is_enough(app):
     for i in range(6):
         d = os.path.join(app.dir, f"exp{i}")
@@ -116,9 +140,9 @@ def test_a_list_of_200_is_enough(app):
 
 
 def test_plots_are_drawn_again_when_the_names_are_read_differently(tmp_path):
-    was = plots._roles(str(tmp_path))
+    was = plots._choices(str(tmp_path))
     (tmp_path / "cellpipe_settings.json").write_text('{"names": {"D": "condition"}}')
-    assert plots._roles(str(tmp_path)) != was
+    assert plots._choices(str(tmp_path)) != was
 
 
 def test_scans_further_down_are_found(app, tmp_path):

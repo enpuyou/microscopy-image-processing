@@ -22,7 +22,6 @@ COLOR = {"FITC": "green", "TRITC": "red", "TD": "brightfield"}
 WAVELENGTH = {"488": "green", "561": "red"}
 MOST = 0.8       # a setting shared by this share of the files is the experiment's; the rest stand out
 USUAL = 0.6      # the same for counts per folder
-SAME_SPOT = 600  # um: a z-stack this close to an image shows the same side of the cut, so it is turned like it
 FAR = 1.5        # laser power or gain this many times above or below the experiment's median is out of range
 
 
@@ -73,14 +72,19 @@ def _read(path):
                 average=one(r"Average/Integrate Count\}: (\d+)"), gain_linear=one(r"\{HV LinearCorrection\}: (\w+)"))
 
 
+far = [0, 0]        # how many scans are read, and of how many, while an experiment is opened
+
+
 def read_ahead(folders):
     """Read the files of many folders side by side, so a slow drive isn't waited for one file at a time."""
     ps = [p for d in folders for p in core.matching(d, "*.nd2")]
     known = {k[0] for k in _cache}
     ps = [p for p in ps if p not in known]
     if len(ps) > 8:
+        far[:] = 0, len(ps)
         with ThreadPoolExecutor(8) as pool:
-            list(pool.map(read, ps))
+            for i, _ in enumerate(pool.map(read, ps)):
+                far[0] = i + 1
 
 
 def files(folder):
@@ -99,14 +103,16 @@ def is_capture(path):
 # ---------- folder names
 
 ROLES = ("condition", "both", "day", "replicate", "position", "ignore")      # both: WT3 is condition WT, sample 3
+FIELDS = ("condition", "sample", "day", "position")
 GUESS = {"d": "day", "day": "day", "r": "replicate", "rep": "replicate", "p": "position", "pos": "position"}
 TUBE = re.compile(r"[A-Za-z]\d+_P\d+|[A-Za-z]+")      # A3_P1: condition A, sample 3, position P1 (or only a word)
 
 
 def _tokens(name):
     """'FI_D03_r1' -> [('*', 'FI', 'FI'), ('D', '3', 'D3'), ('r', '1', 'r1')]: (key, value, text).
-    Numbers on their own are '#' (the next one '#2'), a date written as one number is 'date'."""
-    out, n = [], 0
+    Numbers on their own are '#' (the next one '#2'), words '*' (the next one '*2'), because the same letters
+    can mean something else further on; a date written as one number is 'date'."""
+    out, n, w = [], 0, 0
     for t in re.split(r"[_\-\s]+", name):
         m = re.fullmatch(r"([A-Za-z]*)(\d+)", t)
         if m and m[1]:
@@ -117,34 +123,54 @@ def _tokens(name):
             n += 1
             out.append(("#" if n == 1 else f"#{n}", str(int(t)), str(int(t))))
         elif t:
-            out.append(("*", t, t))
+            w += 1
+            out.append(("*" if w == 1 else f"*{w}", t, t))
     return out
 
 
-def _guess(toks):
+LETTER = re.compile(r"\d?[A-Za-z]")      # 'a', or '0b': numbers the positions when it ends the name
+
+
+def _guess(toks, tube=False):
     """What each part means, from all names together. Letters with a number at the start are a condition
-    and its sample (WT1, WT2), unless something after them numbers the samples: r1, or a number alone."""
+    and its sample (WT1, WT2), unless something after them numbers the samples: r1, or a number alone.
+    What is the same in every name (the experiment's number) tells no samples apart, so it isn't one."""
     keys = list(dict.fromkeys(k for t in toks.values() for k, _, _ in t))
     role = {k: GUESS.get(k.lower()) for k in keys}
-    numbers = [k for k in keys if k.startswith("#")]
+    have = {k: [v for t in toks.values() for x, v, _ in t if x == k] for k in keys}
+    same = set() if len(toks) < 2 else {k for k in keys if len(have[k]) == len(toks) and len(set(have[k])) == 1}
+    role.update({k: "ignore" for k in same if k.startswith("#")})
+    numbers = [k for k in keys if k.startswith("#") and k not in same]
     if "replicate" not in role.values() and numbers:
         role[numbers[0]] = "replicate"
         if len(numbers) > 1 and "position" not in role.values():
             role[numbers[1]] = "position"
     for k in keys:
         mine = [[x for x, _, _ in t] for t in toks.values() if k in [x for x, _, _ in t]]
+        if k in same or role[k] and len(mine) == len(toks) and not tube:      # P1, P2, P3: places, not samples of "P"
+            continue
         if k[0] not in "*#" and k != "date" and all(t[0] == k and not any(role[x] == "replicate" for x in t[1:]) for t in mine):
             role[k] = "both"
-    return {k: r or ("ignore" if k == "date" else "condition") for k, r in role.items()}
+    # JZ9_014_2_a, _b: letters after the sample are places on it
+    last = [t[-1][0] for t in toks.values() if t]
+    for k in keys:
+        if k[0] == "*" and k not in same and "position" not in role.values() and all(LETTER.fullmatch(v) for v in have[k]) and \
+                last.count(k) == len(have[k]) and all(any(role[x] == "replicate" for x, _, _ in t) for t in toks.values() if t[-1][0] == k):
+            role[k] = "position"
+    out = {k: r or ("ignore" if k == "date" else "condition") for k, r in role.items()}
+    if any(r in ("condition", "both") for k, r in out.items() if k not in same):     # JZ9 in front of every condition says nothing
+        out.update({k: "ignore" for k in same if out[k] == "condition" and k[0] != "*"})
+    return out
 
 
-def read_names(names, roles=None):
+def read_names(names, roles=None, labels=None):
     """({folder: {condition, sample, day, position}}, parts). The names are read together.
-    roles {part: role} are the user's corrections. parts: [{key, values, role}] for the setup page,
+    roles {part: role} are the user's corrections, and labels {folder: {"sample": "3", …}} what was typed in
+    for single folders, whatever their names say. parts: [{key, values, role}] for the setup page,
     empty for the A3_P1 form, which needs no choice."""
     toks = {n: _tokens(n) for n in names}
     tube = all(TUBE.fullmatch(n) for n in names) and any("_" in n for n in names)
-    role = _guess(toks)
+    role = _guess(toks, tube)
     if not tube:
         role.update({k: r for k, r in (roles or {}).items() if k in role and r in ROLES})
     out, values = {}, defaultdict(set)
@@ -160,17 +186,35 @@ def read_names(names, roles=None):
                 got[r].append(text if r in ("condition", "position") else v)
         out[n] = dict(condition=" ".join(got["condition"]), sample=" ".join(got["replicate"]),
                       day=" ".join(got["day"]), position=" ".join(got["position"]))
-    return out, [] if tube else [dict(key=k, values=sorted(v, key=core.natural_key), role=role[k]) for k, v in values.items()]
+        out[n].update({k: v for k, v in ((labels or {}).get(n) or {}).items() if k in FIELDS})
+    # a number that is the same in every name leaves nothing to choose
+    return out, [] if tube else [dict(key=k, values=sorted(v, key=core.natural_key), role=role[k]) for k, v in values.items()
+                                 if not (k[0] == "#" and len(v) == 1 and role[k] == "ignore")]
 
 
 # ---------- layout
 
-def looks_like_tube(positions, times=None):
+def widths(ims):
+    """{image: how wide it is on the sample, um}, to tell which images show the same place."""
+    return {n: m["um"] * m["width"] for n, m in ims.items() if m.get("um") and m.get("width")}
+
+
+def places(ims):
+    """({image: (x, y)}, {image: time}, {image: width}): what the layout is worked out from."""
+    return {n: (m["x"], m["y"]) for n, m in ims.items()}, {n: m["when"] for n, m in ims.items()}, widths(ims)
+
+
+def _pairs(folders):
+    """[(name, path)] of {name: path}, or of a list of paths."""
+    return list(folders.items()) if isinstance(folders, dict) else [(os.path.basename(p.rstrip("/")), p) for p in folders]
+
+
+def looks_like_tube(positions, times=None, sizes=None):
     """At least one cut with 3 or 4 scans, each on its own side: true for a cut with a missing scan,
     not for spots in a row."""
     if len(positions) < 3:
         return False
-    ori, _ = core.orientations(positions, times)
+    ori, _ = core.orientations(positions, times, sizes)
     cuts = defaultdict(list)
     for o in ori.values():
         if o["use"]:
@@ -182,22 +226,26 @@ def looks_like_tube(positions, times=None):
 def detect_layout(folders, ignore=None):
     """'tube' (4 scans around each cut, turned) or 'spots' (separate places, not turned), by majority."""
     votes = []
-    for d in folders:
-        out = set((ignore or {}).get(os.path.basename(d.rstrip("/")), []))
+    for name, d in _pairs(folders):
+        out = set((ignore or {}).get(name, []))
         ims = {n: m for n, m in files(d).items() if m["kind"] == "image" and n not in out}
         if ims:
-            key = tuple((n, m["x"], m["y"], m["when"]) for n, m in ims.items())
-            if key not in _tubes:
-                _tubes[key] = looks_like_tube({n: (m["x"], m["y"]) for n, m in ims.items()}, {n: m["when"] for n, m in ims.items()})
-            votes.append(_tubes[key])
+            votes.append(_is_tube(ims))
     return "tube" if not votes or sum(votes) * 2 >= len(votes) else "spots"
+
+
+def _is_tube(ims):
+    key = tuple((n, m["x"], m["y"], m["when"], m["um"], m["width"]) for n, m in ims.items())
+    if key not in _tubes:
+        _tubes[key] = looks_like_tube(*places(ims))
+    return _tubes[key]
 
 
 def has_red(folders, ignore=None):
     """Do the captures in these folders have a red channel? Without one there is no live and dead. Most
     of them decide, so one misplaced file doesn't change what the whole experiment is."""
-    red = ["TRITC" in m["channels"] for d in folders for n, m in files(d).items()
-           if m["kind"] == "image" and n not in (ignore or {}).get(os.path.basename(d.rstrip("/")), [])]
+    red = ["TRITC" in m["channels"] for name, d in _pairs(folders) for n, m in files(d).items()
+           if m["kind"] == "image" and n not in (ignore or {}).get(name, [])]
     return bool(red) and 2 * sum(red) >= len(red)
 
 
@@ -231,10 +279,10 @@ def _spots(ims, tube=False):
     if not ims:
         return 0
     if tube:
-        ori, _ = core.orientations({n: (m["x"], m["y"]) for n, m in ims.items()}, {n: m["when"] for n, m in ims.items()})
-        return sum(o["use"] for o in ori.values())
+        ori, _ = core.orientations(*places(ims))
+        return sum(o["use"] or o["alone"] for o in ori.values())
     names = list(ims)
-    return len(core._retake_groups(names, np.array([(ims[n]["x"], ims[n]["y"]) for n in names], dtype=float)))
+    return len(core._retake_groups(names, np.array([(ims[n]["x"], ims[n]["y"]) for n in names], dtype=float), core._near(widths(ims))))
 
 
 def _numbering(ims, stem, starts_at_0):
@@ -260,7 +308,7 @@ def _numbering(ims, stem, starts_at_0):
     return out, [label(i) for i in gaps]
 
 
-def check_folder(ims, stacks, usual, tube):
+def check_folder(ims, stacks, usual, tube, left=None):
     """Findings for one folder, from its images and z-stacks and what is usual in the experiment.
     fact: what was found, without the wording, so a finding marked as fine stays so until that
     changes."""
@@ -269,7 +317,7 @@ def check_folder(ims, stacks, usual, tube):
     odd, missing = _numbering(ims, usual["stem"], usual["starts_at_0"]) if usual["stem"] is not None else ([], [])
     out += odd
     n = _spots(ims, tube)
-    if usual["spots"] and n != usual["spots"]:
+    if usual["spots"] and n != usual["spots"] and (not left or _spots({**ims, **left}, tube) != usual["spots"]):
         what = f" {_join(missing)} {'is' if len(missing) == 1 else 'are'} missing." if missing and n < usual["spots"] else ""
         add("count", f"{n} places scanned, most folders have {usual['spots']}.{what}", fact=n)
     if usual["stacks"] and len(stacks) < usual["stacks"]:
@@ -319,12 +367,32 @@ def check_folder(ims, stacks, usual, tube):
         else:
             add(ds[0][1], ds[0][2], None if "-" in ds[0][1] else one, fact=ds[0][4])
 
+    ori = core.orientations(*places(ims))[0] if tube and ims else {}
+    again = _again(ims, ori)
+    for old, new in again:
+        add("again", f"{_join(new)} {'was' if len(new) == 1 else 'were'} taken one after the other at the places of {_join(old)}, so the older "
+                     "ones aren't used. If they are a second cut, choose “Use it as well” on step 2.", fact=[old, new])
     for a, m in stacks.items():
         if usual["slices"] and abs(m["slices"] - usual["slices"]) > 0.05 * usual["slices"]:
             add("slices", f"{a} has {m['slices']} slices, most have {usual['slices']}.", a)
         near = min((((m["x"] - i["x"]) ** 2 + (m["y"] - i["y"]) ** 2) ** 0.5 for i in ims.values()), default=0)
-        if tube and near > SAME_SPOT:
+        if tube and near > core.SAME_SPOT and not any(core.side_of(m["x"], m["y"], places(ims)[0], ori)[1:]):
             add("stack-place", f"{a} is {near / 1000:.1f} mm from the nearest image, so it isn't turned.", a)
+    return out
+
+
+def _again(ims, ori):
+    """[(older, newer)]: two or more retakes of one cut, taken in one go. Usually retakes, but it can also be
+    another cut, laid where the first one was."""
+    if not ori or not all(m["when"] for m in ims.values()):
+        return []
+    order = sorted(ims, key=lambda n: ims[n]["when"])
+    out = []
+    for cut in sorted({o["cut"] for o in ori.values()}):
+        old = [n for n, o in ori.items() if o["retake_of"] and o["cut"] == cut]
+        new = sorted({ori[n]["retake_of"] for n in old}, key=order.index)
+        if len(new) > 1 and order.index(new[-1]) - order.index(new[0]) == len(new) - 1:
+            out.append((sorted(old, key=core.natural_key), new))
     return out
 
 
@@ -335,7 +403,7 @@ SETTINGS = {
 }
 
 
-def describe(folders, roles=None, layout="auto", ignore=None):
+def describe(folders, roles=None, layout="auto", ignore=None, labels=None):
     """The whole experiment. folders {name: path}; ignore {folder: [files left out]}.
     Returns {counts, layout, names, shared, varies, findings: {folder: [...]}}."""
     ignore = ignore or {}
@@ -345,9 +413,9 @@ def describe(folders, roles=None, layout="auto", ignore=None):
     ims = {n: of(n, "image") for n in folders}
     stacks = {n: of(n, "stack") for n in folders}
     all_im = [m for v in ims.values() for m in v.values()]
-    detected = detect_layout(folders.values(), ignore)
+    detected = detect_layout(folders, ignore)
     lay = detected if layout == "auto" else layout
-    read, parts = read_names(list(folders), roles)
+    read, parts = read_names(list(folders), roles, labels)
 
     stem = _common([_stem(f)[0] for v in ims.values() for f in v], USUAL)
     many = len(folders) >= 3
@@ -370,7 +438,20 @@ def describe(folders, roles=None, layout="auto", ignore=None):
                 findings[n].append(dict(rule="unreadable", file=f, text=f"{f} can't be read. It may be damaged or only partly copied."))
             elif m["kind"] == "other":
                 findings[n].append(dict(rule="other", file=f, text=f"{f} is a time series, has several positions or is a color image. The app doesn't use it."))
-        findings[n] += check_folder({f: m for f, m in ims[n].items() if f not in stray.get(n, ())}, stacks[n], usual, lay == "tube")
+        findings[n] += check_folder({f: m for f, m in ims[n].items() if f not in stray.get(n, ())}, stacks[n], usual, lay == "tube",
+                                    {f: m for f, m in every[n].items() if m["kind"] == "image" and f not in used[n]})
+    if layout == "auto" and many:       # one choice holds for all folders, so say which ones it may not fit
+        for n in folders:
+            if len(ims[n]) > 2 and _is_tube(ims[n]) != (lay == "tube"):
+                findings[n].append(dict(rule="shape", file=None, text="The images don't sit on the sides of a cut, but are turned as if they did." if lay == "tube"
+                                        else "The images sit on the sides of a cut, but aren't turned. Choose the layout on step 1 if this is a tube."))
+    first = next((n for n in folders if ims[n]), None)
+    for key, say in SETTINGS.items():       # nothing is usual: the values are only listed
+        if first and usual[key] is None and key in ("objective", "um", "width"):
+            c = Counter(m[key] for m in all_im if m[key] is not None).most_common()
+            if len(c) > 1:
+                findings[first].append(dict(rule=f"mixed-{key}", file=None, fact=[v for v, _ in c], text="The experiment mixes images with " +
+                                            _join(f"{say(v)} ({k})" for v, k in c) + "."))
     _check_sets(read, findings)
     _check_alike(read, findings)
     for n, fs in findings.items():
@@ -382,7 +463,7 @@ def describe(folders, roles=None, layout="auto", ignore=None):
     return dict(
         counts=dict(folders=len(folders), images=len(all_im), stacks=sum(map(len, stacks.values())),
                     large=sum(len(of(n, "large")) for n in folders), left_out=sum(len(v) for n, v in ignore.items() if n in folders)),
-        layout=lay, detected=detected, names=read, parts=parts,
+        layout=lay, detected=detected, names=read, named=read_names(list(folders), roles)[0], parts=parts,
         channels=[[list(v), n] for v, n in Counter(tuple(m["channels"]) for m in all_im).most_common()],
         objective=values("objective"), um=values("um"), slices=[[v, n] for v, n in Counter(
             m["slices"] for v in stacks.values() for m in v.values()).most_common()],
@@ -415,8 +496,8 @@ def _check_places(ims, findings):
     stray = defaultdict(list)
     at = {n: {f: (m["x"], m["y"]) for f, m in v.items()} for n, v in ims.items()}
     when = {n: {f: m["when"] for f, m in v.items()} for n, v in ims.items()}
-    lay = {n: core.orientations(at[n], when[n])[0] for n in ims if ims[n]}
-    cuts = {n: [[f for f, o in ori.items() if o["cut"] == c and o["use"]] for c in sorted({o["cut"] for o in ori.values()})] for n, ori in lay.items()}
+    lay = {n: core.orientations(*places(ims[n]))[0] for n in ims if ims[n]}
+    cuts = {n: [[f for f, o in ori.items() if o["cut"] == c and (o["use"] or o["alone"])] for c in sorted({o["cut"] for o in ori.values()})] for n, ori in lay.items()}
     for n in lay:
         for f in [c[0] for c in cuts[n] if len(c) == 1 and len(cuts[n]) > 1]:
             for other in lay:

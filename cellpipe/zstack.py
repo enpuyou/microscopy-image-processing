@@ -94,17 +94,6 @@ def slice_image(path, i, rotation, ranges, over):
     return b.getvalue()
 
 
-def turn(x, y, positions, orientations):
-    """(rotation, matching capture) from the capture at the same stage position, or (0, None). Further than
-    survey.SAME_SPOT
-    it can be another side: a real stack, 0.9 mm from the nearest capture, shows the side next to it."""
-    positions = {n: p for n, p in positions.items() if n in orientations}
-    if not positions:
-        return 0, None
-    d, n = min((math.hypot(x - px, y - py), n) for n, (px, py) in positions.items())
-    return (orientations[n]["rot"], n) if d < survey.SAME_SPOT else (0, None)
-
-
 def standard(slices, channels=("FITC", "TRITC"), display=None):
     """The standard display range for a stack with this many slices. display: the experiment's own
     range for single images, for scans without red; they have no hand-made image to match. A cell is
@@ -165,36 +154,45 @@ def _images(dest, stem, sums, ranges):
             _replace(os.path.join(img, f"{stem}{end}.png"), Image.fromarray(im).save)
 
 
-def process(path, dest, positions, orientations, ranges=None, progress=None, tube=True, display=None):
-    """Make one stack's files. Returns its entry for run_info.json."""
+def _write_sums(dest, stem, sums, um):
+    _replace(os.path.join(dest, "raw_oriented", f"{stem}.tif"), lambda p: tifffile.imwrite(
+        p, np.stack(list(sums.values())).astype(np.float32), imagej=True, resolution=(1 / um, 1 / um),
+        metadata={"axes": "CYX", "unit": "um"}))
+
+
+def process(path, dest, positions, orientations, ranges=None, progress=None, tube=True, display=None, chosen=None):
+    """Make one stack's files. Returns its entry for run_info.json. chosen: {"size", "turn"}, turned by hand."""
+    from .pipeline import same_scan
     name = name_of(path)
     sums, info = add_slices(path, progress)
     sums = {c: sums[c] for c in ORDER if c in sums}
     if not set(sums) & set(DISPLAY):
         raise ValueError("has no green (FITC) or red (TRITC) channel")
-    rot, like = turn(info.pop("x"), info.pop("y"), positions, orientations)
+    rot, like, cut = core.side_of(info.pop("x"), info.pop("y"), positions, orientations)
+    hand = bool(chosen) and chosen.get("turn") is not None and same_scan(chosen, path)
+    if hand:
+        rot = int(chosen["turn"]) % 360
     sums = {c: core.rotate(a, rot) for c, a in sums.items()}
     std = standard(info["slices"], [c for c in sums if c in DISPLAY], display)
     use = {c: list((ranges or {}).get(c, std.get(c, TD_STANDARD))) for c in [*std, *(["TD"] if "TD" in sums else [])]}
     changed = adjusted(use, std)
     _images(dest, f"SUM_{name}", sums, use)
     um = info["um_per_px"]
-    _replace(os.path.join(dest, "raw_oriented", f"SUM_{name}.tif"), lambda p: tifffile.imwrite(
-        p, np.stack(list(sums.values())).astype(np.float32), imagej=True, resolution=(1 / um, 1 / um),
-        metadata={"axes": "CYX", "unit": "um"}))
+    _write_sums(dest, f"SUM_{name}", sums, um)
     return dict(file=f"SUM_{name}", source=signature(path), channels=list(sums), rotation_ccw_deg=rot, like=like,
+                **({"cut": cut} if cut is not None and tube else {}), **({"by_hand": True} if hand else {}),
                 **info, display=use, standard=std, adjusted=changed,
-                note="" if like or not tube else "no capture at this stage position, so it wasn't turned")
+                note="" if like or hand or cut is not None or not tube else "no capture at this stage position, so it wasn't turned")
 
 
-def process_all(paths, dest, positions, orientations, adjustments=None, progress=None, tube=True, display=None):
+def process_all(paths, dest, positions, orientations, adjustments=None, progress=None, tube=True, display=None, chosen=None):
     """Entries for all stacks. One that can't be read gets an entry with "error" and stops nothing."""
     out = []
     for i, p in enumerate(paths):
         n = name_of(p)
         say = progress and (lambda d, t, i=i, n=n: progress(i, n, d, t))
         try:
-            out.append(process(p, dest, positions, orientations, (adjustments or {}).get(f"SUM_{n}"), say, tube, display))
+            out.append(process(p, dest, positions, orientations, (adjustments or {}).get(f"SUM_{n}"), say, tube, display, (chosen or {}).get(n)))
         except Exception as e:
             out.append(dict(file=f"SUM_{n}", source=signature(p), error=f"{e}" or type(e).__name__))
     return out
@@ -223,21 +221,43 @@ def adjust(dest, file, ranges):
     return e
 
 
+def turn_by_hand(dest, file, rot, hand=True):
+    """Turn a finished stack to rot (degrees counterclockwise from how it was scanned), from its own sums, so
+    the slices needn't be added up again. Updates run_info.json."""
+    from .pipeline import _write_info
+    with open(os.path.join(dest, "run_info.json")) as fh:
+        info = json.load(fh)
+    e = next((z for z in info.get("zstacks") or [] if z["file"] == file and not z.get("error")), None)
+    if not e:
+        raise ValueError(f"{file} is not in this folder")
+    sums = {c: core.rotate(a, (rot - e["rotation_ccw_deg"]) % 360) for c, a in load_sums(dest, e).items()}
+    um = e["um_per_px"]
+    _write_sums(dest, file, sums, um)
+    _images(dest, file, sums, e["display"])
+    if e.pop("colonies", None):       # their outlines are drawn on the sum as it was turned: to be found again
+        for p in core.matching(os.path.join(dest, "colonies"), f"{file}.*"):
+            os.remove(p)
+    e.update(rotation_ccw_deg=rot, by_hand=hand, note="" if hand or e.get("like") or "cut" in e or rot else "no capture at this stage position, so it wasn't turned")
+    info.update(edited=datetime.now().isoformat(timespec="seconds"), edits=info.get("edits", 0) + 1)
+    _write_info(dest, info)
+    return e
+
+
 def missing(paths, info):
     """Stacks among the scans that the processed folder has no images of (or of another version)."""
     have = [z["source"] for z in (info or {}).get("zstacks") or []]
     return [name_of(p) for p in paths if signature(p) not in have]
 
 
-def add_to_folder(src, dest, adjustments=None, progress=None, ignore=()):
+def add_to_folder(src, dest, adjustments=None, progress=None, ignore=(), chosen=None):
     """Make the stacks of a folder whose captures are already processed, without touching those."""
     from .pipeline import _write_info, capture_positions, check_layout
     with open(os.path.join(dest, "run_info.json")) as fh:
         info = json.load(fh)
     layout = info["settings"].get("layout", "tube")
     info["zstacks"] = process_all(find(src, ignore), dest, capture_positions(src, ignore),
-                                  check_layout(src, layout, ignore)[0], adjustments, progress, layout == "tube",
-                                  info["settings"]["display"] if info.get("channels") == ["FITC"] else None)
+                                  check_layout(src, layout, ignore, chosen)[0], adjustments, progress, layout == "tube",
+                                  info["settings"]["display"] if info.get("channels") == ["FITC"] else None, chosen)
     info.update(edited=datetime.now().isoformat(timespec="seconds"), edits=info.get("edits", 0) + 1)
     _write_info(dest, info)
     from . import colonies

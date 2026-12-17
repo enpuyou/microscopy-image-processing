@@ -287,13 +287,14 @@ plt.rcParams.update({
 })
 
 
-def _roles(out_root):
-    """Corrections to how the folder names are read, made on step 1."""
+def _choices(out_root):
+    """(corrections to how the folder names are read, labels typed in for single folders), made on step 1."""
     try:
         with open(os.path.join(out_root, "cellpipe_settings.json")) as fh:
-            return json.load(fh).get("names") or {}
+            s = json.load(fh)
+        return s.get("names") or {}, s.get("labels") or {}
     except (OSError, ValueError, AttributeError):
-        return {}
+        return {}, {}
 
 
 def load(out_root, only=None):
@@ -303,7 +304,7 @@ def load(out_root, only=None):
     hide, hide_c, leave = set(CTX.get("hide") or []), set(CTX.get("hide_conditions") or []), CTX.get("leave_out") or {}
     CTX["left_out"] = []
     infos = sorted(core.matching(out_root, "*", "run_info.json"))
-    names = survey.read_names([os.path.basename(os.path.dirname(p)) for p in infos], _roles(out_root))[0]
+    names = survey.read_names([os.path.basename(os.path.dirname(p)) for p in infos], *_choices(out_root))[0]
     for ri in infos:
         d = os.path.dirname(ri)
         if only is not None and os.path.basename(d) not in only:
@@ -933,7 +934,7 @@ def render(out_root, p, only=None, fig_settings=None):
     """SVG, table and info for the plot, cached until the options, figure settings or the finished
     folders change."""
     key = (out_root, json.dumps(p, sort_keys=True), json.dumps(fig_settings or {}, sort_keys=True),
-           signature(out_root), json.dumps(_roles(out_root), sort_keys=True), tuple(sorted(only)) if only is not None else None)
+           signature(out_root), json.dumps(_choices(out_root), sort_keys=True), tuple(sorted(only)) if only is not None else None)
     if key not in _cache:
         with _lock, rc(p):
             fig, t, info = make(out_root, p, only, fig_settings=fig_settings)

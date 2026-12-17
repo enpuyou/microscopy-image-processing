@@ -87,6 +87,8 @@ def undo(root=ROOT):
 def run(args, root=ROOT):
     env = {**os.environ, "CELLPIPE_LAUNCHER": "1"}
     env.pop("VIRTUAL_ENV", None)
+    if not os.path.isdir(os.path.join(root, ".venv")):
+        print("Step 1 of 2: downloading the libraries the app needs, about 100 MB. Only this once.", flush=True)
     return subprocess.call([os.environ.get("UV") or "uv", "run", "app.py", *args], cwd=root, env=env)
 
 
