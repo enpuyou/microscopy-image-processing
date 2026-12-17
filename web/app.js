@@ -80,7 +80,7 @@ const state=(step,f)=>{
 // What changed in a folder since it was saved. Only the counts go into the plots
 const CHANGED={brightness:'brightness',stacks:'z-stack sums',colonies:'colonies in z-stacks'};
 const changedText=f=>{const c=f.changed||[],x=c.filter(k=>CHANGED[k]).map(k=>CHANGED[k]),a=[...(c.includes('counts')?['counts']:[]),...x];
-  return a.length?`Changed: ${a.join(', ')}${c.includes('counts')?'':'. Counts the same'}`:'Processed again. Counts the same'};
+  return a.length?`Changed: ${a.join(', ')}${c.includes('counts')?'':'. Counts the same'}`:'Same as saved'};
 const savedText=f=>f.status!=='done'?(f.saved==='saved'||f.saved==='outdated'?'<span class="st soft">Saved with earlier settings</span>':'<span class="st soft">–</span>'):
   {saved:`<span class="st">${icon('done')}Saved</span>${f.saved_at?`<small>${esc(day(f.saved_at))}</small>`:''}`,unsaved:`<span class="st live">${icon('live')}Changes not saved</span><small>${changedText(f)}</small>`,none:`<span class="st live">${icon('live')}Not saved yet</span>`,outdated:`<span class="st live">${icon('live')}Not saved yet</span>`}[f.saved];
 const statusText=f=>{
@@ -304,7 +304,7 @@ function folderSave(name,f,d){
     lede=`${w?`Just saved: ${wroteText(w)}. `:''}To change it, adjust on step 2 or 3, then save again.`;
   }else if(f.saved==='unsaved'){
     const counts=diffs.some(x=>x.numbers.length||x.change!=='changed'||x.use),same=Math.max(0,total-diffs.filter(x=>x.change!=='removed').length);
-    head=diffs.length?`${plural(diffs.length,'image')} changed since you saved on ${esc(day(f.saved_at))}.`:`Processed again. Nothing changed since you saved on ${esc(day(f.saved_at))}.`;
+    head=diffs.length?`${plural(diffs.length,'image')} changed since you saved on ${esc(day(f.saved_at))}.`:`Nothing changed since you saved on ${esc(day(f.saved_at))}.`;
     const nw=diffs.filter(x=>x.change!=='removed').length,gone=diffs.length-nw;
     lede=`Plots show the saved version until you save again. ${nw?`Saving updates only ${nw===1?'this image':`these ${nw} images`}${gone?` and removes ${plural(gone,'image')} left out`:''}; the other ${same} stay as saved.`:gone?`Saving removes ${plural(gone,'image')} left out; the others stay as saved.`:'Saving changes no image.'} ${counts?'<b class="live">The counts change, so the plots will too.</b>':'The counts stay the same.'}`;
   }else{

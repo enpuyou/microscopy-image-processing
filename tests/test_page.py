@@ -121,3 +121,21 @@ def test_the_files_of_a_saved_folder_are_shown_in_finder(app, page):
         assert exact == ["A3_P1/" + f for f in files]
         assert sorted(x["path"] for x in sent if not x.get("exact")) == ["A3_P1"] + [f"A3_P1/{d}" for d in ("colonies", "images", "particles", "raw_oriented") if any(f.startswith(d + "/") for f in files)]
         assert not [x for x in sent if ".cellpipe_work" in x["path"]]
+
+
+def test_undo_on_step_4_puts_the_image_back_and_says_so(app, page):
+    """An image adjusted after saving shows on step 4 with Undo; Undo puts it back, and the page then says that
+    nothing changed (not that the folder was processed again)."""
+    app.post("/api/adjust", folder="A3_P1", file="Captured 2", ranges={"FITC": [300, 2500], "TRITC": [1000, 3100]})
+    r = page("""
+        await go('files-A3_P1','[data-undo="Captured 2"]');
+        const was=$('#main h1').innerText;
+        await click('[data-undo="Captured 2"]');
+        await until('the image put back',async()=>(await api('/api/folder/A3_P1')).differences.length===0);
+        await until('the page drawn again',()=>!$('[data-undo]'));
+        const now=$('#main h1').innerText;
+        await go('files','[data-store]');
+        return {was,now,row:$('#main table tbody tr').innerText,trouble:trouble()}""")
+    assert r["trouble"] == [] and "1 image changed" in r["was"]
+    assert "Nothing changed since you saved" in r["now"] and "Processed again" not in r["now"] + r["row"]
+    assert app.get("/api/folder/A3_P1")["adjusted"] == 0
