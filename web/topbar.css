@@ -1,0 +1,21 @@
+/* The row of steps rolls up after a while, once the page is scrolled down, and leaves its progress lines at the top edge (topbar.js).
+   #track itself keeps its box and place: only what is drawn in it moves, so no content, scroll
+   position or keyboard focus can shift. Up: the sheet, the marker and the names go together, the
+   lines travel 10px and stay. The line of the open step is the thickest. */
+#track{--up:calc(var(--bar,91px) - 4px);--go:.3s cubic-bezier(.45,0,.2,1);background:none;border-color:transparent}
+#track:not(.away){--go:.22s cubic-bezier(.2,.7,.2,1)}
+#track::before{content:"";position:absolute;inset:0 0 -1px;z-index:-1;background:var(--bg);border-bottom:1px solid var(--line);transition:translate var(--go)}
+#track .stop>span{transition:translate var(--go),opacity .16s}
+#track #pos{transition:transform .22s cubic-bezier(.3,.7,.2,1),width .22s cubic-bezier(.3,.7,.2,1),opacity .15s,translate var(--go)}
+#track .stop>i{z-index:1;transform-origin:0 0;transition:translate var(--go),scale var(--go)}
+
+#track.away{pointer-events:none}   /* what is under it can be clicked; the top edge is found by position */
+#track.away::before,#track.away #pos,#track.away .stop>span{translate:0 calc(-1*var(--up))}
+#track.away .stop>span{opacity:0}
+#track.away .stop>i{translate:0 -10px;scale:1 .67}
+#track.away .stop[aria-current]>i{scale:1 1.34}
+
+/* The page itself jumped to its top (another step): the bar is simply there */
+#track.now::before,#track.now #pos,#track.now .stop>*{transition:none}
+/* style.css switches off transitions with *, which doesn't reach ::before */
+@media(prefers-reduced-motion:reduce){#track::before{transition:none}}

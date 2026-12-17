@@ -1,0 +1,225 @@
+"""Z-stack sums: every slice of a z-stack added up, per channel (Fiji: Z Project, Sum Slices).
+
+For each z-stack in a scan folder (found by its slices, not its name), in <dest>/:
+    images/SUM_<name>.png             green + red (or the one that was recorded)
+    images/SUM_<name>_composite.png   the same over brightfield
+    raw_oriented/SUM_<name>.tif       the turned sums, 32-bit, to measure or reopen in Fiji
+and one entry in run_info.json's "zstacks". Nothing is counted on them: cells at different depths
+overlap in a sum.
+
+A stack is turned like the capture taken at the same stage position.
+
+Single slices are shown straight from the scan file (slice_image); nothing is written for them.
+"""
+import io
+import json
+import math
+import os
+from datetime import datetime
+
+import nd2
+import numpy as np
+import tifffile
+from PIL import Image
+
+from . import core, survey
+
+# The range of the lab's hand-made SUM_ND Acquisition.png (A2_P1, 60 slices). A sum grows with the
+# number of slices, so the range is scaled to each stack's own number.
+SLICES = 60
+DISPLAY = {"FITC": [12982, 111962], "TRITC": [18921, 64569]}
+# Brightfield brightness differs a lot between sessions, so it is scaled by its own median. These
+# factors give the same grey as the hand-made SUM_ND Acquisition_composite.png.
+TD_RANGE = (-0.15339, 2.51494)
+ORDER = ("FITC", "TRITC", "TD")
+GEL = 1.34         # refractive index of a watery gel
+
+
+def find(folder, ignore=()):
+    """The .nd2 files in a folder with more than one slice."""
+    return sorted((p for p in core.matching(folder, "*.nd2")
+                   if name_of(p) not in ignore and survey.read(p)["kind"] == "stack"), key=core.natural_key)
+
+
+def name_of(path):
+    return os.path.splitext(os.path.basename(path))[0]
+
+
+def signature(path):
+    return [os.path.basename(path), os.path.getsize(path)]
+
+
+def add_slices(path, progress=None):
+    """({channel: 2D uint32 sum}, info). Reads one slice at a time: a stack can be over 1 GB."""
+    with nd2.ND2File(path) as f:
+        extra = {k: n for k, n in f.sizes.items() if k not in "ZCYX" and n > 1}
+        if extra:
+            raise ValueError("has more than slices and channels (" + ", ".join(f"{k} {n}" for k, n in extra.items()) + ")")
+        names = [c.channel.name for c in f.metadata.channels]
+        n = f.sizes["Z"]
+        total = None
+        for i in range(n):
+            a = np.asarray(f.read_frame(i))
+            a = a.reshape((len(names),) + a.shape[-2:]).astype(np.uint32)
+            total = a if total is None else total + a
+            if progress:
+                progress(i + 1, n)
+        pos = f.frame_metadata(0).channels[0].position.stagePositionUm
+        v = f.voxel_size()
+        info = dict(slices=n, step_um=round(v.z, 3), um_per_px=round(v.x, 4), x=pos.x, y=pos.y)
+    return dict(zip(names, total)), info
+
+
+def depth_factor(na, immersion):
+    """How much further the focus moves in the gel than the stage does. Light bends where it enters the
+    gel, unless the lens is in something as dense. The middle of the two usual answers, for rays near the
+    axis and for the outermost ones: 1.37 for a dry 10x lens (NA 0.45). 1 if the file doesn't say."""
+    if not na or not immersion or na >= min(immersion, GEL):
+        return 1.0
+    outer = math.tan(math.asin(na / immersion)) / math.tan(math.asin(na / GEL))
+    return round((GEL / immersion + outer) / 2, 3)
+
+
+def slice_image(path, i, rotation, ranges, over):
+    """One slice as a jpeg, turned like the sum. ranges: {channel: (black, full)}, over: on brightfield."""
+    with nd2.ND2File(path) as f:
+        names = [c.channel.name for c in f.metadata.channels]
+        a = np.array(f.read_frame(i))
+    ch = dict(zip(names, a.reshape((len(names),) + a.shape[-2:])))
+    ch = {c: core.rotate(ch[c], rotation) for c in ORDER if c in ch and (c in ranges or c == "TD" and over)}
+    plain, composite = render(ch, ranges)
+    b = io.BytesIO()
+    Image.fromarray(plain if composite is None else composite).save(b, "JPEG", quality=93, subsampling=0)
+    return b.getvalue()
+
+
+def turn(x, y, positions, orientations):
+    """(rotation, matching capture) from the capture at the same stage position, or (0, None)."""
+    positions = {n: p for n, p in positions.items() if n in orientations}
+    if not positions:
+        return 0, None
+    d, n = min((math.hypot(x - px, y - py), n) for n, (px, py) in positions.items())
+    return (orientations[n]["rot"], n) if d < core.RETAKE_UM else (0, None)
+
+
+def standard(slices, channels=("FITC", "TRITC"), display=None):
+    """The standard display range for a stack with this many slices. display: the experiment's own
+    range for single images, for scans without red; they have no hand-made image to match. A cell is
+    in only some of the slices, so its sum per slice is lower: 1/6 and 1/4 of the range show
+    JZ2_019's stacks (235 slices) well, from day 0 to day 6."""
+    if display:
+        return {c: [round(display[c][0] * slices / 6), round(display[c][1] * slices / 4)] for c in channels if c in display}
+    return {c: [round(v * slices / SLICES) for v in DISPLAY[c]] for c in channels if c in DISPLAY}
+
+
+def to8(a, lo, hi):
+    return np.clip(np.rint((a.astype(float) - lo) / (hi - lo) * 255), 0, 255)
+
+
+def brightfield(a):
+    med = float(np.median(a)) or 1.0
+    return to8(a, TD_RANGE[0] * med, TD_RANGE[1] * med)
+
+
+def render(sums, ranges):
+    """(green + red, the same over brightfield) as RGB images. The second is None without brightfield."""
+    shape = next(iter(sums.values())).shape
+    g, r = (to8(sums[c], *ranges[c]) if c in sums else np.zeros(shape) for c in ("FITC", "TRITC"))
+    plain = np.dstack([r, g, np.zeros(shape)])
+    over = None
+    if "TD" in sums:
+        over = np.clip(plain + brightfield(sums["TD"])[..., None], 0, 255).astype(np.uint8)
+    return plain.astype(np.uint8), over
+
+
+def _replace(path, write):
+    """Write next to the file, then swap it in: the old one may be hard-linked into the saved results."""
+    tmp = f"{path}.tmp{os.path.splitext(path)[1]}"
+    write(tmp)
+    os.replace(tmp, path)
+
+
+def _images(dest, stem, sums, ranges):
+    img = os.path.join(dest, "images")
+    for im, end in zip(render(sums, ranges), ("", "_composite")):
+        if im is not None:
+            _replace(os.path.join(img, f"{stem}{end}.png"), Image.fromarray(im).save)
+
+
+def process(path, dest, positions, orientations, ranges=None, progress=None, tube=True, display=None):
+    """Make one stack's files. Returns its entry for run_info.json."""
+    name = name_of(path)
+    sums, info = add_slices(path, progress)
+    sums = {c: sums[c] for c in ORDER if c in sums}
+    if not set(sums) & set(DISPLAY):
+        raise ValueError("has no green (FITC) or red (TRITC) channel")
+    rot, like = turn(info.pop("x"), info.pop("y"), positions, orientations)
+    sums = {c: core.rotate(a, rot) for c, a in sums.items()}
+    std = standard(info["slices"], [c for c in sums if c in DISPLAY], display)
+    use = {c: list((ranges or {}).get(c, std[c])) for c in std}
+    _images(dest, f"SUM_{name}", sums, use)
+    um = info["um_per_px"]
+    _replace(os.path.join(dest, "raw_oriented", f"SUM_{name}.tif"), lambda p: tifffile.imwrite(
+        p, np.stack(list(sums.values())).astype(np.float32), imagej=True, resolution=(1 / um, 1 / um),
+        metadata={"axes": "CYX", "unit": "um"}))
+    return dict(file=f"SUM_{name}", source=signature(path), channels=list(sums), rotation_ccw_deg=rot, like=like,
+                **info, display=use, standard=std, adjusted=use != std,
+                note="" if like or not tube else "no capture at this stage position, so it wasn't turned")
+
+
+def process_all(paths, dest, positions, orientations, adjustments=None, progress=None, tube=True, display=None):
+    """Entries for all stacks. One that can't be read gets an entry with "error" and stops nothing."""
+    out = []
+    for i, p in enumerate(paths):
+        n = name_of(p)
+        say = progress and (lambda d, t, i=i, n=n: progress(i, n, d, t))
+        try:
+            out.append(process(p, dest, positions, orientations, (adjustments or {}).get(f"SUM_{n}"), say, tube, display))
+        except Exception as e:
+            out.append(dict(file=f"SUM_{n}", source=signature(p), error=f"{e}" or type(e).__name__))
+    return out
+
+
+def load_sums(dest, entry):
+    a = tifffile.imread(os.path.join(dest, "raw_oriented", entry["file"] + ".tif"))
+    return dict(zip(entry["channels"], a.reshape((len(entry["channels"]),) + a.shape[-2:])))
+
+
+def adjust(dest, file, ranges):
+    """Redraw one stack with other display ranges (None = standard). Updates run_info.json."""
+    from .pipeline import _write_info
+    with open(os.path.join(dest, "run_info.json")) as fh:
+        info = json.load(fh)
+    e = next((z for z in info.get("zstacks") or [] if z["file"] == file and not z.get("error")), None)
+    if not e:
+        raise ValueError(f"{file} is not in this folder")
+    use = {c: list((ranges or {}).get(c, e["standard"][c])) for c in e["standard"]}
+    _images(dest, file, load_sums(dest, e), use)
+    e.update(display=use, adjusted=use != e["standard"])
+    info.update(edited=datetime.now().isoformat(timespec="seconds"), edits=info.get("edits", 0) + 1)
+    _write_info(dest, info)
+    return e
+
+
+def missing(paths, info):
+    """Stacks among the scans that the processed folder has no images of (or of another version)."""
+    have = [z["source"] for z in (info or {}).get("zstacks") or []]
+    return [name_of(p) for p in paths if signature(p) not in have]
+
+
+def add_to_folder(src, dest, adjustments=None, progress=None, ignore=()):
+    """Make the stacks of a folder whose captures are already processed, without touching those."""
+    from .pipeline import _write_info, capture_positions, check_layout
+    with open(os.path.join(dest, "run_info.json")) as fh:
+        info = json.load(fh)
+    layout = info["settings"].get("layout", "tube")
+    info["zstacks"] = process_all(find(src, ignore), dest, capture_positions(src, ignore),
+                                  check_layout(src, layout, ignore)[0], adjustments, progress, layout == "tube",
+                                  info["settings"]["display"] if info.get("channels") == ["FITC"] else None)
+    info.update(edited=datetime.now().isoformat(timespec="seconds"), edits=info.get("edits", 0) + 1)
+    _write_info(dest, info)
+    from . import colonies
+    again = colonies.chosen(adjustments)
+    if again:
+        colonies.add_to_folder(src, dest, again, progress and (lambda n, d, t: progress(0, n, d, t)))
+    return info["zstacks"]

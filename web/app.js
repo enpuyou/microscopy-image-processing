@@ -4,271 +4,352 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const plural=(n,w,ws)=>`${n} ${n===1?w:ws||w+'s'}`;
 let quiet;const say=(t,ms=2600)=>{clearTimeout(quiet);$('#say').textContent=t;if(ms)quiet=setTimeout(()=>{$('#say').textContent=''},ms)};
 const enc=p=>p.split('/').map(encodeURIComponent).join('/');
-const api=async(u,body)=>{const r=await fetch(u,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const j=await r.json().catch(()=>({error:'No answer from the app. Is it still running?'}));if(!r.ok)throw Object.assign(new Error(j.error||r.statusText),{status:r.status,data:j});return j};
+// The address of a page of a folder (and one of its files); names can have any character
+const to=(step,name,file)=>`${step}-${encodeURIComponent(name)}${file?'/'+encodeURIComponent(file):''}`;
+let exp_='';   // the experiment this page shows: sent along, so an old window can't change another one
+const api=async(u,body)=>{const r=await fetch(u,body===undefined?{headers:mine(u)}:{method:'POST',headers:{'Content-Type':'application/json',...mine(u)},body:JSON.stringify(body)});const j=await r.json().catch(()=>({error:'No answer from the app. Is it still running?'}));if(j?.moved&&!r.ok)moved();if(!r.ok)throw Object.assign(new Error(j.error||r.statusText),{status:r.status,data:j});return j};
+const mine=u=>exp_&&!/^\/api\/(state|config|update|here|recent|dirs|pick)/.test(u)?{'X-Experiment':exp_}:{};
+let movedAt=0;const moved=()=>{if(Date.now()-movedAt<3000)return;movedAt=Date.now();setTimeout(async()=>{await refresh();location.hash='folders';say(`${base(S.config.input||S.config.output)} was opened in another window, so this page shows it now`,8000)})};
+// Help. A word that needs explaining carries the explanation itself (dotted line: point at it, Tab to it or
+// tap it). A control that has a key names it in its tip. All keys together: the keyboard button, or ?
+const term=(word,text,cls='')=>`<span class="dfn${cls?' '+cls:''}" tabindex="0" role="button" data-tip="${esc(text)}" aria-description="${esc(text)}">${word}</span>`;
+const kbd=k=>k.split(' ').map(x=>`<kbd>${esc(x)}</kbd>`).join(' ');
 const day=t=>t?new Date(t).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'';
 
-const ICON={done:'<circle cx="8" cy="8" r="7" fill="currentColor"/><path d="M4.8 8.2l2.2 2.2 4.2-4.6" fill="none" stroke="var(--bg)" stroke-width="1.6"/>',live:'<circle cx="8" cy="8" r="6.2" fill="none" stroke="var(--live)" stroke-width="1.6"/><path d="M8 4.4a3.6 3.6 0 0 1 0 7.2z" fill="var(--live)"/>',fix:'<circle cx="8" cy="8" r="7" fill="var(--bad)"/><path d="M8 4.2v4.6M8 10.6v1.4" stroke="var(--bg)" stroke-width="1.7"/>',ahead:'<circle cx="8" cy="8" r="6.2" fill="none" stroke="var(--edge)" stroke-width="1.6"/>'};
+const ICON={done:'<circle cx="8" cy="8" r="7" fill="currentColor"/><path d="M4.8 8.2l2.2 2.2 4.2-4.6" fill="none" stroke="var(--bg)" stroke-width="1.6"/>',live:'<circle cx="8" cy="8" r="6.2" fill="none" stroke="var(--live)" stroke-width="1.6"/><path d="M8 4.4a3.6 3.6 0 0 1 0 7.2z" fill="var(--live)"/>',fix:'<circle cx="8" cy="8" r="7" fill="var(--bad)"/><path d="M8 4.2v4.6M8 10.6v1.4" stroke="var(--bg)" stroke-width="1.7"/>',odd:'<path d="M8 1.2 14.8 8 8 14.8 1.2 8z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M8 4.9v3.6M8 10v1.3" stroke="currentColor" stroke-width="1.5"/>',ahead:'<circle cx="8" cy="8" r="6.2" fill="none" stroke="var(--edge)" stroke-width="1.6"/>'};
+const SPIN='<i class="spin" aria-hidden="true"></i>';
 const icon=k=>`<svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">${ICON[k]}</svg>`;
-const arrow=(id,href,back,t)=>href?`<a class="icon" id="${id}" href="#${esc(href)}" aria-label="${esc(t)}" data-tip="${esc(t)} (${back?'left':'right'} arrow key)"><svg width="16" height="16" viewBox="0 0 16 16"><path d="${back?'M10 3L5 8l5 5':'M6 3l5 5-5 5'}" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></a>`:'<span class="icon"></span>';
+const arrow=(id,href,back,t)=>href?`<a class="icon" id="${id}" href="#${esc(href)}" aria-label="${esc(t)}" data-tip="${esc(t)}" data-key="${back?'←':'→'}"><svg width="16" height="16" viewBox="0 0 16 16"><path d="${back?'M10 3L5 8l5 5':'M6 3l5 5-5 5'}" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></a>`:'<span class="icon"></span>';
 
 // The steps. Each folder is one mark in each step: done (ink), to look at (blue), problem (orange), not yet (grey)
 const STEPS=[
-  {id:'folders',n:1,name:'Choose folders'},
-  {id:'positions',n:2,name:'Check positions'},
-  {id:'images',n:3,name:'Check images and counts'},
-  {id:'files',n:4,name:'Output files'},
-  {id:'plots',n:5,name:'Plots'}];
-let P={kind:'compare',measures:'area',unit:'sample',split:false,style:'dots',bands:8,units:'um',by:'condition',folder:'',fixed:true,sunits:'px',ymode:'zero',ymin:'',ymax:'',w:'',h:'',font:'',legend:''},plotRes=null,plotKey='',
+  {id:'folders',n:1,short:'Folders',name:'Choose folders'},
+  {id:'positions',n:2,short:'Positions',name:'Check positions'},
+  {id:'images',n:3,short:'Images',name:'Check images and counts'},
+  {id:'files',n:4,short:'Save',name:'Output files'},
+  {id:'plots',n:5,short:'Plots',name:'Plots'}];
+let P={kind:'compare',measures:'area',unit:'sample',split:false,style:'dots',dstyle:'lines',value:'mean',pvalues:true,bands:8,units:'um',by:'condition',folder:'',fixed:true,gfixed:false,sunits:'px'},plotRes=null,plotKey='',
   oldRes=null;  // the plot before this one: shown faded while the new one is drawn, so the page keeps its height and place
 try{Object.assign(P,JSON.parse(localStorage.getItem('plot2')||'{}'))}catch(e){}
+// Axes, legend, size and text belong to one kind of plot (what is measured, how it is drawn) of one experiment
+const AX0={ymode:'zero',ymin:'',ymax:'',w:'',h:'',font:'',legend:''};let AX={};
+try{AX=JSON.parse(localStorage.getItem('plotaxes')||'{}')}catch(e){}
+const axKey=kind=>S.experiment+' '+({days:['measures','dstyle'],compare:['measures','split','style'],profile:['units'],scatter:['by','sunits']}[kind]).map(k=>String(P[k])).concat(kind).join(' ');
+const axes=kind=>({...AX0,...AX[axKey(kind)]});
+function setAxes(kind,v){const k=axKey(kind),a={...AX[k],...v};delete AX[k];for(const x of Object.keys(a))if(a[x]===AX0[x])delete a[x];if(Object.keys(a).length)AX[k]=a;
+  const ks=Object.keys(AX);if(ks.length>400)delete AX[ks[0]];try{localStorage.setItem('plotaxes',JSON.stringify(AX))}catch(e){}}
 // Plots are kept once drawn (per options and per set of finished folders), and the other tabs are fetched in the background.
 const plotCache={};
+const hasDays=()=>new Set(F.filter(f=>f.plots&&f.day).map(f=>f.day)).size>1;   // the plot over days needs two
 function plotOpts(kind){
-  const o={kind};({compare:['measures','unit','split','style'],profile:['bands','unit','units'],scatter:['by','fixed','folder']})[kind].forEach(k=>o[k]=P[k]);if(kind==='scatter')o.units=P.sunits;if(o.by!=='capture')delete o.folder;
-  if(kind==='scatter'&&P.by==='capture'&&!o.folder)o.folder=P.folder=(F.find(f=>f.saved==='saved')||{}).name;
-  if(kind!=='scatter'&&P.ymode&&P.ymode!=='zero'){o.ymode=P.ymode;if(P.ymode==='fixed'){o.ymin=+P.ymin||0;o.ymax=+P.ymax||0}}
-  ['w','h','font'].forEach(k=>{if(P[k]!==''&&P[k]!=null&&+P[k]>0)o[k]=+P[k]});
-  if(P.legend==='side'&&(kind!=='compare'||P.style==='paired')||P.legend==='top'&&kind==='profile')o.legend=P.legend;
+  if(spots()&&kind==='profile'||kind==='days'&&!hasDays())kind=P.kind='compare';if(green()&&P.style==='paired')P.style='bars';
+  const o={kind};({days:['measures','dstyle','value','pvalues'],compare:['measures','unit','split','style'],profile:['bands','unit','units'],scatter:['by','fixed','folder']})[kind].forEach(k=>o[k]=P[k]);if(kind==='scatter')o.units=P.sunits;if(kind==='scatter'&&green())o.fixed=P.gfixed;if(o.by!=='capture')delete o.folder;
+  if(kind==='scatter'&&P.by==='capture'&&!o.folder)o.folder=P.folder=(F.find(f=>f.plots)||{}).name;
+  const a=axes(kind);if(kind!=='scatter'&&a.ymode!=='zero'){if(a.ymode!=='fixed')o.ymode=a.ymode;else if(+a.ymin||+a.ymax){o.ymode='fixed';o.ymin=+a.ymin||0;if(+a.ymax)o.ymax=+a.ymax}}
+  ['w','h','font'].forEach(k=>{if(a[k]!==''&&a[k]!=null&&+a[k]>0)o[k]=+a[k]});
+  if(a.legend&&(kind!=='compare'||P.style==='paired'))o.legend=a.legend;
   return o}
 // Which plots have a legend, and where it can go ('' is the plot's standard place).
-const legendPlaces=()=>P.kind==='profile'?[['','Inside'],['top','On top'],['side','On the side']]:P.kind==='scatter'||P.style==='paired'?[[P.legend==='top'?'top':'','On top'],['side','On the side']]:null;
-const plotKeyOf=o=>JSON.stringify(o)+JSON.stringify(S.figure||{})+F.map(f=>f.saved+f.version).join();
+const legendPlaces=()=>P.kind==='profile'?[['','Inside'],['top','On top'],['side','On the side']]:P.kind==='scatter'||P.kind==='days'||P.style==='paired'?[['top','On top'],['side','On the side']]:null;
+const legendNow=()=>axes(P.kind).legend||plotRes?.legend||(P.kind==='profile'?'':'top');
+const plotKeyOf=o=>JSON.stringify(o)+JSON.stringify(S.figure||{})+JSON.stringify(S.settings.names||{})+F.map(f=>f.saved+f.version).join();
 function fetchPlot(o){const key=plotKeyOf(o);
   return plotCache[key]||=api('/api/plot?p='+encodeURIComponent(JSON.stringify(o))).then(r=>(r.opts=o,r),e=>{delete plotCache[key];return {error:e.message}})}
 async function plot(){
   const o=plotOpts(P.kind),key=plotKeyOf(o);if(key===plotKey)return;plotKey=key;
   const p=fetchPlot(o);let r=null;p.then(x=>r=x);await null;if(!r){if(plotRes&&!plotRes.error)oldRes={...plotRes,out:S.config.output};plotRes=null;draw()}
   r=await p;if(key!==plotKey)return;plotRes=r;if(route()[0]==='plots')draw();
-  ['compare','profile','scatter'].filter(k=>k!==P.kind).forEach(k=>fetchPlot(plotOpts(k)))}
-let S=null,F=[],D={},job={},sel=new Set(),layer='outlines',zoom=false,lastDone='';
+  ['compare','days','profile','scatter'].filter(k=>k!==P.kind&&!(k==='profile'&&spots())&&!(k==='days'&&!hasDays())).forEach(k=>fetchPlot(plotOpts(k)))}
+let S=null,O=null,R=null,F=[],D={},job={},sel=new Set(),layer='outlines',zoom=false,lastDone='';
 const row=n=>F.find(f=>f.name===n);
 const state=(step,f)=>{
   if(!f)return 'ahead';
   const running=job.current===f.name||(job.queue||[]).includes(f.name),err=job.errors?.[f.name];
-  if(step==='folders')return f.layout_warnings.length?'fix':'done';
+  if(step==='folders')return f.layout_warnings.length||err||f.status==='outdated'&&!running?'fix':needRange()?'live':'done';
   if(step==='positions')return f.checks.positions?'done':f.layout_warnings.length?'fix':'live';
-  if(step==='plots')return f.saved==='saved'?'done':'ahead';
-  if(step==='files')return running?'ahead':err?'fix':f.status==='new'?'ahead':f.status==='outdated'?'fix':f.saved==='saved'?'done':'live';
-  if(f.status==='new')return 'ahead';
+  if(step==='plots')return f.plots?'done':'ahead';
+  if(step==='files')return running?'ahead':err?'fix':f.status==='new'?'ahead':f.status==='outdated'?'ahead':f.saved==='saved'?'done':'live';
+  if(f.status==='new'||f.status==='outdated')return 'ahead';
   if(f.checks[step])return 'done';
   return f.qc?'fix':'live';
 };
+// What changed in a folder since it was saved. Only the counts go into the plots
+const CHANGED={brightness:'brightness',stacks:'z-stack sums',colonies:'colonies in z-stacks'};
+const changedText=f=>{const c=f.changed||[],x=c.filter(k=>CHANGED[k]).map(k=>CHANGED[k]),a=[...(c.includes('counts')?['counts']:[]),...x];
+  return a.length?`New: ${a.join(', ')}${c.includes('counts')?'':'. Same counts'}`:'Processed again, same counts'};
 const savedText=f=>f.status!=='done'?(f.saved==='saved'||f.saved==='outdated'?'<span class="st soft">Saved earlier, process again</span>':'<span class="st soft">–</span>'):
-  {saved:`<span class="st">${icon('done')}Saved</span>${f.saved_at?`<small>${esc(day(f.saved_at))}</small>`:''}`,unsaved:`<span class="st live">${icon('live')}Changes not saved</span>`,none:`<span class="st live">${icon('live')}Not saved yet</span>`,outdated:`<span class="st live">${icon('live')}Not saved yet</span>`}[f.saved];
+  {saved:`<span class="st">${icon('done')}Saved</span>${f.saved_at?`<small>${esc(day(f.saved_at))}</small>`:''}`,unsaved:`<span class="st live">${icon('live')}Changes not saved</span><small>${changedText(f)}</small>`,none:`<span class="st live">${icon('live')}Not saved yet</span>`,outdated:`<span class="st live">${icon('live')}Not saved yet</span>`}[f.saved];
 const statusText=f=>{
-  if(job.current===f.name)return `<span class="st live">${icon('live')}Processing ${job.steps?`${job.step} of ${job.steps}`:''}</span>`;
+  if(job.current===f.name)return `<span class="st live">${SPIN}Processing ${job.steps?`${job.step} of ${job.steps}`:''}</span>`;
   if((job.queue||[]).includes(f.name))return `<span class="st soft">${icon('ahead')}Waiting</span>`;
   if(job.errors?.[f.name])return `<span class="st warn" data-tip="${esc(job.errors[f.name])}">${icon('fix')}Failed</span>`;
-  return {done:`<span class="st">${icon('done')}Done</span><small>${esc(day(f.finished))}</small>`,outdated:`<span class="st warn">${icon('fix')}Settings, files or method changed</span><small>Process again to update</small>`,new:`<span class="st soft">${icon('ahead')}Not processed</span>`}[f.status];
+  return {done:`<span class="st">${icon('done')}Done</span><small>${esc(day(f.finished))}</small>`,outdated:`<span class="st warn">${icon('fix')}${whyOld([f]).split(' changed since')[0]} changed</span><small>Process again to update</small>`,new:`<span class="st soft">${icon('ahead')}Not processed</span>`}[f.status];
 };
 
+// Flagged images are for looking at and may be fine; the rest has to be done again or corrected.
+const badWord=id=>id==='images'?'flagged':id==='folders'&&F.every(f=>!f.layout_warnings.length&&!job.errors?.[f.name])?'to process again':'to fix';
+const old=()=>F.filter(f=>f.status==='outdated'),againBtn=a=>RO()?'':`<button class="btn" data-again="${esc(JSON.stringify(a.map(f=>f.name)))}">Process ${a.length===1?esc(a[0].name):plural(a.length,'folder')} again</button>`;
+const WHY={files:'the scan files',counting:'what counts',brightness:'the brightness',smallest:'the smallest colony',engine:'the engine',layout:'the layout',method:'the app'};
+// What changed since these folders were processed, and how they were counted if that is different now
+const whyOld=a=>{const w=uniq(a.flatMap(f=>f.why||[])).map(k=>WHY[k]||k),t=w.length?cap(w.join(', ').replace(/, ([^,]*)$/,' and $1')):'The settings, files or method',c=uniq(a.filter(f=>f.why?.includes('counting')).map(f=>f.counted)).filter(Boolean);
+  return `${t} changed since ${a.length===1?esc(a[0].name)+' was':`${a.length} folders were`} processed.${c.length===1?` Counted then: ${esc(c[0][0].toLowerCase()===c[0][0]||c[0].startsWith('Fiji')?c[0]:c[0][0].toLowerCase()+c[0].slice(1))}.`:''}`};
+const oldNote=f=>f.status!=='outdated'||job.current===f.name||(job.queue||[]).includes(f.name)?'':`<div class="pnote"><p><b>These are the earlier results.</b> ${whyOld([f])}</p>${againBtn([f])}</div>`;
 function track(){
   const h=location.hash.slice(1).split('-')[0]||'folders';
-  $('#track').innerHTML=`<div class="wrap"><div class="rail"><i id="pos"></i>${STEPS.map(s=>{
+  show($('#track'),`<div class="wrap"><div class="rail"><i id="pos"></i>${STEPS.map(s=>{
     const k=F.map(f=>state(s.id,f)),todo=k.filter(x=>x==='live').length,bad=k.filter(x=>x==='fix').length;
-    return `<a class="stop" data-s="${s.id}" href="#${s.id}" ${s.id===h?'aria-current="page"':''}><i>${['done','fix','live','ahead'].map(x=>{const c=k.filter(y=>y===x).length;return c?`<u class="${x}" style="flex:${c}"></u>`:''}).join('')||'<u class="ahead"></u>'}</i><span class="no">${s.n}${bad?`<em class="warn">${bad} to fix</em>`:todo?`<em>${todo} to look at</em>`:''}</span><span class="nm">${s.name}</span></a>`}).join('')}</div></div>`;
+    return `<a class="stop" data-s="${s.id}" href="#${s.id}" ${s.id===h?'aria-current="page"':''}><i>${['done','fix','live','ahead'].map(x=>{const c=k.filter(y=>y===x).length;return c?`<u class="${x}" style="flex:${c}"></u>`:''}).join('')||'<u class="ahead"></u>'}</i><span class="no">${s.n}${bad?`<em class="warn" title="${bad} ${badWord(s.id)}">${bad}<s> ${badWord(s.id)}</s></em>`:todo?`${s.id==='folders'?'<em title="Choose the brightness range"><s>range to choose</s><b aria-hidden="true">!</b></em>':`<em title="${todo} to look at">${todo}<s> to look at</s></em>`}`:''}</span><span class="nm"><s>${s.name}</s><s class="short">${s.short}</s></span></a>`}).join('')}</div></div>`);
   requestAnimationFrame(point);
 }
 function point(){const on=$('.stop[aria-current]'),p=$('#pos');if(!p)return;if(!on){p.style.opacity=0;return}const r=on.getBoundingClientRect(),q=p.parentNode.getBoundingClientRect();if(p.style.opacity!=='1')p.style.transition='none';p.style.width=r.width+'px';p.style.transform=`translateX(${r.left-q.left}px)`;p.offsetWidth;p.style.transition='';p.style.opacity=1}
 
 // ---------- images
-const thumb=(f,file,kind)=>{const r=row(f);return r&&r.status==='done'?`/rev/${enc(f)}/images/thumbs/${enc(file+(kind==='td'?'_TD':kind==='outlines'?'_outlines':''))}.jpg?v=${encodeURIComponent(r.version||'')}`:`/api/preview?folder=${encodeURIComponent(f)}&file=${encodeURIComponent(file)}&kind=${kind}`};
-const LAYERS={outlines:['Outlines','_outlines'],comp:['Composite',''],C1:['Green (all stained)','_C1'],C2:['Red (dead)','_C2'],TD:['Brightfield','_TD'],orig:['As scanned','']};
+const thumb=(f,file,kind)=>{const r=row(f);return r&&r.status==='done'?`/rev/${enc(f)}/images/thumbs/${enc(file+(kind==='td'?'_TD':kind==='outlines'?'_outlines':''))}.jpg?v=${encodeURIComponent(r.version||'')}`:`/api/preview?folder=${encodeURIComponent(f)}&file=${encodeURIComponent(file)}&kind=${kind}&v=${S.settings.display.FITC}-${S.settings.display.TRITC}`};
+// Scans without a red channel: stained area and colonies, no live and dead, one brightness range for all images
+const green=()=>S?.red===false,fixedCut=()=>S.settings.threshold==='fixed',   // what counts: from a level the user set, or Fiji's method
+  cutAt=([lo,hi],p)=>Math.max(0,Math.round((lo+p/100*(hi-lo))*10)/10);
+const LAYERS={outlines:['Outlines','_outlines'],counted:['Counted',''],comp:['Composite',''],C1:['Green (all stained)','_C1'],C2:['Red (dead)','_C2'],TD:['Brightfield','_TD'],orig:['As scanned',''],zcomp:['Sum + brightfield','_composite'],zsum:['Sum',''],slover:['Slices + brightfield',''],slice:['Slices','']};
+const layerSrc=(name,file,f)=>layer==='counted'?`/api/counted?folder=${encodeURIComponent(name)}&file=${encodeURIComponent(file)}&v=${encodeURIComponent(f.version||'')}`:`/rev/${enc(name)}/images/${enc(file+LAYERS[layer][1])}.png?v=${encodeURIComponent(f.version||'')}`;
 // Image viewer. Two-finger scroll (or pinch) over the image zooms at the cursor, drag moves,
 // a click opens a large view. The zoom is kept per page, so the next capture shows the same spot.
 let Z={s:1,x:0,y:0},big=false,V;   // scale, and offset as a fraction of the image width
-function viewer(name,f,cur,keys,note){
+function viewer(name,f,cur,keys,note,off=[],depth=''){
   if(!keys.includes(layer))layer=keys[0];
-  const src=`/rev/${enc(name)}/images/${enc(cur.file+LAYERS[layer][1])}.png?v=${encodeURIComponent(f.version||'')}`;
-  return {bar:`<nav class="seg vbar" aria-label="Layer">${keys.map((k,i)=>`<button data-layer="${k}" aria-pressed="${k===layer}" data-tip="Key ${i+1}">${LAYERS[k][0]}</button>`).join('')}<span class="small soft zinfo">${Z.s>1.01?`${Z.s.toFixed(1)}× <button class="text" data-zreset>Reset</button>`:''}</span></nav>`,
-    img:`<div class="view" id="view"><img src="${src}" alt="${esc(cur.file)}, ${LAYERS[layer][0]}" draggable="false" data-rot="${layer==='orig'?cur.rotation_ccw_deg||0:0}"></div>`,
-    note:`${note?`<p class="small soft vnote">${note.trim()}</p>`:''}<p class="small soft vnote"><kbd>↑</kbd> <kbd>↓</kbd> captures, <kbd>1</kbd>–<kbd>${keys.length}</kbd> layers. Scroll to zoom, drag to move, <kbd>0</kbd> resets. Click or <kbd>Space</kbd> for a large view.</p>`,
-    big:big?`<div class="big-view" id="bigwrap"><div class="big-top"><b>${esc(cur.file)}</b><span class="soft"> ${LAYERS[layer][0]}${Z.s>1.01?`, ${Z.s.toFixed(1)}×`:''}</span><span class="soft small" style="margin-left:auto">Scroll to zoom, drag to move, <kbd>↑</kbd> <kbd>↓</kbd> captures, <kbd>1</kbd>–<kbd>6</kbd> layers, click or <kbd>Esc</kbd> to close</span></div><div class="view" id="bigview"><img src="${src}" alt="" draggable="false" data-rot="${layer==='orig'?cur.rotation_ccw_deg||0:0}"></div></div>`:''};
+  const src=onSlices()?sliceSrc(name,cur):layerSrc(name,cur.file,f);
+  return {bar:`<nav class="seg vbar" aria-label="Layer">${keys.map((k,i)=>`<button data-layer="${k}" aria-pressed="${k===layer}" data-tip="Key" data-key="${i+1}">${LAYERS[k][0]}</button>`).join('')}${off.map(k=>`<button class="noscan" aria-disabled="true" data-tip="Slices are read from the scans. ${RO()?'Connect them and reload.':'This z-stack has changed or is gone.'}">${LAYERS[k][0]}</button>`).join('')}</nav>`,
+    img:`<div class="view" id="view"><img src="${src}" alt="${esc(cur.file)}, ${LAYERS[layer][0]}" draggable="false" decoding="sync" data-rot="${layer==='orig'?cur.rotation_ccw_deg||0:0}">${colSvg(name,cur)}</div>`,
+    note:`<div class="vnotes">${depth||''}${note?`<p class="small soft vnote">${note.trim()}</p>`:''}<span class="small soft zinfo">${zoomed()}</span><button class="icon" data-large aria-label="Large view" data-tip="Large view" data-key="Space"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9" fill="none" stroke="currentColor" stroke-width="1.4"/></svg></button></div>`,
+    big:big?`<div class="big-view" id="bigwrap"><div class="big-top"><b>${esc(cur.file)}</b><span class="soft"> ${LAYERS[layer][0]}${Z.s>1.01?`, ${Z.s.toFixed(1)}×`:''}</span>${depth}<span class="small soft keyl">${keysOn?keyList(true):''}</span><button class="text" data-large>Close</button><kbd class="kh">Esc</kbd></div><div class="view" id="bigview"><img src="${src}" alt="" draggable="false" decoding="sync" data-rot="${layer==='orig'?cur.rotation_ccw_deg||0:0}">${colSvg(name,cur)}</div></div>`:''};
 }
-function applyZoom(){document.querySelectorAll('#view,#bigview').forEach(v=>{const w=v.clientWidth;v.querySelectorAll('img,canvas').forEach(im=>{im.style.transform=`translate(${Z.x*w}px,${Z.y*w}px) scale(${Z.s})`+(+im.dataset.rot?` translate(50%,50%) rotate(${im.dataset.rot}deg) translate(-50%,-50%)`:'')});v.classList.toggle('zoomed',Z.s>1.01)});const i=$('.zinfo');if(i)i.innerHTML=Z.s>1.01?`${Z.s.toFixed(1)}× <button class="text" data-zreset>Reset</button>`:''}
+const zoomed=()=>Z.s>1.01?`${Z.s.toFixed(1)}× <button class="text" data-zreset data-tip="Whole image" data-key="0">Reset</button>`:'';
+const ZOOMS='#view,#bigview,.exone .view',zoomOn=()=>$('#bigview')||$('#view')||$('.exone .view');   // step 1 shows two, which move together
+function applyZoom(){document.querySelectorAll(ZOOMS).forEach(v=>{const w=v.clientWidth;v.style.setProperty('--z',Z.s);v.querySelectorAll('img,canvas,svg.cols').forEach(im=>{im.style.transform=`translate(${Z.x*w}px,${Z.y*w}px) scale(${Z.s})`+(+im.dataset.rot?` translate(50%,50%) rotate(${im.dataset.rot}deg) translate(-50%,-50%)`:'')});v.classList.toggle('zoomed',Z.s>1.01)});const i=$('.zinfo');if(i)i.innerHTML=zoomed()||i.dataset.hint||''}
 function clampZ(){Z.s=Math.min(16,Math.max(1,Z.s));Z.x=Math.min(0,Math.max(1-Z.s,Z.x));Z.y=Math.min(0,Math.max(1-Z.s,Z.y))}
 function zoomAt(v,f,cx,cy){const r=v.getBoundingClientRect(),w=r.width,px=(cx-r.left)/w,py=(cy-r.top)/w,s2=Math.min(16,Math.max(1,Z.s*f)),k=s2/Z.s;Z.x=px-(px-Z.x)*k;Z.y=py-(py-Z.y)*k;Z.s=s2;clampZ();applyZoom()}
+
+// ---------- slices of a z-stack
+// Read from the scan one at a time, when they are looked at. While the slider moves, only the newest
+// place is asked for, and the old slice stays until the new one is there.
+const SLICE={};   // name/file -> {z: slice shown, ranges: brightness other than the standard}
+const onSlices=()=>layer==='slover'||layer==='slice';
+const sliceAt=(name,z)=>SLICE[`${name}/${z.file}`]||=({z:(z.slices-1)>>1,ranges:null});
+const sliceStd=z=>Object.fromEntries(Object.keys(z.standard).map(c=>[c,S.settings.display[c]])),sliceRanges=(name,z)=>sliceAt(name,z).ranges||sliceStd(z);
+const sliceSrc=(name,z,i=sliceAt(name,z).z)=>`/api/slice?folder=${encodeURIComponent(name)}&file=${encodeURIComponent(z.file)}&z=${i}&over=${layer==='slover'?1:0}${Object.entries(sliceRanges(name,z)).map(([c,r])=>`&${c}=${r}`).join('')}&v=${z.source[1]}-${z.rotation_ccw_deg}`;
+const depthUm=(z,i)=>Math.round(i*z.step_um*(z.depth_factor||1)),sliceText=(z,i)=>`${i+1} of ${z.slices}${z.step_um?`, ${depthUm(z,i)} µm`:''}`;
+function depthBar(name,z){const i=sliceAt(name,z).z;return `<div class="dep"><span class="soft">${term('Depth',`Which slice is shown, and how far it is from the first one.${z.depth_factor>1?`\nLight bends where it enters the gel, so the focus moves about ${z.depth_factor.toFixed(2)} times as far as the stage (${Math.round((z.slices-1)*z.step_um)} µm in all). The depth is corrected for that.`:''}`)}</span><input type="range" data-slice min="0" max="${z.slices-1}" step="1" value="${i}" aria-label="Slice"><span class="num" style="min-width:${sliceText(z,z.slices-1).length}ch">${sliceText(z,i)}</span></div>`}
+let sliceBusy=false,sliceNext=false,sliceDir=1;const sliceKept=[];
+const shownStack=()=>{const [v,arg]=route(),[name,file]=arg.split('/');return v==='images'&&onSlices()&&$('#view')?[name,zs(name,file)]:[]};
+function goSlice(i){const [name,z]=shownStack();if(!z)return;const at=sliceAt(name,z),n=Math.max(0,Math.min(z.slices-1,i));if(n===at.z)return;sliceDir=n>at.z?1:-1;at.z=n;
+  document.querySelectorAll('[data-slice]').forEach(x=>{x.value=n;x.nextElementSibling.textContent=sliceText(z,n)});showSlice()}
+async function showSlice(){if(sliceBusy){sliceNext=true;return}const [name,z]=shownStack();if(!z)return;sliceBusy=true;
+  const src=sliceSrc(name,z),i=sliceAt(name,z).z,im=new Image();im.src=src;
+  try{await im.decode();if(sliceSrc(name,z)===src||sliceNext)if(shownStack()[1]===z){document.querySelectorAll('#view img,#bigview img').forEach(x=>x.src=src);drawCols(name,z,i)}}catch(e){if(shownStack()[1]===z)say("This slice can't be read. Are the scans still connected?",5000)}
+  sliceBusy=false;if(sliceNext){sliceNext=false;showSlice()}else{const at=sliceAt(name,z).z;for(const k of [1,2,-1]){const j=at+k*sliceDir;if(j>=0&&j<z.slices){const p=new Image();p.src=sliceSrc(name,z,j);sliceKept.push(p)}}sliceKept.splice(0,sliceKept.length-12)}}
+main.addEventListener('input',e=>{if('slice' in e.target.dataset)goSlice(+e.target.value)});
+main.addEventListener('pointerup',e=>{if('slice' in e.target.dataset||'coledge' in e.target.dataset)setTimeout(()=>e.target.blur())});   // so the keys work again
+
+// ---------- colonies in a z-stack (cellpipe/colonies.py)
+// Found by the server for a whole stack; here only their outlines in the slice shown, and one colony in detail.
+const COL={};let colsOn=true;
+const colHas=z=>onSlices()&&z.colonies&&!z.colonies.error&&z.colonies_file;
+const colUrl=(name,z,end)=>`/rev/${enc(name)}/colonies/${enc(z.file)}${end}?v=${encodeURIComponent(z.colonies.made)}`;
+function colOf(name,z){if(!colHas(z))return null;const u=colUrl(name,z,'.json');
+  if(!(u in COL)){const ks=Object.keys(COL);if(ks.length>5)delete COL[ks[0]];COL[u]=null;fetch(u).then(r=>r.ok?r.json():Promise.reject()).then(d=>{COL[u]=d;draw()}).catch(()=>{delete COL[u];say('The outlines of the colonies could not be read',5000)})}
+  return COL[u]}
+const colSel=(name,z)=>{const c=colOf(name,z);return c?.colonies[(sliceAt(name,z).sel||0)-1]};
+function colSvg(name,z,i=onSlices()?sliceAt(name,z).z:0){const c=colHas(z)&&colOf(name,z);if(!c||!colsOn)return '';const s=sliceAt(name,z).sel;
+  return `<svg class="cols" viewBox="0 0 ${c.size.join(' ')}" aria-hidden="true">${(c.outlines[i]||[]).map(([k,p])=>`<path data-col="${k}" class="${k===s?'on ':''}${c.colonies[k-1].complete?'':'cut'}" d="M${p.map(q=>q.join(' ')).join('L')}Z"/>`).join('')}</svg>`}
+function drawCols(name,z,i){document.querySelectorAll('#view,#bigview').forEach(v=>{v.querySelector('svg.cols')?.remove();v.querySelector('img').insertAdjacentHTML('afterend',colSvg(name,z,i))});applyZoom()}
+// Choose a colony; go: show the slice through its middle, and bring it into view when zoomed in
+function pickCol(k,go){const [name,z]=shownStack(),c=z&&colOf(name,z);if(!c)return;const at=sliceAt(name,z),n=c.colonies.length;at.sel=(k-1+n)%n+1;const r=c.colonies[at.sel-1];
+  if(go){colsOn=true;at.z=r.slice-1;if(Z.s>1.01){Z.x=.5-(r.x_px+.5)/c.size[0]*Z.s;Z.y=.5-(r.y_px+.5)/c.size[0]*Z.s;clampZ()}}draw()}
+async function findCols(names,file,edge){try{job=await api('/api/process',{folders:names,colonies:{file,edge}});watch();draw()}catch(e){say(e.message,6000)}}
+const pct=x=>Math.round(x*100)+'%';
+function colPanel(name,f,z){if(f.status!=='done')return '';
+  const c=z.colonies,ok=c&&!c.error&&z.colonies_file,busy=job.running&&(job.current===name||(job.queue||[]).includes(name)),edge=c?.edge??S.colony_edge;
+  const rest=F.filter(x=>x.status==='done'&&x.edges?.some(e=>e!==edge)),all=`<button class="text" data-colall="${edge}">${ok?'Find in':'In'} all ${plural(F.filter(x=>x.edges?.length).length,'folder')}${ok?' like this':''}</button>`;
+  const about='Found by brightness, in all slices together. A colony ends where the green falls to a share of the brightest part nearby. Stained parts that overlap in neighboring slices are one colony.\nUnder 18 µm across is left out. Colonies that touch are found as one.';
+  const wait=`<span class="live">${job.current===name?`Finding colonies, slice ${job.step||0} of ${job.steps||z.slices}`:'Waiting for its turn'}</span>`;
+  if(!ok)return `<div class="colp"><h3>${term('Colonies',about)}</h3>${c?.error?`<p class="small warn">${esc(c.error)}</p>`:''}<p class="colgo">${busy?wait:`<button class="btn quiet little" data-colfind>Find colonies</button>${rest.length>1&&!job.running?all:''}`}</p></div>`;
+  const r=colSel(name,z),n=c.n,red=z.channels.includes('TRITC'),d=colOf(name,z);
+  const row=(a,b)=>`<dt>${a}</dt><dd>${b}</dd>`,why={stack:'by the first or last slice',image:'by the side of the image',both:'by the stack and the side of the image'};
+  const at=r&&[(r.colony-1)%d.columns,Math.floor((r.colony-1)/d.columns),Math.ceil(n/d.columns)];
+  return `<div class="colp"><h3>${term('Colonies',about)} <span class="soft">${n} found, ${c.complete} complete</span></h3>
+    <dl>${row('Across',c.across_um==null?'–':`${Math.round(c.across_um)} µm ${term('typically','The middle value of the complete colonies. A colony that reaches the first or last slice or the side of the image is cut off, so its size is not known.')}`)}${row('Long',`${c.long} of ${n}, ${term('maybe gel','At least twice as long as wide. Often stain in a fold or along the edge of the gel, not a colony.\nThey are counted. Look at them, and leave them out with the column length_to_width in the table if they are not colonies.')}`)}${row(term('Edge at','Of the brightest green nearby. Lower makes colonies larger and finds more dim ones.\nUse the same for all folders you compare.'),`<div class="sl"><input type="range" data-coledge min="15" max="70" step="1" value="${Math.round(edge*100)}" ${job.running?'disabled':''} aria-label="Edge of a colony, percent of the brightest green nearby"><output>${pct(edge)}</output></div>`)}</dl>
+    <p class="colgo small">${busy?wait:`<label><input type="checkbox" data-colshow ${colsOn?'checked':''}> Outlines</label>${rest.length&&!job.running?all:''}`}</p>
+    <div class="col1"><div class="pic">${r?`<i style="background-image:url('${colUrl(name,z,'.jpg')}');background-size:${d.columns*100}% ${at[2]*100}%;background-position:${at[0]/(d.columns-1)*100}% ${at[2]>1?at[1]/(at[2]-1)*100:0}%"></i><b>From above</b><b>From the side</b>`:`<span>${n?'Click a colony in the image':'No colonies found'}</span>`}</div>
+      <div class="step"><button class="act" data-colgo="-1" ${n?'':'disabled'} aria-label="Larger colony">‹</button><span>${r?`Colony ${r.colony} of ${n}, by size`:'None chosen'}</span><button class="act" data-colgo="1" ${n?'':'disabled'} aria-label="Smaller colony">›</button></div>
+      <dl>${row('Across',r?`${Math.round(r.across_um)} µm`:'–')}${row('Shape',r?r.length_to_width>=2?`Long, ${r.length_to_width.toFixed(1)} times its width`:'Round':'–')}${row('Depth',r?`${Math.round(r.depth_from_um)} to ${Math.round(r.depth_to_um)} µm`:'–')}${red?row('Dead',r?`${Math.round(r.dead_pct)}% of its volume${r.dead_inside_pct==null?'':r.dead_inside_pct>=75?', in the middle':', spread out'}`:'–'):''}${row('Whole',!r?'–':r.complete?'Yes':`No, ${term('cut off','Cut off '+why[r.cut_off]+'. Its real size is not known.')}`)}</dl></div></div>`}
+main.addEventListener('input',e=>{if('coledge' in e.target.dataset)e.target.nextElementSibling.textContent=e.target.value+'%'});
+main.addEventListener('change',e=>{const [name,z]=shownStack();if(!z)return;if('coledge' in e.target.dataset)findCols([name],z.file,e.target.value/100);else if('colshow' in e.target.dataset){colsOn=e.target.checked;draw();e.target.blur()}});
 
 // ---------- brightness and contrast, per capture
 // While a slider moves, the image is redrawn here from the turned 12-bit channels; when it is let
 // go, the server redoes that capture (threshold, colonies, areas, outlines) in the working copy.
 const RAW={},CH={green:'FITC',red:'TRITC'};
 let adj=null,adjTimer=null;   // {name,file,FITC:[lo,hi],TRITC:[lo,hi]} while a capture is shown
+const std=ch=>adj?.std?.[ch]||S.settings.display[ch];   // standard range: the z-stack's own, or the experiment's
 function rangesOf(cur){const d=S.settings.display;return {FITC:[cur.green_display_lo??d.FITC[0],cur.green_display_hi??d.FITC[1]],TRITC:[cur.red_display_lo??d.TRITC[0],cur.red_display_hi??d.TRITC[1]]}}
 function rawData(name,file){const k=`${name}/${file}/${row(name)?.version||''}`;
   if(!RAW[k]){const ks=Object.keys(RAW);if(ks.length>5)delete RAW[ks[0]];
-    RAW[k]=fetch(`/api/raw?folder=${encodeURIComponent(name)}&file=${encodeURIComponent(file)}`).then(async r=>{if(!r.ok)throw new Error('Could not read the raw image');const [h,w]=r.headers.get('X-Shape').split(',').map(Number);return {h,w,d:new Uint16Array(await r.arrayBuffer())}})}
+    RAW[k]=fetch(`/api/raw?folder=${encodeURIComponent(name)}&file=${encodeURIComponent(file)}`).then(async r=>{if(!r.ok)throw new Error('Could not read the raw image');const [h,w]=r.headers.get('X-Shape').split(',').map(Number);return {h,w,d:new (/^SUM_/.test(file)&&zs(name,file)?Float32Array:Uint16Array)(await r.arrayBuffer())}})}
   return RAW[k]}
 // Brightness and contrast rows for the channel table: label | green | red, then Reset and Use for all.
 // They work like Fiji's B&C window and set the same display range underneath (shown in raw values):
 // brightness moves the range down (brighter) or up, contrast narrows (more) or widens it; 0 and 0 is
 // the experiment's standard range.
-function toBC(ch,r){const [l0,h0]=S.settings.display[ch],c0=(l0+h0)/2,w0=h0-l0,c=(r[0]+r[1])/2,w=r[1]-r[0];return [Math.round((c0-c)/w0*250),Math.round(100*Math.log(w0/w)/Math.log(2))]}
-function fromBC(ch,b,k){const [l0,h0]=S.settings.display[ch],c0=(l0+h0)/2,w0=h0-l0,c=c0-b/250*w0,w=w0/2**(k/100);const lo=Math.round(c-w/2),hi=Math.round(c+w/2);return [lo,Math.max(hi,lo+10)]}
+function toBC(ch,r){const [l0,h0]=std(ch),c0=(l0+h0)/2,w0=h0-l0,c=(r[0]+r[1])/2,w=r[1]-r[0];return [Math.round((c0-c)/w0*250),Math.round(100*Math.log(w0/w)/Math.log(2))]}
+function fromBC(ch,b,k){const [l0,h0]=std(ch),c0=(l0+h0)/2,w0=h0-l0,c=c0-b/250*w0,w=w0/2**(k/100);const lo=Math.round(c-w/2),hi=Math.round(c+w/2);return [lo,Math.max(hi,lo+10)]}
 const sgn=v=>v>0?'+'+v:String(v);
 // Results only: the scans aren't here, so nothing that changes results (process, adjust, check, save)
 const RO=()=>!!S?.results_only,roNote=what=>`<p class="small soft">Results only: ${what} needs the scans. Connect them and reload.</p>`;
-function adjRows(cur){if(RO())return `<tr><td colspan="3">${roNote('adjusting brightness and contrast')}</td></tr>`;const r=rangesOf(cur),d=S.settings.display,changed=['FITC','TRITC'].some(c=>r[c][0]!==d[c][0]||r[c][1]!==d[c][1]);
-  const bc={FITC:toBC('FITC',r.FITC),TRITC:toBC('TRITC',r.TRITC)};
+function adjRows(cur){if(RO())return `<tr><td colspan="3">${roNote('adjusting brightness and contrast')}</td></tr>`;const z=adj?.std,chs=z?Object.keys(z):green()?['FITC']:['FITC','TRITC'],r=z?cur.display:rangesOf(cur),changed=chs.some(c=>r[c][0]!==std(c)[0]||r[c][1]!==std(c)[1]);
+  const bc=Object.fromEntries(chs.map(c=>[c,toBC(c,r[c])]));
   const cell=(ch,k,lab)=>{const v=bc[ch][k==='b'?0:1];return `<td colspan="2"><div class="sl"><input type="range" min="-100" max="100" step="1" value="${Math.max(-100,Math.min(100,v))}" data-bc="${ch}" data-k="${k}" aria-label="${lab}"><output>${sgn(v)}</output></div></td>`};
-  const tipB='Higher makes the image brighter. Because the threshold is picked on the image as shown, it also changes what counts as stained.',tipC='Higher makes bright and dark further apart.';
+  const raw=!fixedCut()&&S.settings.threshold_on==='raw',tipB='Higher makes the image brighter'+(z||raw?`. It only changes how the image looks${adj.slice?', and is not saved':''}.`:', and more of it counts as stained.');
   // one channel per group, each slider across both columns so it is long enough for small moves
   const group=(ch,name)=>`<tr class="grp"><td colspan="3">${name}</td></tr>
-  <tr><th scope="row" data-tip="${tipB}">Brightness</th>${cell(ch,'b',name+' brightness')}</tr>
-  <tr><th scope="row" data-tip="${tipC}">Contrast</th>${cell(ch,'c',name+' contrast')}</tr>
+  <tr><th scope="row">${term('Brightness',tipB)}</th>${cell(ch,'b',name+' brightness')}</tr>
+  <tr><th scope="row">Contrast</th>${cell(ch,'c',name+' contrast')}</tr>
   <tr><th scope="row" class="small">Shows</th><td colspan="2" class="small soft" data-range="${ch}">${r[ch][0]} to ${r[ch][1]}</td></tr>`;
-  return `<tbody class="adj">${group('FITC','Green')}${group('TRITC','Red')}
-  <tr class="acts"><th scope="row" class="small soft">0 is standard</th><td colspan="2" class="small"><div>${changed?`<button class="text" data-adjreset>Reset to standard</button>`:''}<button class="text" data-adjall data-tip="Use these settings for every capture in ${esc(adj?.name)}">Use for all captures</button>${(row(adj?.name)?.adjusted||0)>(changed?1:0)?`<button class="text" data-adjresetall>Reset all ${row(adj.name).adjusted}</button>`:''}</div></td></tr></tbody>`}
-async function previewAdj(){if(!adj)return;const r=await rawData(adj.name,adj.file).catch(e=>{say(e.message,5000)});if(!r||!adj)return;
+  return `<tbody class="adj">${chs.map(c=>group(c,c==='FITC'?'Green':'Red')).join('')}
+  <tr class="acts"><th scope="row" class="small soft">0 is standard</th><td colspan="2" class="small"><div>${changed?`<button class="text" data-adjreset data-tip="Back to the standard for this image only">Reset</button>`:''}${!z&&changed?`<button class="text" data-adjall data-tip="Use these settings for every capture in ${esc(adj?.name)}">Use for all captures</button>`:''}</div></td></tr></tbody>`}
+async function previewAdj(){if(!adj)return;if(adj.slice){const [name,z]=shownStack();if(z){sliceAt(name,z).ranges=Object.fromEntries(Object.keys(adj.std).map(c=>[c,adj[c]]));showSlice()}return}if(adj.std)return previewStack();const r=await rawData(adj.name,adj.file).catch(e=>{say(e.message,5000)});if(!r||!adj)return;
   const views=[...document.querySelectorAll('#view,#bigview')];if(!views.length)return;
-  const n=r.w*r.h,G=r.d.subarray(0,n),R=r.d.subarray(n,2*n),[gl,gh]=adj.FITC,[rl,rh]=adj.TRITC,gs=255/(gh-gl),rs=255/(rh-rl);
-  const mode=layer==='C1'?1:layer==='C2'?2:layer==='TD'?-1:0;if(mode<0)return;
+  const n=r.w*r.h,G=r.d.subarray(0,n),two=r.d.length>n,R=two?r.d.subarray(n,2*n):G,[gl,gh]=adj.FITC,[rl,rh]=adj.TRITC,gs=255/(gh-gl),rs=255/(rh-rl);
+  const mode=layer==='C1'?1:layer==='C2'?2:layer==='TD'||layer==='counted'&&!fixedCut()?-1:layer==='counted'?3:0;if(mode<0)return;   // a cutoff picked for each image comes from the server
+  const cf=S.settings.count_from,gc=cutAt(adj.FITC,cf.FITC),rc=cutAt(adj.TRITC,cf.TRITC);
   const cv=document.createElement('canvas');cv.width=r.w;cv.height=r.h;const ctx=cv.getContext('2d'),im=ctx.createImageData(r.w,r.h),o=im.data;
-  for(let i=0,j=0;i<n;i++,j+=4){const g=mode===2?0:Math.max(0,Math.min(255,(G[i]-gl)*gs)),rr=mode===1?0:Math.max(0,Math.min(255,(R[i]-rl)*rs));o[j]=rr;o[j+1]=g;o[j+2]=0;o[j+3]=255}
-  ctx.putImageData(im,0,0);
+  if(mode===3)for(let i=0,j=0;i<n;i++,j+=4){const x=two&&R[i]>rc,on=x||G[i]>gc,k=on?0:Math.max(0,Math.min(1,Math.max((G[i]-gl)*gs,two?(R[i]-rl)*rs:0)/80));o[j]=on?255:88*k;o[j+1]=x?0:on?255:108*k;o[j+2]=on?255:142*k;o[j+3]=255}
+  else for(let i=0,j=0;i<n;i++,j+=4){const g=mode===2?0:Math.max(0,Math.min(255,(G[i]-gl)*gs)),rr=mode===1||!two?0:Math.max(0,Math.min(255,(R[i]-rl)*rs));o[j]=rr;o[j+1]=g;o[j+2]=0;o[j+3]=255}
+  ctx.putImageData(im,0,0);showLive(views,cv)}
+function showLive(views,cv){const r={w:cv.width,h:cv.height};
   views.forEach(v=>{let c=v.querySelector('canvas.live');if(!c){c=document.createElement('canvas');c.className='live';v.appendChild(c)}c.width=r.w;c.height=r.h;c.getContext('2d').drawImage(cv,0,0);const img=v.querySelector('img');c.dataset.rot=img?.dataset.rot||0});
   applyZoom()}
-async function commitAdj(all){if(!adj)return;const a=adj,body={folder:a.name,file:a.file,ranges:{FITC:a.FITC,TRITC:a.TRITC},all:!!all};
-  try{const d=await api('/api/adjust',body);D[a.name]=d;const f=row(a.name);if(f)Object.assign(f,{version:d.version,saved:d.saved,adjusted:d.adjusted,qc:d.qc,green:d.green,red:d.red});
+// A z-stack sum: channels as recorded, brightfield (already 0-255) added in the composite.
+async function previewStack(){const a=adj,r=await rawData(a.name,a.file).catch(e=>{say(e.message,5000)});if(!r||adj!==a)return;
+  const views=[...document.querySelectorAll('#view,#bigview')];if(!views.length)return;
+  const n=r.w*r.h,ch=c=>{const i=a.channels.indexOf(c);return i<0?null:r.d.subarray(i*n,(i+1)*n)},G=ch('FITC'),R=ch('TRITC'),T=layer==='zcomp'?ch('TD'):null;
+  const v8=(A,c,i)=>A?Math.max(0,Math.min(255,(A[i]-a[c][0])*255/(a[c][1]-a[c][0]))):0;
+  const cv=document.createElement('canvas');cv.width=r.w;cv.height=r.h;const ctx=cv.getContext('2d'),im=ctx.createImageData(r.w,r.h),o=im.data;
+  for(let i=0,j=0;i<n;i++,j+=4){const t=T?T[i]:0;o[j]=v8(R,'TRITC',i)+t;o[j+1]=v8(G,'FITC',i)+t;o[j+2]=t;o[j+3]=255}
+  ctx.putImageData(im,0,0);showLive(views,cv)}
+async function setStack(ranges){const a=adj;try{const d=await api('/api/zstack',{folder:a.name,file:a.file,ranges});D[a.name]=d;const f=row(a.name);if(f)Object.assign(f,{version:d.version,saved:d.saved,changed:d.changed});draw()}catch(e){say(e.message,6000)}}
+async function commitAdj(all){if(!adj)return;if(adj.slice)return draw();if(adj.std)return setStack(Object.fromEntries(Object.keys(adj.std).map(c=>[c,adj[c]])));const a=adj,body={folder:a.name,file:a.file,ranges:green()?{FITC:a.FITC}:{FITC:a.FITC,TRITC:a.TRITC},all:!!all};
+  try{const d=await api('/api/adjust',body);D[a.name]=d;const f=row(a.name);if(f)Object.assign(f,{version:d.version,saved:d.saved,changed:d.changed,adjusted:d.adjusted,qc:d.qc,green:d.green,red:d.red,stained:d.stained});
     if(all)say(`Used for all ${plural(d.summary.length,'capture')}`,4000);draw()}catch(e){say(e.message,6000)}}
-async function resetAdj(all){if(!adj)return;const a=adj;try{const d=await api('/api/adjust',{folder:a.name,file:a.file,ranges:null,all:!!all});D[a.name]=d;const f=row(a.name);if(f)Object.assign(f,{version:d.version,saved:d.saved,adjusted:d.adjusted,qc:d.qc});draw()}catch(e){say(e.message,6000)}}
+async function resetAdj(all){if(!adj)return;if(adj.slice){SLICE[`${adj.name}/${adj.file}`].ranges=null;return draw()}if(adj.std)return setStack(null);const a=adj;try{const d=await api('/api/adjust',{folder:a.name,file:a.file,ranges:null,all:!!all});D[a.name]=d;const f=row(a.name);if(f)Object.assign(f,{version:d.version,saved:d.saved,changed:d.changed,adjusted:d.adjusted,qc:d.qc,green:d.green,red:d.red,stained:d.stained});draw()}catch(e){say(e.message,6000)}}
 main.addEventListener('input',e=>{const t=e.target;if(!t.dataset.bc||!adj)return;const ch=t.dataset.bc,q=k=>+document.querySelector(`[data-bc="${ch}"][data-k="${k}"]`).value;
   adj[ch]=fromBC(ch,q('b'),q('c'));t.parentNode.querySelector('output').textContent=sgn(+t.value);const sh=document.querySelector(`[data-range="${ch}"]`);if(sh)sh.textContent=adj[ch].join(' to ');
   clearTimeout(adjTimer);adjTimer=null;requestAnimationFrame(previewAdj)});
 main.addEventListener('change',e=>{if(!e.target.dataset.bc)return;clearTimeout(adjTimer);adjTimer=setTimeout(()=>commitAdj(false),250)});
 
 // ---------- shared pieces
+// The results number cuts from 0 and write “deg from a pure side”; the pages count from 1 and say what it means
+const human=w=>w.replace(/\bcut (\d+)/g,(_,n)=>'cut '+(+n+1)).replace(/(\d+) deg from a pure side; rotation uncertain/g,'sits $1° away from the nearest side of its cut, so how it is turned is uncertain');
+const cutsText=d=>{const n={};d.captures.filter(c=>c.use).forEach(c=>n[c.cut]=(n[c.cut]||0)+1);const v=Object.values(n);return v.every(x=>x===4)?`${plural(v.length,'cut')} of 4 scans`:`${plural(v.length,'cut')}, of ${v.join(v.length===2?' and ':', ')} scans`};
 function folderNav(step,name){
   const i=F.findIndex(f=>f.name===name),p=F[i-1],n=F[i+1];
-  return `<div class="bar"><span>Step ${STEPS.find(s=>s.id===step).n}, ${plural(F.length,'folder')}</span><span class="end">${arrow('prev',p&&`${step}-${p.name}`,1,'Previous folder')}${arrow('next',n&&`${step}-${n.name}`,0,'Next folder')}</span></div>
-  <nav class="seg folders" aria-label="Scan folders">${F.map(f=>`<a href="#${step}-${esc(f.name)}" ${f.name===name?'aria-current="page"':''}>${icon(state(step,f))}${esc(f.name)}</a>`).join('')}</nav>`;
+  return `<div class="bar"><span>Step ${STEPS.find(s=>s.id===step).n}, ${plural(F.length,'folder')}</span><span class="end">${arrow('prev',p&&to(step,p.name),1,'Previous folder')}${arrow('next',n&&to(step,n.name),0,'Next folder')}</span></div>
+  ${F.length>24?condPick(step,name):''}<nav class="seg folders ${F.length>24?'one':''}" aria-label="Scan folders">${(F.length>24?F.filter(f=>f.group===row(name).group):F).map(f=>`<a href="#${to(step,f.name)}" ${f.name===name?'aria-current="page"':''}>${job.current===f.name?SPIN:icon(state(step,f))}${esc(f.name)}</a>`).join('')}</nav>`;
+}
+// Many folders: one condition at a time, so the buttons stay on one line and the image on the screen
+function condPick(step,name){const g=uniq(F.map(f=>f.group));
+  return `<label class="condp small soft">Condition <select id="cond" data-step="${step}">${g.map(x=>{const fs=F.filter(f=>f.group===x),todo=fs.filter(f=>['live','fix'].includes(state(step,f))).length;return `<option value="${esc(x)}" ${x===row(name).group?'selected':''}>${esc(x)} (${plural(fs.length,'folder')}${todo?`, ${todo} to look at`:''})</option>`}).join('')}</select></label>`
 }
 function markBar(step,f,what){
-  const on=f.checks[step];
+  const on=f.checks[step],next=nextTodo(step,f.name,on);
   if(RO())return `<div class="mark"><span class="small soft">${on?`Checked${f.checked_at?.[step]?' '+esc(day(f.checked_at[step])):''}.`:'Not checked.'} Results only, so marks can't be changed.</span></div>`;
-  return `<div class="mark"><button class="btn ${on?'quiet':''}" data-check="${step}" data-f="${esc(f.name)}" data-on="${on?0:1}">${on?'Checked. Undo':`I checked the ${what}`}</button><span class="small soft">${on?'<kbd>Enter</kbd> next folder, <kbd>U</kbd> undo. Cleared if this folder is processed again.':'<kbd>Enter</kbd> marks it and opens the next folder. It records that someone looked and never changes a result.'}</span>${nextTodo(step,f.name)}</div>`;
+  return `<div class="mark"><button class="btn ${on?'quiet':''}" data-check="${step}" data-f="${esc(f.name)}" data-on="${on?0:1}" ${on?'':'data-tip="Records that you looked. It changes no results, and clears if processing the folder again changes the images or counts."'}>${on?'Checked. Undo':`I checked the ${what}`}</button><span class="small soft kh">${on?kbd('U'):kbd('Enter')+(next?' and next folder':'')}</span>${next}</div>`;
 }
-function nextTodo(step,name){const i=F.findIndex(f=>f.name===name),n=[...F.slice(i+1),...F.slice(0,i)].find(f=>['live','fix'].includes(state(step,f)));return n?`<a class="text" style="margin-left:auto" href="#${step}-${esc(n.name)}">Next to look at: ${esc(n.name)}</a>`:''}
+function nextTodo(step,name,on){const i=F.findIndex(f=>f.name===name),n=[...F.slice(i+1),...F.slice(0,i)].find(f=>['live','fix'].includes(state(step,f)));return n?`<span class="small nextf"><a class="text" href="#${to(step,n.name)}">Next to look at: ${esc(n.name)}</a>${on?` <span class="kh">${kbd('Enter')}</span>`:''}</span>`:''}
 const need=(step,f)=>f.status==='new'?`<h1 class="say">${esc(f.name)} isn't processed yet <span>Process it on the first page, then come back.</span></h1><div class="actions"><button class="btn" data-process="${esc(f.name)}">Process ${esc(f.name)}</button><a class="text" href="#folders">Back to folders</a></div>`:'';
 
 // ---------- views
 const views={
-  folders(){
-    const c=S.config,n=F.reduce((a,f)=>a+f.n,0),rt=F.reduce((a,f)=>a+f.retakes,0),bad=F.filter(f=>f.layout_warnings.length),fresh=F.filter(f=>f.status!=='done'),q=job.queue||[];
-    const rname=(c.output||'').split('/').pop();
-    const head=S.output_missing?`<h1 class="say">Results folder not found <span>${esc(c.output)} isn't there any more. It may have been moved or renamed: choose it again below.</span></h1>`
-      :RO()?`<h1 class="say"><span>${esc(rname)}</span>Results only: ${plural(F.length,'folder')}. <span>${c.input?`The scans at ${esc(c.input)} aren't connected`:'No scan folder is chosen'}, so you can look at the results, images and plots, but not process, adjust, check or save.</span></h1>`
-      :S.input_missing?`<h1 class="say">Scans not found <span>${esc(c.input)} isn't there. Connect the drive, or choose the scan folder again.</span></h1>`
-      :!c.input?`<h1 class="say">Which experiment? <span>Choose the folder that holds the scan folders (for example JZ2_017), or one scan folder (for example A3_P1).</span></h1>`
-      :!F.length?`<h1 class="say">No scans found <span>This folder has no Captured*.nd2 files, in it or in its subfolders.</span></h1>`
-      :`<h1 class="say"><span>${esc(c.input.split('/').pop())}</span>${plural(F.length,'scan folder')}, ${plural(n,'capture')}${rt?`, ${plural(rt,'retake')}`:''}. ${bad.length?`<em class="warn" style="font-style:normal">${plural(bad.length,'folder')} with a layout problem.</em>`:'Every layout looks right.'}</h1>`;
-    return `<div class="bar"><span>Step 1</span></div>${head}
-    <div class="paths">
-      <div class="path"><span>Scans from</span><input id="in" value="${esc(pathWarn?pathWarn.input:c.input)}" placeholder="/Volumes/…/JZ2_017" spellcheck="false"><button class="btn quiet" data-pick="in">Choose…</button></div>
-      <div class="path"><span>Results to</span><input id="out" value="${esc(pathWarn?pathWarn.output:c.output)}" placeholder="A separate folder for the results" spellcheck="false"><button class="btn quiet" data-pick="out">Choose…</button></div>
-      ${pathWarn?`<div class="pwarn" role="alert"><p><span class="warn">This results folder holds ${esc(pathWarn.owner.split('/').pop())}'s results.</span></p>
-        <p class="small soft">Using it for ${esc(pathWarn.input.split('/').pop())} mixes the two experiments in the plots and the summary, and folders with the same names (like A3_P1) would be replaced when you save them.</p>
-        <div class="acts"><button class="btn" data-pw="new">Use a new folder for ${esc(pathWarn.input.split('/').pop())}</button><button class="btn quiet" data-pw="anyway">Use it anyway</button><button class="text" data-pw="cancel">Cancel</button></div></div>`:''}
-      ${c.recent.length>1?`<div class="recent small"><span class="soft">Recent:</span>${c.recent.filter(r=>r.input!==c.input).map(r=>`<button class="text" data-recent="${esc(JSON.stringify(r))}">${esc(r.input.split('/').pop())}</button>`).join('')}</div>`:''}
-      <p class="small soft" style="margin:0 0 0 120px">The scans are only read. Every result goes to the results folder, one subfolder per scan folder.</p>
-    </div>
-    ${F.length?`<div class="part">${job.running?progress():''}
-      <div class="actions">${RO()?'':`${fresh.length?`<button class="btn" data-run="new">Process ${fresh.length===F.length?'all':'the'} ${plural(fresh.length,'folder')} not done</button>`:''}<button class="btn quiet" data-run="sel" ${sel.size?'':'disabled'}>Process ${sel.size?plural(sel.size,'selected folder'):'selected'}</button>${job.running?'<button class="text" data-cancel>Stop after this folder</button>':''}`}<span class="small soft">${!c.output?'<span class="warn">Choose a results folder first.</span>':`Engine: ${S.settings.engine==='imagej'?'Fiji':'Python'}, smallest particle ${S.settings.min_size||'any size'}${S.settings.min_size?' px':''}. <a href="#settings">Change</a>`}</span></div>
-      <div class="scroll"><table><thead><tr><th><input type="checkbox" id="all" aria-label="Select all" ${sel.size===F.length?'checked':''}></th><th>Folder</th><th>Condition</th><th class="r">Captures</th><th class="r">Cuts</th><th>Layout</th><th>Processing</th><th class="r">Green per capture</th><th class="r">Red per capture</th></tr></thead>
-      <tbody>${F.map(f=>`<tr><td><input type="checkbox" data-sel="${esc(f.name)}" ${sel.has(f.name)?'checked':''} aria-label="Select ${esc(f.name)}"></td><td><a href="#positions-${esc(f.name)}"><b>${esc(f.name)}</b></a></td><td>${esc(f.condition)}${f.sample?`<small>sample ${esc(f.sample)}${f.position?`, ${esc(f.position)}`:''}</small>`:''}</td>
-        <td class="r num">${f.used}${f.retakes?`<small data-tip="${esc(f.retake_notes.join('. '))}. The older capture is kept but not used.">+${plural(f.retakes,'retake')}</small>`:''}</td><td class="r num">${f.cuts}</td>
-        <td>${f.layout_warnings.length?`<span class="st warn">${icon('fix')}${plural(f.layout_warnings.length,'problem')}</span><small>${esc(f.layout_warnings[0])}</small>`:`<span class="st">${icon('done')}${f.cuts} × 4 around the tube</span>`}</td>
-        <td>${statusText(f)}</td><td class="r num">${f.green??'<span class="soft">–</span>'}</td><td class="r num">${f.red??'<span class="soft">–</span>'}</td></tr>`).join('')}</tbody></table></div>
-      ${c.output&&F.some(f=>f.status==='done')?`<p class="small soft" style="margin-top:14px">Counts are the mean over the captures used (retakes replace the older capture). Next: <a href="#positions">check positions</a>.</p>`:''}</div>`:''}`;
-  },
+  folders(){return F.length||RO()?nextBox()+rangeBox()+plate()+(O?oddBox()+know():''):startBox()},
   positions(name){
     const f=row(name);if(!f)return views.folders();const d=D[name];
     if(!d)return folderNav('positions',name)+loadingMsg(name);
-    if(RO())return folderNav('positions',name)+`<h1 class="say"><span>${esc(name)}</span>Positions need the scans.</h1>${roNote('the positions diagram')}<p><a href="#images-${esc(name)}">Look at the images and counts</a></p>`;
+    if(RO())return folderNav('positions',name)+`<h1 class="say"><span>${esc(name)}</span>Positions need the scans.</h1>${roNote('the positions diagram')}<p><a href="#${to('images',name)}">Look at the images and counts</a></p>`;
+    if(spots())return `${folderNav('positions',name)}<h1 class="say"><span>Are these the right places?</span>${esc(name)}: ${plural(f.used,'place')}${f.retakes?`, ${plural(f.retakes,'retake')} not used`:''}.</h1>
+    <p class="lede">These scans are separate places on the sample, so they aren't turned. <a href="#folders">Not right?</a></p>
+    ${calm().length>1&&!RO()?`<div class="pnote"><p><b>${plural(calm().length,'folder')} ${calm().length===F.length?'all ':''}have the usual number of places and nothing odd about them.</b> You can look at each one, or mark them together.</p><button class="btn" data-checkall>Mark these ${calm().length} as right</button></div>`:''}
+    ${findingList(name)}
+    <div class="part" style="margin-top:28px">${d.overviews?.length?sampleMap(name,f,d):`<section class="cut"><div><h2>${term('Where they are','Where the stage was for each scan. Drawn as the raw images face: stage x and y are mirrored in them.')}</h2>${stage(d.captures,1)}</div><div class="pairs">${d.captures.map(c=>pair(name,c,1)).join('')}</div></section>`}</div>
+    ${markBar('positions',f,'positions')}`;
     const cuts=[...new Set(d.captures.map(c=>c.cut))].sort();
-    return `${folderNav('positions',name)}<h1 class="say"><span>Is the tube center on the left of every scan?</span>${esc(name)}: ${plural(cuts.length,'cut')} of 4 scans${f.retakes?`, ${plural(f.retakes,'retake')} not used`:''}.</h1>
-    <p class="lede">Each scan is turned by a multiple of 90° so the tube center is on the left and the outer layer on the right. The turn comes from where the microscope stage was for each scan, compared with the middle of its cut. Look at the brightfield: the center side should be on the left in all of them.</p>
-    ${f.layout_warnings.length?`<div class="part" style="margin-top:24px"><h3 class="warn">Layout problems</h3><ul class="warn">${f.layout_warnings.map(w=>`<li>${esc(w)}</li>`).join('')}</ul></div>`:''}
-    <div class="part" style="margin-top:28px">${cuts.map((k,i)=>{const cs=d.captures.filter(c=>c.cut===k);return `<section class="cut"><div><h2>Cut ${k+1}</h2>${i?'':'<p class="small soft">Where each scan sits around the middle of the cut, as the raw images face (stage x and y are mirrored in the images).</p>'}${stage(cs)}</div><div class="pairs">${cs.map(c=>pair(name,c)).join('')}</div></section>`}).join('')}</div>
+    return `${folderNav('positions',name)}<h1 class="say"><span>Is the tube center on the left of every scan?</span>${esc(name)}: ${cutsText(d)}${f.retakes?`, ${plural(f.retakes,'retake')} not used`:''}.</h1>
+    <p class="lede">Look at the brightfield: the center side should be on the left, the outer layer on the right.</p>
+    ${f.layout_warnings.length?`<div class="part" style="margin-top:24px"><h3 class="warn">Layout problems</h3><ul class="warn">${f.layout_warnings.map(w=>`<li>${esc(human(w))}</li>`).join('')}</ul></div>`:''}
+    ${findingList(name)}
+    <div class="part" style="margin-top:28px">${cuts.map((k,i)=>{const cs=d.captures.filter(c=>c.cut===k);return `<section class="cut"><div><h2>${i?`Cut ${k+1}`:term(`Cut ${k+1}`,'Where the stage was for each scan. This decides how far each one is turned, in steps of 90°.\nDrawn as the raw images face: stage x and y are mirrored in them.')}</h2>${stage(cs)}</div><div class="pairs">${cs.map(c=>pair(name,c)).join('')}</div></section>`}).join('')}</div>
     ${markBar('positions',f,'positions')}`;
   },
   images(arg){
     const [name,file]=arg.split('/'),f=row(name);if(!f)return views.folders();const d=D[name];
     if(f.status==='new')return folderNav('images',name)+need('images',f);
     if(!d?.summary)return folderNav('images',name)+loadingMsg(name);
-    const s=d.summary,q=S.settings.qc,u=s.filter(r=>r.use),flagged=s.filter(r=>r.qc_flags),med=median(s.map(x=>x.focus)),cur=s.find(r=>r.file===file)||s[0];
-    const mean=k=>u.reduce((a,r)=>a+r[k],0)/u.length,sd=k=>{const m=mean(k);return Math.sqrt(u.reduce((a,r)=>a+(r[k]-m)**2,0)/Math.max(1,u.length-1))};
-    const sat=c=>cur[c+'_saturated_pct']>q.saturated_pct,blur=cur.focus!=null&&cur.focus<q.focus_ratio*med;
-    const pct=(v,d=2)=>v==null?'–':(+v).toFixed(d)+'%',has=cur.dead_fraction_pct!==undefined;
-    const area=`<div><h3>Live and dead area</h3>${has?`<dl><dt>Live</dt><dd><b>${pct(cur.live_density_pct)}</b> of the image</dd><dt>Dead</dt><dd><b>${pct(cur.dead_density_pct)}</b> of the image</dd><dt>Dead share</dt><dd><b>${pct(cur.dead_fraction_pct,1)}</b> of stained area</dd></dl>`:'<p class="small warn">Process this folder again to get live and dead area.</p>'}</div>`;
+    const s=d.summary,Q=S.settings.qc,u=s.filter(r=>r.use),flagged=s.filter(r=>r.qc_flags),med=median(s.map(x=>x.focus)),z=zs(name,file),cur=s.find(r=>r.file===file)||s[0];
+    const vals=k=>u.map(r=>r[k]).filter(v=>v!=null),mean=k=>{const v=vals(k);return v.length?v.reduce((a,x)=>a+x,0)/v.length:0},sd=k=>{const m=mean(k),v=vals(k);return Math.sqrt(v.reduce((a,x)=>a+(x-m)**2,0)/Math.max(1,v.length-1))};
+    // a flag is shown once, at the number it is about
+    const fl=flagsOf(cur),why=(k,c)=>{const x=fl.filter(y=>y.k===k&&(!c||!y.c||y.c===c));return x.map(y=>y.why).join('\n')},
+      val=(t,k,c)=>why(k,c)?term(t,why(k,c)):t;
+    const pct=(v,d=2)=>v==null?'–':(+v).toFixed(d)+'%',has=cur.dead_fraction_pct!==undefined,one=cur.red_count==null,cols=one?['green']:['green','red'];
+    const area=one?`<div><h3>Stained area</h3><dl><dt>Stained</dt><dd><b>${pct(cur.stained_density_pct)}</b> of the image</dd></dl></div>`:`<div><h3>${term('Live and dead area','Red counts as dead, also where it is green too. Green without red is live.\nDead share is the dead part of the stained area. A colony can be partly dead, so it goes by area, not by number of colonies.')}</h3>${has?`<dl><dt>Live</dt><dd><b>${pct(cur.live_density_pct)}</b> of the image</dd><dt>Dead</dt><dd><b>${pct(cur.dead_density_pct)}</b> of the image</dd><dt>Dead share</dt><dd><b>${pct(cur.dead_fraction_pct,1)}</b> of stained area</dd></dl>`:'<p class="small warn">Process this folder again to get live and dead area.</p>'}</div>`;
     // Green and red side by side: one row per measure, so the two channels compare across a line.
     // The last tbody holds the black/white point sliders for this capture (same three columns).
-    const rows=[['Colonies',c=>`<b>${cur[c+'_count']}</b>`],['Threshold',c=>`${cur[c+'_threshold']} of 4095`],['Total area',c=>`${cur[c+'_area_px']} px`],['Sizes',c=>mix(cur,c)],['Saturated',c=>`${cur[c+'_saturated_pct'].toFixed(2)}% of pixels`,sat],['Background',c=>`${Math.round(cur[c+'_background'])} of 4095`],['Colony list',c=>`<button class="text" data-reveal="${esc(d.rel)}/particles/${esc(cur.file)}_${c==='green'?'C1':'C2'}.csv">Show CSV</button>`]];
-    adj={name,file:cur.file,...rangesOf(cur)};
-    const chans=`<table class="ch"><thead><tr><td></td><th scope="col">Green (all stained)</th><th scope="col">Red (dead)</th></tr></thead><tbody>${rows.map(([t,v,w])=>`<tr><th scope="row">${t}</th>${['green','red'].map(c=>`<td class="${w?.(c)?'warn':''}">${v(c)}</td>`).join('')}</tr>`).join('')}</tbody>${f.status==='done'?adjRows(cur):''}</table>`;
-    return `${folderNav('images',name)}<h1 class="say"><span>Are the images good, and what was counted?</span>${esc(name)}: ${has?`${mean('dead_fraction_pct').toFixed(1)}% of the stained area is dead`:`${mean('green_count').toFixed(0)} green and ${mean('red_count').toFixed(0)} red colonies per capture`}${flagged.length?`, <em class="warn" style="font-style:normal">${plural(flagged.length,'capture')} flagged</em>`:''}.</h1>
-    <p class="small soft" style="margin-top:8px">Mean of ${plural(u.length,'capture')} used${has?`: live ${mean('live_density_pct').toFixed(2)}% and dead ${mean('dead_density_pct').toFixed(2)}% of the image. Dead share SD ${sd('dead_fraction_pct').toFixed(1)}`:''}. Green colonies ${mean('green_count').toFixed(0)}, red ${mean('red_count').toFixed(0)} per capture.</p>
-    ${(V=viewer(name,f,cur,['outlines','comp','C1','C2','TD','orig'],layer==='outlines'?'White outlines: what passed the green threshold. Magenta: what passed the red threshold, counted as dead. ':''),'')}
-    <section class="part look"><div class="viewer">${V.bar}
-      <div class="vhead"><h2>${esc(name)} · ${esc(cur.file)}</h2><p class="small soft">${cur.use?`Cut ${cur.cut+1}, turned ${cur.rotation_ccw_deg}° counterclockwise.`:`Replaced by ${esc(cur.retake_of||'a retake')}, so not used in the means.`}</p>${capDots(name,s,cur.file)}${(watchSeen(name,cur.file),'')}${cur.qc_flags?`<p class="small warn">${esc(cur.qc_flags)}</p>`:''}</div>
+    const rows=[[term('Colonies',`Separate stained spots${S.settings.min_size>1?` of ${S.settings.min_size} px or more`:''}, found as Fiji's Analyze Particles does. A speck counts as much as a large colony.${one?'':' Green includes the dead ones.'}`),c=>`<b>${cur[c+'_count']}</b>`,'none'],[term('Threshold',fixedCut()?`Pixels brighter than this count as stained, in the scan's own numbers (0 to 4095). The share of full is set on step 1. Brightness and contrast move the number, not the share.`:`Pixels at or above this count as stained, in the scan's own numbers (0 to 4095), and as a share of full. Picked for each image by Fiji's “Default” method, on the ${S.settings.threshold_on==='raw'?'raw image':'image as shown, so brightness and contrast move it'}.`),c=>{const t=cur[c+'_threshold'],[lo,hi]=rangesOf(cur)[CH[c]];return t==null?'none, no signal':!fixedCut()&&S.settings.threshold_on==='raw'?`${t} of 4095`:`${Math.round(t)}, ${Math.round(100*(t-lo)/(hi-lo))}% of full`}],['Total area',c=>`${cur[c+'_area_px']} px`],...(oneSize()?[]:[[term('Sizes','Colonies of 1, 2–4, 5–9, and 10 px or more, light to dark. Many tiny ones can mean noise.'),c=>mix(cur,c)]]),[term('Saturated',`Pixels at the camera's maximum, so their real brightness is lost. ${fixedCut()?'They count as stained either way.':`Flagged above ${Q.saturated_pct}%.`}`),c=>`${cur[c+'_saturated_pct'].toFixed(2)}% of pixels`,'sat'],fixedCut()&&cur.green_background_top!=null?[term('Background','How bright the darker half of the image gets. Flagged above the threshold, because part of it then counts as stained.'),c=>`up to ${cur[c+'_background_top']} of 4095`,'bg']:[term('Background','The median brightness of the image. Most of an image is empty, so this is near 0.'),c=>`${Math.round(cur[c+'_background'])} of 4095`],['Colony list',c=>`<button class="text" data-reveal="${esc(d.rel)}/particles/${esc(cur.file)}_${c==='green'?'C1':'C2'}.csv">Show CSV</button>`]];
+    if(!z)adj={name,file:cur.file,...rangesOf(cur)};
+    const chans=z?'':`<table class="ch">${CHCOLS}<thead><tr><td></td><th scope="col">Green${one?'':' (all stained)'}</th>${one?'':'<th scope="col">Red (dead)</th>'}</tr></thead><tbody>${rows.map(([t,v,w])=>`<tr><th scope="row">${t}</th>${cols.map(c=>`<td class="${w&&why(w,c)?'warn':''}">${w?val(v(c),w,c):v(c)}</td>`).join('')}</tr>`).join('')}</tbody>${f.status==='done'?adjRows(cur):''}</table>`;
+    return `${folderNav('images',name)}<h1 class="say" style="max-width:none"><span>Are the images good, and what was counted?</span>${esc(name)}: ${one?`${mean('stained_density_pct').toFixed(2)}% of the image is stained`:has?`${mean('dead_fraction_pct').toFixed(1)}% of the stained area is dead`:`${mean('green_count').toFixed(0)} green and ${mean('red_count').toFixed(0)} red colonies per capture`}${flagged.length?`, <em class="warn" style="font-style:normal">${plural(flagged.length,'capture')} flagged</em>`:''}.</h1>
+    <p class="small soft" style="margin-top:8px;max-width:none">Mean of ${plural(u.length,'capture')} used${one?`. Stained area SD ${sd('stained_density_pct').toFixed(2)}. ${mean('green_count').toFixed(0)} colonies per capture.`:`${has?`: live ${mean('live_density_pct').toFixed(2)}% and dead ${mean('dead_density_pct').toFixed(2)}% of the image. Dead share SD ${sd('dead_fraction_pct').toFixed(1)}`:''}. Green colonies ${mean('green_count').toFixed(0)}, red ${mean('red_count').toFixed(0)} per capture.`}</p>
+    ${oldNote(f)}
+    ${z?stackView(name,f,d,z):`${(V=viewer(name,f,cur,one?['outlines','counted','comp','TD',...(spots()?[]:['orig'])]:['outlines','counted','comp','C1','C2','TD','orig'],layer==='counted'?`${one?'White counts as stained':'White counts as live, magenta as dead'}. Grey-blue can be seen but doesn't count.`:layer==='outlines'?`White outlines: counted as stained.${one?'':' Magenta: counted as dead.'}`:''),'')}<section class="part look"><div class="viewer">${V.bar}
+      <div class="vhead"><h2>${esc(name)} · ${esc(cur.file)}</h2><p class="small soft">${cur.use?spots()?'Not turned.':`Cut ${cur.cut+1}, turned ${cur.rotation_ccw_deg}° counterclockwise.`:`Replaced by ${esc(cur.retake_of||'a retake')}, so not used in the means.`}</p>${strip(name,cur.file)}${(watchSeen(name,cur.file),'')}${stackNotes(name,f,d)}</div>
       <div class="vimg">${V.img}${V.note}</div>
       <div class="facts side">
       ${area}${chans}
-      <div><h3>Brightfield</h3><dl><dt>Sharpness</dt><dd class="${blur?'warn':''}">${cur.focus!=null?Math.round(100*cur.focus/med)+'% of the folder median':'–'}</dd></dl></div>${cur.use?leaveOut(name,cur.file):''}</div></div>${V.big}</section>
-    <section class="part"><div class="scroll"><table><thead><tr><th>Capture</th><th class="r">Cut</th><th class="r">Dead share</th><th class="r">Live area</th><th class="r">Dead area</th><th class="r">Green colonies</th><th class="r">Red colonies</th><th class="r">Green threshold</th><th class="r">Red threshold</th><th>Green sizes</th><th>Red sizes</th><th class="r">Saturated</th><th class="r">Sharpness</th><th>Flags</th></tr></thead><tbody>
-    ${s.map(r=>`<tr class="go ${r.use?'':'off'}" data-open="images-${esc(name)}/${esc(r.file)}" ${r.file===cur.file?'aria-current="true"':''}><td><b>${esc(r.file)}</b>${r.use?'':`<small>Replaced by ${esc(r.retake_of||'a retake')}, not used</small>`}${r.use&&(S.figure?.leave_out||{})[name+'/'+r.file]!=null?'<small>Left out of the plots</small>':''}</td><td class="r num">${r.cut+1}</td><td class="r num">${pct(r.dead_fraction_pct,1)}</td><td class="r num">${pct(r.live_density_pct)}</td><td class="r num">${pct(r.dead_density_pct)}</td><td class="r num">${r.green_count}</td><td class="r num">${r.red_count}</td><td class="r num">${r.green_threshold}</td><td class="r num">${r.red_threshold}</td><td>${mix(r,'green',1)}</td><td>${mix(r,'red',1)}</td><td class="r num ${Math.max(r.green_saturated_pct,r.red_saturated_pct)>q.saturated_pct?'warn':''}" data-tip="Green ${r.green_saturated_pct.toFixed(2)}%, red ${r.red_saturated_pct.toFixed(2)}%">${Math.max(r.green_saturated_pct,r.red_saturated_pct).toFixed(2)}%</td><td class="r num ${r.focus<q.focus_ratio*med?'warn':''}">${r.focus!=null?Math.round(100*r.focus/med)+'%':'–'}</td><td class="small ${r.qc_flags?'warn':'soft'}">${esc(r.qc_flags||'–')}</td></tr>`).join('')}
-    </tbody></table></div><div class="key"><span>Sizes, light to dark:</span>${['1 px','2–4 px','5–9 px','10 px or more'].map((t,i)=>`<span><i style="background:${SIZE.green[i]}"></i><i style="background:${SIZE.red[i]};margin-left:-4px"></i>${t}</span>`).join('')}</div>
-    <details class="part" style="margin-top:24px"><summary class="small" style="cursor:pointer;padding:6px 0">What these numbers mean</summary><dl class="small" style="max-width:820px;margin-top:8px">
-<dt>Threshold</dt><dd>The brightness cutoff for each channel, picked automatically for each image by Fiji's “Default” method${S.settings.threshold_on==='raw'?' on the raw 12-bit image':` on the image as displayed, after brightness and contrast (green ${S.settings.display.FITC.join('–')}, red ${S.settings.display.TRITC.join('–')}), like the old Fiji macro`}. Shown in raw camera values (0 to 4095). Pixels at or above it count as stained; the outlines show what passed.</dd>
-<dt>Live, dead</dt><dd>Each pixel gets one label. Above the red threshold: dead, whether or not it is also green (the green dye is a counterstain, so it is on dead bacteria too). Above the green threshold with no red: live. Both are given as % of the whole image.</dd>
-<dt>Dead share</dt><dd>Dead area / (live + dead area): the part of the stained area that is dead. A colony can be partly live and partly dead, so this uses area, not colony counts. The heading shows the mean over the folder's used captures.</dd>
-<dt>Colonies</dt><dd>Separate stained spots in each channel, found the same way as Fiji's Analyze Particles${S.settings.min_size?`, ignoring spots smaller than ${S.settings.min_size} px`:''}. Green colonies include dead ones. Counts weigh a speck and a large colony equally, so they can disagree with the areas.</dd>
-<dt>Total area</dt><dd>All pixels above that channel's threshold, in pixels (1 px is about ${(+cur.um_per_px).toFixed(2)} µm across).</dd>
-<dt>Sizes</dt><dd>How many colonies are 1, 2–4, 5–9 or 10+ px, light to dark. Many tiny spots can mean noise.</dd>
-<dt>Saturated</dt><dd>Pixels at the camera's maximum, whose real brightness is lost. Flagged above ${q.saturated_pct}% (the table shows the higher of the two channels).</dd>
-<dt>Background</dt><dd>The median raw value of the channel, 0 to 4095. Most of each image is empty, so this is near 0.</dd>
-<dt>Sharpness</dt><dd>How sharp the brightfield is compared with the other captures in the folder. Flagged below ${Math.round(q.focus_ratio*100)}%.</dd>
-<dt>Replaced by</dt><dd>An older capture at the same spot as a later retake. Only the newest is used in the means and plots.</dd></dl></details></section>
+      <div><h3>Brightfield</h3><dl><dt>${term('Sharpness',`How sharp the brightfield is, compared with the other captures of the folder. Flagged below ${Math.round(Q.focus_ratio*100)}%.`)}</dt><dd class="${why('blur')?'warn':''}">${val(cur.focus!=null?Math.round(100*cur.focus/med)+'% of the folder median':'–','blur')}</dd></dl></div>${cur.use?leaveOut(name,cur.file):''}</div></div>${V.big}</section>`}
+    <section class="part"><div class="scroll"><table><thead><tr><th>Capture</th>${spots()?'':'<th class="r">Cut</th>'}${one?'<th class="r">Stained area</th><th class="r">Colonies</th><th class="r">Threshold</th>'+(oneSize()?'':'<th>Sizes</th>'):'<th class="r">Dead share</th><th class="r">Live area</th><th class="r">Dead area</th><th class="r">Green colonies</th><th class="r">Red colonies</th><th class="r">Green threshold</th><th class="r">Red threshold</th><th>Green sizes</th><th>Red sizes</th>'}<th class="r">Saturated</th><th class="r">Sharpness</th><th>Flags</th></tr></thead><tbody>
+    ${s.map(r=>`<tr class="go ${r.use?'':'off'}" data-open="${esc(to('images',name,r.file))}" ${!z&&r.file===cur.file?'aria-current="true"':''}><td><b>${esc(r.file)}</b>${r.use?'':`<small>Replaced by ${esc(r.retake_of||'a retake')}, not used</small>`}${r.use&&(S.figure?.leave_out||{})[name+'/'+r.file]!=null?'<small>Left out of the plots</small>':''}</td>${spots()?'':`<td class="r num">${r.cut+1}</td>`}${one?`<td class="r num">${pct(r.stained_density_pct)}</td><td class="r num">${r.green_count}</td><td class="r num">${r.green_threshold??'–'}</td>${oneSize()?'':`<td>${mix(r,'green',1)}</td>`}`:`<td class="r num">${pct(r.dead_fraction_pct,1)}</td><td class="r num">${pct(r.live_density_pct)}</td><td class="r num">${pct(r.dead_density_pct)}</td><td class="r num">${r.green_count}</td><td class="r num">${r.red_count}</td><td class="r num">${r.green_threshold??'–'}</td><td class="r num">${r.red_threshold??'–'}</td><td>${mix(r,'green',1)}</td><td>${mix(r,'red',1)}</td>`}<td class="r num ${!fixedCut()&&Math.max(r.green_saturated_pct,r.red_saturated_pct||0)>Q.saturated_pct?'warn':''}" ${one?'':`data-tip="Green ${r.green_saturated_pct.toFixed(2)}%, red ${(r.red_saturated_pct||0).toFixed(2)}%"`}>${Math.max(r.green_saturated_pct,r.red_saturated_pct||0).toFixed(2)}%</td><td class="r num ${r.focus<Q.focus_ratio*med?'warn':''}">${r.focus!=null?Math.round(100*r.focus/med)+'%':'–'}</td><td class="small ${r.qc_flags?'warn':'soft'}" ${r.qc_flags?`data-tip="${esc(flagsOf(r).map(x=>x.why).join('\n'))}"`:''}>${esc(uniq(flagsOf(r).map(x=>x.t)).join(', ')||'–')}</td></tr>`).join('')}
+    </tbody></table></div>${oneSize()?'':`<div class="key"><span>Sizes, light to dark:</span>${['1 px','2–4 px','5–9 px','10 px or more'].map((t,i)=>`<span><i style="background:${SIZE.green[i]}"></i>${one?'':`<i style="background:${SIZE.red[i]};margin-left:-4px"></i>`}${t}</span>`).join('')}</div>`}</section>
     ${markBar('images',f,'images and counts')}`;
   },
   files(name){
     if(name&&row(name)){const f=row(name),d=D[name];if(f.status==='new')return folderNav('files',name)+need('files',f);if(!d?.files)return folderNav('files',name)+loadingMsg(name);
       const ri=d.run_info,g=d.files.reduce((a,p)=>{const k=p.includes('/')?p.split('/')[0]:'';(a[k]||=[]).push(p);return a},{});
       const saved=f.saved==='saved',where=saved?name:d.rel;
-      return `${folderNav('files',name)}<h1 class="say"><span>${esc(name)}</span>${saved?`Saved: ${plural(d.files.length,'file')}, ready for plotting.`:f.saved==='unsaved'?'Changes not saved yet.':'Not saved yet.'}</h1>
-      ${saved?'':`<p class="lede">Saving copies these ${plural(d.files.length,'file')} into <code>${esc(S.config.output)}/${esc(name)}</code>${f.saved==='unsaved'?', replacing the earlier save':''}. Until then they are a working copy that the plots don't use.${f.adjusted?` ${plural(f.adjusted,'capture')} with adjusted brightness and contrast.`:''}</p>`}
-      <div class="actions">${saved||RO()?'':`<button class="btn" data-store="${esc(name)}">Save ${esc(name)}</button>`}<button class="btn quiet" data-reveal="${esc(where)}">Show in ${S.platform==='Darwin'?'Finder':'folder'}</button><button class="text" data-reveal="${esc(where)}/summary.csv">Show summary.csv</button></div>
-      <div class="two part" style="margin-top:28px"><div class="facts"><div><h3>When</h3><dl><dt>Processed</dt><dd>${esc(day(ri.finished))}${ri.edited?`, adjusted ${esc(day(ri.edited))}`:''}</dd><dt>Positions checked</dt><dd>${f.checks.positions?(f.checked_at?.positions?esc(day(f.checked_at.positions)):'yes, time not recorded'):'not yet'}</dd><dt>Images checked</dt><dd>${f.checks.images?(f.checked_at?.images?esc(day(f.checked_at.images)):'yes, time not recorded'):'not yet'}</dd><dt>Saved</dt><dd>${saved?(ri.saved?esc(day(ri.saved)):'yes'):'not yet'}</dd></dl></div><div><h3>Settings</h3><dl><dt>Engine</dt><dd>${ri.settings.engine==='imagej'?'Fiji':'Python'}</dd><dt>Smallest particle</dt><dd>${ri.settings.min_size||'any'}${ri.settings.min_size?' px':''}</dd><dt>Green display</dt><dd>${ri.settings.display.FITC.join(' to ')}</dd><dt>Red display</dt><dd>${ri.settings.display.TRITC.join(' to ')}</dd></dl></div><div><h3>Versions</h3><dl>${Object.entries(ri.versions).map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl></div></div>
-      <div class="facts"><div><h3>What's in it</h3><dl><dt>summary.csv</dt><dd>one row per capture: layout, live and dead area, colony counts, quality</dd><dt>area_profile.csv</dt><dd>live and dead pixels in 16 bands from the tube-center side to the outer side</dd><dt>particles/</dt><dd>one CSV per capture and channel, Fiji's columns</dd><dt>images/</dt><dd>composite, channels, brightfield, outlines</dd><dt>raw_oriented/</dt><dd>16-bit TIFFs, turned, to reopen in Fiji</dd><dt>run_info.json</dt><dd>settings, versions and input files</dd></dl></div>${ri.warnings.length?`<div><h3>Notes from processing</h3><ul class="small">${ri.warnings.map(w=>`<li>${esc(w)}</li>`).join('')}</ul></div>`:''}</div></div>
+      return `${folderNav('files',name)}<h1 class="say"><span>${esc(name)}</span>${saved?`Saved: ${plural(d.files.length,'file')}, ready for plotting.`:f.status==='outdated'?`Needs processing again before it can be saved.${f.saved==='none'?'':' An earlier save is there.'}`:f.saved==='unsaved'?`Changes not saved yet. ${changedText(f)}.`:'Not saved yet.'}</h1>
+      ${oldNote(f)}
+      ${saved||f.status==='outdated'?'':`<p class="lede">Saving copies these ${plural(d.files.length,'file')} into <code>${esc(S.config.output)}/${esc(name)}</code>${f.saved==='unsaved'?', replacing the earlier save':''}. Until then they are a working copy that the plots don't use.${f.adjusted?` ${plural(f.adjusted,'capture')} with adjusted brightness and contrast.`:''}</p>`}
+      <div class="actions">${saved||RO()||f.status==='outdated'?'':`<button class="btn" data-store="${esc(name)}">Save ${esc(name)}</button>`}<button class="btn quiet" data-reveal="${esc(where)}">Show in ${S.platform==='Darwin'?'Finder':'folder'}</button><button class="text" data-reveal="${esc(where)}/summary.csv">Show summary.csv</button></div>
+      <div class="two part" style="margin-top:28px"><div class="facts"><div><h3>When</h3><dl><dt>Processed</dt><dd>${esc(day(ri.finished))}${ri.edited?`, adjusted ${esc(day(ri.edited))}`:''}</dd><dt>Positions checked</dt><dd>${f.checks.positions?(f.checked_at?.positions?esc(day(f.checked_at.positions)):'yes, time not recorded'):'not yet'}</dd><dt>Images checked</dt><dd>${f.checks.images?(f.checked_at?.images?esc(day(f.checked_at.images)):'yes, time not recorded'):'not yet'}</dd><dt>Saved</dt><dd>${saved?(ri.saved?esc(day(ri.saved)):'yes'):'not yet'}</dd></dl></div><div><h3>Settings</h3><dl><dt>Engine</dt><dd>${ri.settings.engine==='imagej'?'Fiji':'Python'}</dd><dt>Smallest particle</dt><dd>${ri.settings.min_size||'any'}${ri.settings.min_size?' px':''}</dd><dt>Green display</dt><dd>${ri.settings.display.FITC.join(' to ')}</dd>${(ri.channels||['TRITC']).includes('TRITC')?`<dt>Red display</dt><dd>${ri.settings.display.TRITC.join(' to ')}</dd>`:''}</dl></div><div><h3>Versions</h3><dl>${Object.entries(ri.versions).map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl></div></div>
+      <div class="facts"><div><h3>What's in it</h3><dl><dt>summary.csv</dt><dd>one row per capture: layout, ${green()?'stained':'live and dead'} area, colony counts, quality</dd><dt>area_profile.csv</dt><dd>${green()?'stained':'live and dead'} pixels in 16 bands from ${spots()?'left to right':'the tube-center side to the outer side'}</dd><dt>particles/</dt><dd>one CSV per capture and channel, Fiji's columns</dd><dt>images/</dt><dd>composite, channels, brightfield, outlines, z-stack sums (SUM_…)</dd><dt>raw_oriented/</dt><dd>turned TIFFs to reopen in Fiji: 16-bit captures, 32-bit z-stack sums</dd><dt>run_info.json</dt><dd>settings, versions and input files</dd></dl></div>${ri.warnings.length?`<div><h3>Notes from processing</h3><ul class="small">${ri.warnings.map(w=>`<li>${esc(human(w))}</li>`).join('')}</ul></div>`:''}</div></div>
       <section class="part"><h2>Files</h2>${Object.entries(g).map(([k,a])=>`<details ${k===''?'open':''}><summary class="small" style="cursor:pointer;padding:6px 0">${k?esc(k)+'/':'This folder'} (${a.length})</summary><div class="tree">${a.map(p=>/\.(png|jpg)$/.test(p)?`<div><a href="/rev/${enc(name)}/${enc(p)}" target="_blank">${esc(k?p.slice(k.length+1):p)}</a></div>`:`<div><button class="text" style="color:inherit" data-reveal="${esc(where)}/${esc(p)}">${esc(k?p.slice(k.length+1):p)}</button></div>`).join('')}</div></details>`).join('')}</section>`;
     }
-    const c=S.config,saved=F.filter(f=>f.saved==='saved'&&f.status==='done'),ready=F.filter(f=>f.status==='done'&&f.saved!=='saved'),unchecked=ready.filter(f=>!f.checks.images).length;
-    return `<div class="bar"><span>Step 4</span></div><h1 class="say"><span>Save the results</span>${saved.length} of ${plural(F.length,'folder')} saved.</h1>
-    <p class="lede">Processing and your adjustments stay in a working copy until you save. Saving copies a folder into <code>${esc(c.output)}</code>, one subfolder per scan folder, and updates <code>experiment_summary.csv</code>. Plots use saved folders only.</p>
+    const c=S.config,saved=F.filter(f=>f.saved==='saved'&&f.status==='done'),ready=F.filter(f=>f.status==='done'&&f.saved!=='saved'),unchecked=ready.filter(f=>!f.checks.images).length,newer=ready.filter(f=>f.saved==='unsaved'),only=newer.filter(f=>!f.changed.includes('counts'));
+    return `<div class="bar"><span>Step 4</span></div><h1 class="say"><span>Save the results</span>${newer.length?`${newer.length} of ${plural(F.length,'folder')} ${newer.length===1?'has':'have'} changes since the last save.`:!saved.length&&old().some(f=>f.saved!=='none')?`${plural(old().filter(f=>f.saved!=='none').length,'folder')} saved earlier, with other settings.`:`${saved.length} of ${plural(F.length,'folder')} saved.`}</h1>
+    <p class="lede">Plots use saved folders only. Saving copies them from the working copy to <code>${esc(c.output)}</code>.${only.length?` ${only.length===ready.length?(only.length===1?'The folder':`All ${only.length} folders`)+' to save':`${only.length} of the ${plural(ready.length,'folder')} to save`} ${only.length===1?'has':'have'} the same counts as before, so the plots stay the same.`:''}</p>
     <div class="actions">${ready.length&&!RO()?`<button class="btn" data-store="*">Save ${plural(ready.length,'folder')}</button>`:''}<button class="btn quiet" data-reveal="">Show in ${S.platform==='Darwin'?'Finder':'folder'}</button>${saved.length?'<button class="text" data-reveal="experiment_summary.csv">Show experiment_summary.csv</button>':''}</div>
+    ${old().length?`<div class="pnote"><p><b>${plural(old().length,'folder')} ${old().length===1?'needs':'need'} processing again before saving.</b> ${whyOld(old())}</p>${againBtn(old())}</div>`:''}
     ${unchecked?`<p class="small warn" style="margin-top:10px">${plural(unchecked,'folder')} of these ${unchecked===1?'is':'are'} not checked on step 3 yet.</p>`:''}
-    <div class="scroll part" style="margin-top:20px"><table><thead><tr><th>Folder</th><th>Processing</th><th>Positions</th><th>Images and counts</th><th>Adjusted</th><th>Saved</th></tr></thead><tbody>${F.map(f=>`<tr class="go" data-open="files-${esc(f.name)}"><td><b>${esc(f.name)}</b></td><td>${statusText(f)}</td>${['positions','images'].map(s=>`<td><span class="st">${icon(state(s,f))}${{done:'Checked',live:'Not checked',fix:'Look again',ahead:'–'}[state(s,f)]}</span>${state(s,f)==='done'&&f.checked_at?.[s]?`<small>${esc(day(f.checked_at[s]))}</small>`:''}</td>`).join('')}<td class="num small">${f.adjusted?plural(f.adjusted,'capture'):'–'}</td><td>${savedText(f)}</td></tr>`).join('')}</tbody></table></div>${saved.length?methodsBox():''}`;
+    <div class="scroll part" style="margin-top:20px"><table><thead><tr><th>Folder</th><th>Processing</th><th>Positions</th><th>Images and counts</th><th>Adjusted</th><th>Saved</th></tr></thead><tbody>${F.map(f=>`<tr class="go" data-open="${esc(to('files',f.name))}"><td><b>${esc(f.name)}</b></td><td>${statusText(f)}</td>${['positions','images'].map(s=>`<td><span class="st">${icon(state(s,f))}${{done:'Checked',live:'Not checked',fix:'Look again',ahead:'–'}[state(s,f)]}</span>${state(s,f)==='done'&&f.checked_at?.[s]?`<small>${esc(day(f.checked_at[s]))}</small>`:''}</td>`).join('')}<td class="num small">${f.adjusted?plural(f.adjusted,'capture'):'–'}</td><td>${savedText(f)}</td></tr>`).join('')}</tbody></table></div>${F.some(f=>f.plots)?methodsBox():''}`;
   },
   plots(){
-    const done=F.filter(f=>f.saved==='saved');
+    const done=F.filter(f=>f.plots);
     if(!S.config.output)return `<h1 class="say">Plots <span>Choose folders first.</span></h1>`;
-    if(!done.length)return `<h1 class="say">Nothing to plot yet <span>Save at least one folder on step 4.</span></h1><p><a href="#files">Save results</a></p>`;
-    const seg=(k,opts,label)=>`<label class="f">${label}<div class="seg" style="margin:0">${opts.map(([v,t])=>`<button data-p="${k}" data-v="${esc(JSON.stringify(v))}" aria-pressed="${JSON.stringify(P[k])===JSON.stringify(v)}">${t}</button>`).join('')}</div></label>`;
-    const ctl={compare:[seg('measures',[['area','Area'],['cells','Colonies']],'Measure'),seg('unit',[['sample','Sample'],['folder','Scan folder']],'Each dot is a'),seg('split',[[false,'Condition'],[true,'Position'],['sample','Sample']],'Bars for'),seg('style',[['dots','Dots'],['bars','Bars'],['paired','Live + dead']],'Style')],
-      profile:[seg('bands',[[4,'4'],[8,'8'],[16,'16']],'Bands across the image'),seg('unit',[['sample','Sample'],['folder','Scan folder']],'Average over'),seg('units',[['um','µm'],['px','Pixels']],'Units')],
-      scatter:[seg('by',[['condition','One panel per condition'],['capture','One folder, panel per capture']],'Panels'),P.by==='capture'?`<label class="f">Folder<select id="pfolder">${done.map(f=>`<option ${f.name===P.folder?'selected':''}>${esc(f.name)}</option>`).join('')}</select></label>`:'',seg('sunits',[['px','Pixels'],['um','µm']],'Units'),seg('fixed',[[true,'Fixed, area 0 to 800 px'],[false,'Fit to the data']],'Axes')]}[P.kind];
-    const wait=!plotRes,r=plotRes||(oldRes?.out===S.config.output?oldRes:null);
-    return `<div class="bar"><span>Step 5, ${done.length} of ${plural(F.length,'folder')} saved</span></div><h1 class="say"><span>Plots</span>${{compare:'How do the conditions compare?',profile:'Where are live and dead areas, from the tube center to the outer layer?',scatter:'Where is each colony, and how big is it?'}[P.kind]}</h1>
-    <nav class="tabs" aria-label="Plot">${[['compare','Conditions compared'],['profile','Center to outer'],['scatter','Position and size']].map(([k,t])=>`<a href="#plots" data-p="kind" data-v='"${k}"' ${P.kind===k?'aria-current="page"':''}>${t}</a>`).join('')}</nav>
-    <div class="pctl">${ctl.join('')}</div>
-    ${figPanels(done,r,seg)}
-    ${P.kind!=='scatter'?`<p class="small soft" style="margin-top:12px;max-width:80ch">${P.unit==='sample'?`<b style="color:var(--ink)">Sample</b> is the number in the folder name: A3_P1 is condition A, sample 3, position P1. A sample's positions (A3_P1, A3_P2, A3_P3) are averaged into one dot, because they come from the same tube and aren't independent.`:`<b style="color:var(--ink)">Scan folder</b>: every folder (A3_P1, A3_P2, …) is its own dot. Positions of the same sample count as separate, so the error bars can look smaller than they really are.`}</p>`:''}
-    <div ${wait?'class="drawing" inert aria-busy="true"':''}>${r?.error?`<p class="warn part" style="margin-top:28px">${esc(r.error)}</p>`:!r?'<p class="soft part" style="margin-top:28px">Drawing…</p>':`
-    ${r.missing.length?`<p class="small soft" style="margin-top:22px">Uses the ${plural(r.folders.length,'folder')} saved so far. Not in it yet: ${esc(r.missing.join(', '))}.</p>`:''}
-    <p class="small soft" style="margin-top:${r.missing.length?6:22}px">${wait?'Drawing…':'Point at a dot or bar to see its numbers. Click a dot to open that folder on step 3.'}</p>
-    <figure class="figure">${r.svg}</figure>
-    ${saveBox(r)}
-    <details class="part" data-k="numbers" ${openP('numbers')?'open':''} style="margin-top:20px"><summary class="small" style="cursor:pointer;padding:6px 0">The numbers in this plot</summary><div class="scroll"><table class="small"><thead><tr>${Object.keys(r.table[0]||{}).map(k=>`<th>${esc(k.replace(/_/g,' '))}</th>`).join('')}</tr></thead><tbody>${r.table.map(t=>`<tr>${Object.values(t).map(v=>`<td class="num">${esc(v??'–')}</td>`).join('')}</tr>`).join('')}</tbody></table></div></details>${savedList()}`}</div>`;
+    if(!done.length&&old().length)return `<div class="bar"><span>Step 5</span></div><h1 class="say"><span>Nothing to plot yet</span>The settings have changed, so ${plural(old().length,'folder')} ${old().length===1?'needs':'need'} processing again.</h1><p class="lede">Then save on step 4, and the plots come back.</p><div class="actions">${againBtn(old())}</div>`;
+    if(!done.length)return `<div class="bar"><span>Step 5</span></div><h1 class="say"><span>Nothing to plot yet</span>${F.some(f=>f.saved==='unsaved')?`${plural(F.filter(f=>f.saved==='unsaved').length,'folder')} processed again and not saved yet.`:'Save at least one folder on step 4.'}</h1><p class="lede">Plots use saved folders only.${F.some(f=>f.saved==='unsaved')?' The earlier saves were made with other settings.':''}</p><div class="actions"><a class="btn" href="#files">Save results</a></div>`;
+    if(savedOf!==S.config.output){savedOf=S.config.output;SAVED=null;loadSaved()}
+    const wait=!plotRes,r=plotRes||(oldRes?.out===S.config.output?oldRes:null),ask=PLOTKINDS();
+    return `<div class="bar"><span>Step 5</span></div><h1 class="say"><span>${ask.find(([k])=>k===P.kind)[2]}</span>${plotHas(r)}</h1>
+    <p class="lede" style="max-width:none">${plotLead()}</p>
+    <div class="ptop"><nav class="tabs" aria-label="Plot">${ask.map(([k,t,w])=>`<a href="#plots" data-p="kind" data-v='"${k}"' data-tip="${w}" ${P.kind===k?'aria-current="page"':''}>${t}</a>`).join('')}</nav><button class="text" id="popts" data-popts aria-pressed="${!!openP('noopts')}" data-tip="${openP('noopts')?'Show the options beside the plot':'More room for the plot'}" data-key="O">${openP('noopts')?'Show':'Hide'} options</button></div>
+    <div class="pwork${openP('noopts')?' full':''}">${plotPanel(done,r,wait)}
+    <section class="pout${wait?' drawing':''}" aria-label="Plot" aria-busy="${wait}"><div class="phead small">${(r?.cautions||[]).map(c=>{const by={};c.images.forEach(([n,f])=>(by[n]||=[]).push(f));return `<details class="which left warn"><summary>${esc(c.text)}</summary><div><p>${esc(c.why)}</p>${Object.entries(by).map(([n,a])=>`<p>${esc(n)}: ${a.map(f=>`<a class="act" href="#${to('images',n,f)}">${esc(f)}</a>`).join(', ')}</p>`).join('')}</div></details>`}).join('')}${leftOut()?`<button class="text soft" data-pt="all" data-tip="Left out of all plots: ${esc(leftOut())}">${leftOut().split(', ').reduce((n,x)=>n+parseInt(x),0)} left out</button>`:''}
+      <span class="psize"><span class="drawn"><button class="text" data-print>Print size</button><span class="soft num"><span id="pinch"></span><span id="pscale"></span></span></span><span class="soft now" aria-hidden="${!wait}">Drawing…</span></span></div>
+    ${r?.error?`<p class="warn">${esc(r.error)}</p>`:!r?'':`<div class="figs" ${wait?'inert':''}><figure class="figure">${r.svg}</figure>${numbersBox(r)}</div>`}</section></div>`;
   },
   settings(){
     const s=S.settings,d=S.defaults;
@@ -276,55 +357,378 @@ const views={
     return `<h1 class="say"><span>Settings for this experiment</span>Saved in the results folder, so everyone who opens it uses the same.</h1>
     <div class="two part" style="margin-top:32px"><section><h2>Particle analysis</h2>
       <label class="f">Engine<div class="seg" style="margin:0"><button data-engine="python" aria-pressed="${s.engine==='python'}">Python</button><button data-engine="imagej" aria-pressed="${s.engine==='imagej'}" ${S.java?'':'disabled'}>Fiji${S.java?'':' (optional, not installed)'}</button></div></label>
-      <p class="small soft" style="margin-top:8px">Use Python. It gives the same particles, area and shape values as Fiji's Analyze Particles, needs nothing else installed and is faster. Fiji is an optional check (see the README).</p>
-      <label class="f" style="margin-top:20px;max-width:220px">Smallest particle, in pixels<input id="min" type="number" min="0" step="1" value="${s.min_size}"></label>
-      <p class="small soft" style="margin-top:8px">1 counts every particle, like the old Fiji script. Raise it to leave out single-pixel specks.</p></section>
-      <section><h2>Brightness and contrast of the saved images</h2><p class="small soft">Raw values (0 to 4095) shown as black and full colour. Only the images change; counts use the raw data.</p>
-      ${[['FITC','Green (FITC)'],['TRITC','Red (TRITC)']].map(([k,t])=>`<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px"><label class="f">${t}, black at<input id="${k}lo" type="number" min="0" value="${s.display[k][0]}"></label><label class="f">full at<input id="${k}hi" type="number" min="1" value="${s.display[k][1]}"></label></div>`).join('')}
-      <p class="small soft" style="margin-top:8px">Default: green ${d.display.FITC.join(' to ')}, red ${d.display.TRITC.join(' to ')}.</p></section></div>
-    <div class="actions part"><button class="btn" id="save">Save settings</button><button class="text" id="reset">Back to defaults</button><span class="small soft">Folders processed with other settings will show “Settings changed” until processed again.</span></div>`;
+      <p class="small soft" style="margin-top:8px">Both find the same particles. Python is faster and needs nothing else installed.</p>
+</section>
+      <section><h2>Brightness and counting</h2><p class="small">${needRange()?'Not chosen yet.':`${cap(rangeText())}, for every image. ${countText()}.`}${canRange()?` <button class="act" data-rangeopen>${needRange()?'Choose':'Change'} on step 1</button>`:''}</p>
+      <p class="small soft" style="margin-top:8px">${canRange()?'Step 1 shows what a change does to the images and the counts.':job.running?'Can be changed when processing has finished.':'The scans are needed to change this.'}</p></section></div>
+    <div class="actions part"><button class="btn" id="save">Save settings</button>${resetAsk?`<span>Back to the defaults?${F.some(f=>f.status==='done')?` ${plural(F.filter(f=>f.status==='done').length,'folder')} may need processing again.`:''}</span><button class="btn quiet" id="reset">Yes, use the defaults</button><button class="text" data-resetask="0">Keep mine</button>`:'<button class="text" data-resetask="1">Back to defaults…</button>'}<span class="small soft">Folders processed with other settings will show “Process again” on step 1.</span></div>`;
   }
 };
+// ---------- step 1. What the scans are and what looks unusual comes from cellpipe/survey.py.
+// On top: what to do next, and beside it what is settled. Then the one choice that is needed, the
+// folders laid out as the experiment was planned (conditions down, days across), and what looks unusual.
+const both=v=>v.includes('FITC')&&v.includes('TRITC'),canProcess=()=>!O||O.channels.some(([v])=>v.includes('FITC')),needRange=()=>onStep1()&&!S.settings.range_set&&canProcess();
+const spots=()=>S?.layout==='spots',oneSize=()=>S.settings.min_size>=10;   // with specks left out, every colony is in the largest size class
+const onStep1=green;let resetAsk=false;   // brightness and smallest colony are chosen on step 1
+let editing=null,picking=false,Rbusy=false,Ropen=false;
+const CHN={FITC:'green',TRITC:'red',TD:'brightfield'},cap=s=>s.charAt(0).toUpperCase()+s.slice(1),uniq=a=>[...new Set(a)],num=(a,b)=>String(a).localeCompare(String(b),undefined,{numeric:true});
+const parts_=p=>(p||'').split(/[\\/]/).filter(Boolean),base=p=>parts_(p).pop()||'',shortPath=p=>p.length<=40?p:'…/'+parts_(p).slice(-2).join('/');
+const range2=a=>{const v=a.map(x=>x[0]).sort(num);return v.length<2?v[0]??'–':`${v[0]} to ${v.at(-1)}`};
+const posLink=(n,t)=>`<a class="act" href="#${to('positions',n)}">${esc(t||n)}</a>`;
+
+// Folders of separate places whose positions aren't checked yet and that have nothing to look at there
+const PLACE=['count','copy','order','name','days','set','unreadable','stack-place'],calm=()=>spots()?F.filter(f=>state('positions',f)==='live'&&!f.retakes&&!findingsOf(f.name).some(x=>!x.fine&&PLACE.includes(x.rule))):[];
+const findingsOf=n=>O?.findings[n]||[];
+const allFindings=()=>O?F.flatMap(({name:n})=>findingsOf(n).map(x=>({...x,folder:n}))):[];
+// One row per kind of finding, whatever the folder, so the same remark isn't repeated
+const TITLE={stacks:'Z-stacks missing',count:'Unusual number of places',name:'Unusual image name',order:'Image taken out of order',copy:'The same scan twice',days:'Scanned on several days',
+  objective:'Different objective',um:'Different pixel size',zoom:'Different scanner zoom',average:'Different line averaging',channels:'Different channels',width:'Different image size',slices:'Unusual number of slices','stack-place':'Z-stack at another place',unreadable:'Files that can’t be read',other:'Files the app can’t use',set:'A folder may be missing',alike:'Condition written differently',settings:'Taken with other settings'};
+// The list keeps what it had when the page was opened: what is settled stays in its place with an Undo, so
+// the next button isn't suddenly under the pointer.
+let OddAll=[];
+function oddItems(){const now=allFindings(),key=x=>x.folder+'|'+x.id,by=new Map(now.map(x=>[key(x),x])),out=x=>!!x.file&&(S.settings.ignore?.[x.folder]||[]).includes(x.file),had=new Set(OddAll.map(key));
+  OddAll=OddAll.map(x=>({...x,...by.get(key(x)),out:out(x),gone:!by.has(key(x))})).filter(x=>!x.gone||x.out).concat(now.filter(x=>!had.has(key(x))).map(x=>({...x,before:x.fine})));return OddAll}
+const RANK=['unreadable','other','copy','settings','count','set','alike'];
+function kinds(fine,of=oddItems().filter(x=>!!x.before===!!fine)){const by={};
+  of.forEach(x=>(by[x.rule]||=[]).push(x));
+  return Object.entries(by).map(([k,l])=>{const x=l[0],[r,c]=/^(gain|laser)-/.test(k)?k.split('-'):[k],n=uniq(l.map(y=>y.folder)).length,i=RANK.indexOf(r);
+    return {k,l,settled:l.every(y=>y.out||!!y.fine!==!!fine),title:`${c?`${cap(c)} ${r==='gain'?'detector gain':'laser power'} out of range`:TITLE[r]||'Unusual'}${n>1?` in ${n} folders`:''}`,rank:i<0?x.file||r==='order'?10:11:i}}).sort((a,b)=>a.rank-b.rank||b.l.length-a.l.length)}
+const openKinds=()=>kinds(false,oddItems().filter(x=>!x.fine&&!x.out));   // as it is now, wherever the list shows it
+const MANY=8;   // of one kind are shown; the rest open with a click
+function kindText({l}){const x=l[0],ro=RO()||!S.config.output,rest=(a,f)=>a.length<=MANY+2?a.map(f).join(''):a.slice(0,MANY).map(f).join(''),more=(a,f,cls)=>a.length<=MANY+2?'':`<details class="small more" data-k="more-${esc(x.rule)}" ${openP('more-'+x.rule)?'open':''}><summary>${a.length-MANY} more</summary><div class="${cls}">${a.slice(MANY).map(f).join('')}</div></details>`;
+  const out=y=>!y.file||ro||y.fine||l.length<2?'':y.out?` <span class="soft">Left out.</span> <button class="act" data-ignore="0" data-f="${esc(y.folder)}" data-id="${esc(y.file)}">Undo</button>`:` <button class="act" data-ignore="1" data-f="${esc(y.folder)}" data-id="${esc(y.file)}">Leave it out</button>`;
+  if(l.length===1)return `<p>${esc(x.text)}</p><div class="wherel">${posLink(x.folder)}</div>`;
+  if(l.every(y=>y.text===x.text&&!y.file)){const f=y=>posLink(y.folder);return `<p>${esc(x.text)}</p><div class="wherel">${rest(l,f)}</div>${more(l,f,'wherel')}`}
+  const f=y=>`${posLink(y.folder)}<span>${esc(y.text)}${out(y)}</span>`;return `<div class="where">${rest(l,f)}</div>${more(l,f,'where')}`}
+const items=l=>esc(JSON.stringify(l.filter(x=>!x.out).map(x=>({folder:x.folder,item:x.id}))));
+function oddRow(k,fine){const x=k.l[0],ro=RO()||!S.config.output,one=k.l.length===1&&x.file,allOut=k.l.every(y=>y.out),done=k.settled;
+  const acts=ro?'':done?`<span class="small soft">${allOut?'Left out':fine?'Unusual again':'Marked as fine'}</span>${allOut?one?`<button class="btn quiet little" data-ignore="0" data-f="${esc(x.folder)}" data-id="${esc(x.file)}">Undo</button>`:'':`<button class="btn quiet little" data-fine="${fine?1:0}" data-items="${items(k.l)}">Undo</button>`}`
+    :fine?`<button class="btn quiet little" data-fine="0" data-items="${items(k.l)}">Show as unusual again</button>`:`${one?`<button class="btn quiet little" data-ignore="1" data-f="${esc(x.folder)}" data-id="${esc(x.file)}">Leave this scan out</button>`:''}<button class="btn quiet little" data-fine="1" data-items="${items(k.l)}" aria-label="It's fine: ${esc(k.title)}">It's fine</button>`;
+  return `<div class="oddr${done?' done':''}" id="odd-${esc(k.k)}"><h3>${esc(k.title)}</h3><div>${kindText(k)}</div><div class="acts">${acts}</div></div>`}
+function oddBox(){const open=kinds(),n=open.filter(k=>!k.settled).length,fine=kinds(true),here=new Set(OddAll.filter(x=>x.out).map(x=>x.folder+'|'+x.file)),left=Object.entries(S.settings.ignore||{}).flatMap(([n,a])=>O.names[n]?a.map(f=>[n,f]):[]).filter(x=>!here.has(x.join('|')));
+  return `${open.length?`<section class="sec" id="odd"><h2 style="margin-bottom:12px">${n?plural(n,'unusual thing'):'Nothing unusual left'}</h2><div class="odd">${open.map(k=>oddRow(k)).join('')}</div></section>`:''}
+  ${left.length?`<details class="small fined" data-k="leftout" ${left.length<4||openP('leftout')?'open':''}><summary>${plural(left.length,'scan')} left out</summary><div class="where">${left.map(([n,f])=>`${posLink(n)}<span>${esc(f)} ${RO()?'':`<button class="act" data-ignore="0" data-f="${esc(n)}" data-id="${esc(f)}">Use it again</button>`}</span>`).join('')}</div></details>`:''}
+  ${fine.length?`<details class="small fined" id="fined" data-k="fined" ${openP('fined')?'open':''}><summary>${fine.length} marked as fine</summary><div class="odd">${fine.map(k=>oddRow(k,1)).join('')}</div></details>`:''}`}
+// The findings of one folder, on step 2
+function findingList(name){const a=findingsOf(name).filter(x=>!x.fine),ro=RO()||!S.config.output;
+  return a.length?`<div class="part" style="margin-top:24px"><h3>Worth a look</h3><ul class="finds">${a.map(x=>`<li><span>${esc(x.text)}</span>${ro?'':`<span class="acts">${x.file?`<button class="btn quiet little" data-ignore="1" data-f="${esc(name)}" data-id="${esc(x.file)}">Leave this scan out</button>`:''}<button class="btn quiet little" data-fine="1" data-items="${items([{...x,folder:name}])}">It's fine</button></span>`}</li>`).join('')}</ul></div>`:''}
+
+// 1. next (left) and settled (right). The path fields are always there, hidden until they are changed,
+// because the folder pickers fill them in.
+const pathRow=(id,t,k,val,force)=>editing===id||force?`<div><dt><label for="${id}">${t}</label></dt><dd class="edit"><input id="${id}" value="${esc(val)}" placeholder="${id==='in'?'/Volumes/…/JZ2_017':'A separate folder for the results'}" spellcheck="false"><button class="btn quiet little" data-pick="${id}">Choose…</button></dd>${force?'':'<button class="act" data-edit="">Cancel</button>'}</div>`
+  :`<div><dt>${t}</dt><dd class="p" title="${esc(val)}">${esc(shortPath(val||'–'))}<input id="${id}" type="hidden" value="${esc(val)}"></dd>${job.running?'':`<button class="act" data-edit="${id}" aria-label="Change the ${t.toLowerCase()} folder">Change</button>`}</div>`;
+function pathWarnBox(){const w=pathWarn;return w?`<div class="pwarn" role="alert"><p><span class="warn">This results folder holds ${esc(base(w.owner))}'s results.</span></p>
+  <p class="small soft">Using it for ${esc(base(w.input))} mixes the two experiments in the plots and the summary, and folders with the same names (like A3_P1) would be replaced when you save them.</p>
+  <div class="acts"><button class="btn" data-pw="new" data-tip="${esc(w.free)}">Use a new folder for ${esc(base(w.input))}</button><button class="btn quiet" data-pw="anyway">Use it anyway</button><button class="act" data-pw="cancel">Cancel</button></div></div>`:''}
+let Recent={total:0,list:[]};   // other experiments used on this computer, from /api/recent
+// The three latest on one line, whatever their number and names; the others are in the list behind "All"
+const pastData=r=>esc(JSON.stringify({input:r.input,output:r.output})),pastName=r=>base(r.input||r.output);
+function recents(){const a=Recent.list.filter(r=>r.state!=='away'&&r.state!=='gone').slice(0,3),twin=r=>[...a,S.config].filter(x=>pastName(x)===pastName(r)).length>1;
+  return a.map(r=>`<button class="btn quiet little" data-recent="${pastData(r)}" ${job.running?'disabled':''} data-tip="${esc(`${r.input||'Results only'}\nResults: ${r.output||'none yet'}${r.saved?`\n${plural(r.saved,'folder')} saved`:''}`)}"><span>${esc(pastName(r))}</span>${twin(r)?`<small>${esc(base((r.output||r.input).split(/[\\/]/).slice(0,-1).join('/'))+'/'+base(r.output||r.input))}</small>`:''}</button>`).join('')+(Recent.total?`<button class="act" data-allrecent>All ${Recent.total}</button>`:'')}
+// The history: every experiment used on this computer, the latest first
+let Past=null,pastQ='';
+async function openPast(){const g=$('#past');pastQ='';Past=null;drawPast();g.showModal();try{Past=(await api('/api/recent?all=1')).list}catch(e){g.close();return say(e.message)}drawPast()}
+const ago=t=>{if(!t)return 'Opened before';const d=new Date(t),n=Math.round((new Date().setHours(0,0,0,0)-new Date(t).setHours(0,0,0,0))/864e5);return n<1?'Today':n===1?'Yesterday':n<7?d.toLocaleDateString([],{weekday:'long'}):d.toLocaleDateString([],{month:'short',day:'numeric',...(d.getFullYear()===new Date().getFullYear()?{}:{year:'numeric'})})};
+function drawPast(){const g=$('#past'),w=pastQ.toLowerCase(),a=(Past||[]).filter(r=>!w||`${r.input} ${r.output}`.toLowerCase().includes(w));let when='';
+  const note=r=>r.state==='away'||r.state==='gone'?cap(r.note):[r.saved?`${r.saved}${r.total?` of ${r.total}`:''} saved`:'Nothing saved',r.state==='results'?r.note||'results only':''].filter(Boolean).join(', ');
+  show(g,`<div class="pasth"><h2>Past scans</h2><button class="act" data-pastclose>Close</button></div>${(Past||[]).length>8?`<input id="pastq" type="search" placeholder="Find by name or folder" value="${esc(pastQ)}" aria-label="Find in past scans">`:''}
+  <div class="pastl">${!Past?`<p class="small soft">${SPIN} Looking for the folders</p>`:!a.length?`<p class="small soft">${w?'Nothing with that name.':'Nothing here yet.'}</p>`:a.map(r=>{const t=ago(r.opened),h=t===when?'':`<h3>${esc(when=t)}</h3>`,can=!r.removed&&r.state!=='away'&&!job.running;
+    return `${h}<div class="pastr${r.removed||!can?' off':''}"><button class="pasto" data-recent="${pastData(r)}" ${can?'':'disabled'}><b>${esc(pastName(r))}</b><span class="soft">${esc(r.input||r.output)}</span>${r.input&&base(r.output)!==base(r.input)?`<span class="soft">Results: ${esc(r.output||'none yet')}</span>`:''}</button><span class="small soft">${r.removed?'Taken off the list':esc(note(r))}</span><button class="act" data-forget="${r.removed?0:1}" data-e="${pastData(r)}" aria-label="${r.removed?'Put back':'Take off the list'}: ${esc(pastName(r))}">${r.removed?'Undo':'Remove'}</button></div>`}).join('')}</div>
+  <p class="small soft" style="margin:12px 0 0">${job.running?'Wait until processing has finished to open another one. ':''}Removing takes it off this list only. No files are deleted.</p>`)}
+$('#past').addEventListener('click',async e=>{const g=$('#past'),b=e.target.closest('button');if(e.target===g||b&&'pastclose' in b.dataset)return g.close();if(!b)return;
+  if(b.dataset.recent){const r=JSON.parse(b.dataset.recent);g.close();$('#in').value=r.input;$('#out').value=r.output;setPaths(true)}
+  else if(b.dataset.forget){const r=JSON.parse(b.dataset.e),on=b.dataset.forget==='1';try{Recent=await api('/api/recent',{...r,removed:on});Past.find(x=>x.input===r.input&&x.output===r.output).removed=on;drawPast();draw()}catch(err){say(err.message)}}});
+$('#past').addEventListener('input',e=>{if(e.target.id==='pastq'){pastQ=e.target.value;drawPast()}});
+function ownAxes(){const o=Object.fromEntries(Object.keys(AX0).filter(k=>k in P).map(k=>[k,P[k]]));if(!Object.keys(o).length)return;setAxes(P.kind,o);Object.keys(o).forEach(k=>delete P[k]);try{localStorage.setItem('plot2',JSON.stringify(P))}catch(e){}}
+// Nothing to show yet, or the folders are gone: only the two folders to choose
+function startBox(){const c=S.config,rec=recents(),w=pathWarn,
+  head=S.output_missing?`The results folder isn't there. <span>${esc(c.output)} was moved, renamed or is on a drive that isn't connected.</span>`:S.input_missing?`Scans not found. <span>${esc(c.input)} isn't there. Connect the drive, or choose the scan folder again.</span>`:c.input?'No scans found. <span>This folder has no single-image .nd2 scans, in it or in its subfolders.</span>':'Which scans do you want to count?',
+  f=(id,t,hint,val,ph)=>`<div><label for="${id}">${t}</label><span class="small soft">${hint}</span><div class="in"><input id="${id}" value="${esc(val)}" placeholder="${ph}" spellcheck="false"><button class="btn ${id==='out'||S.output_missing?'quiet':''}" data-pick="${id}">Choose…</button></div></div>`;
+  return `<div class="bar"><span>Step 1</span></div><h1 class="say">${opening?`Opening ${esc(opening)} ${SPIN}`:head}</h1>${S.output_missing&&!w&&!opening?`<div class="actions"><button class="btn" data-pick="out">Choose it again…</button><button class="btn quiet" data-fresh>Start a new one there</button></div><p class="small soft">Nothing is written until you choose. If the folder is on a drive, connect it and this page continues by itself.</p>`:''}<div class="start">
+  ${f('in','Scans','The folder that holds the scan folders (for example JZ2_017), or one scan folder (for example A3_P1). The scans are only read.',w?w.input:c.input,'/Volumes/…/JZ2_017')}
+  ${f('out','Results','A separate folder. It gets one subfolder per scan folder.',w?w.output:c.output,'Filled in when you choose the scans')}
+  ${pathWarnBox()}${rec?`<div><span class="small soft">Or go on with</span><div class="recent2" style="margin-top:8px">${rec}</div></div>`:''}</div>`}
+function nextBox(){
+  const c=S.config,done=F.filter(f=>f.status==='done'),todo=F.filter(f=>f.status!=='done'),all=todo.length===F.length,n=F.length,open=O?openKinds().length:0,ims=F.reduce((a,f)=>a+f.n,0),rt=F.reduce((a,f)=>a+f.retakes,0),
+    fail=F.filter(f=>job.errors?.[f.name]).length,lay=F.filter(f=>f.layout_warnings.length).length,out=old().length,w=pathWarn,ro=RO();
+  const ready=!ro&&!opening&&!job.running&&c.output&&!todo.length&&!needRange()&&!fail&&!job.problem;
+  const say=opening?`Opening ${SPIN}`:ro?`Results only: ${plural(n,'folder')}.`:job.running?`Processing ${job.total>1?`folder ${Math.min(job.total,job.total-(job.queue?.length||0))} of ${job.total}`:esc(job.current||'')} ${SPIN}`:!c.output?'Next: choose a folder for the results.':!canProcess()?'These scans can be looked at but not processed.':needRange()?'Next: choose the brightness range.'
+    :!todo.length?n===1?'The folder is processed.':fail?`${n-fail} of ${n} folders are processed.`:`All ${n} folders are processed.`:out===todo.length?`Next: process ${out===1?esc(old()[0].name):`${out===n?'all ':''}${out} folders`} again.`:all?n===1?`Next: process ${esc(F[0].name)}.`:`Next: process all ${n} folders.`:`${done.length} of ${n} folders are processed.`;
+  const what=ro?`${c.input?`The scans at ${esc(c.input)} aren't connected`:'No scan folder is chosen'}, so you can look at the results, images and plots, but not process, adjust, check or save.`
+    :`${plural(n,'folder')}, ${plural(ims,'image')}${rt?` (${plural(rt,'retake')})`:''}${green()?'. There is no red, so stained area and colonies are measured, not live and dead':' in green and red'}.${canProcess()?'':' They have no green channel, and that is the one that is counted.'}${out?' '+whyOld(old()):''}`;
+  const jobs=`<div class="going"><div class="actions"><a class="btn quiet" href="#positions">Check positions meanwhile</a>${job.queue?.length?'<button class="act" data-cancel>Stop after this folder</button>':''}</div><div class="prog"><div class="line" role="progressbar" aria-label="${esc(job.current||'')}" aria-valuemin="0" aria-valuemax="${job.steps||1}" aria-valuenow="${job.step||0}"><i style="width:${job.steps?100*job.step/job.steps:0}%"></i></div><p class="small soft" style="margin:0">${job.current?`${esc(job.current)}: ${esc(job.message||'')}`:'Starting'}</p></div></div>`;
+  const go=ro||!c.output||!canProcess()||needRange()&&!done.length?'':job.running?jobs
+    :picking?`<div class="actions"><button class="btn" id="go" data-run="sel" ${sel.size?'':'disabled'}>Process ${sel.size?plural(sel.size,'folder'):'the ticked folders'}</button><button class="act" data-picking="0">Cancel</button><label class="small soft"><input type="checkbox" id="all" ${sel.size===n?'checked':''}> All folders</label></div>`
+    :`<div class="actions">${todo.length&&!needRange()?`<button class="btn" id="go" data-run="new">Process ${all?n===1?esc(F[0].name):`all ${n} folders`:todo.length===1?esc(todo[0].name):`the ${todo.length} folders left`}${out===todo.length?' again':''}</button>`:''}${done.length?`<a class="btn ${todo.length?'quiet':''}" href="#positions">${todo.length?'Check positions':'Next: check positions'}</a>`:''}${needRange()||n===1&&!done.length?'':`<button class="act" data-picking="1">${all&&!out?'Process only some':'Process some again'}</button>`}</div>`;
+  const stacks=F.filter(f=>f.stacks_missing?.length).length;
+  return `<div class="bar"><span>Step 1</span></div><section class="top"><div><h1 class="say"><span>${esc(opening||base(ro?c.output:c.input))}</span>${ready?`<em class="ok">${say}</em>`:say}</h1><p class="sum">${what}</p>
+    ${open?`<a class="act flag" href="#odd">${icon('odd')}${plural(open,'thing looks','things look')} unusual</a>`:fail||lay||ro||!O?'':allFindings().length?`<p class="flag soft">${icon('done')}<span>Nothing new looks unusual. <a class="act" href="#odd">${plural(kinds(false,oddItems()).length,'thing')} marked as fine${OddAll.some(x=>x.out)?' or left out':''}</a></span></p>`:`<p class="flag soft">${icon('done')}Nothing looks unusual.</p>`}
+    ${job.problem&&!job.running?`<p class="flag warn">${icon('fix')}Processing stopped. ${esc(job.problem)}</p>`:''}${fail||lay?`<p class="flag warn">${icon('fix')}${[fail&&`${plural(fail,'folder')} failed`,lay&&`${plural(lay,'folder has','folders have')} a layout problem`].filter(Boolean).join(', ')}. Marked below.</p>`:''}${go}
+    ${!ro&&!job.running&&stacks?`<div class="actions"><button class="btn quiet" data-stacks="*">Add up z-stacks in ${plural(stacks,'folder')}</button><span class="small soft">Processed before z-stacks were included. Counts and checks stay as they are.</span></div>`:''}</div>
+  <div><dl class="set">${Recent.total?`<div><dt>Past scans</dt><dd class="recent2" style="grid-column:2/-1">${recents()}</dd></div>`:''}${pathRow('in','Scans','input',w?w.input:c.input||'',!c.input)}${pathRow('out','Results','output',w?w.output:c.output||'',!c.output)}
+    ${O&&!ro?`<div><dt><label for="layout">Layout</label></dt><dd style="grid-column:2/-1"><select id="layout" ${job.running||!c.output?'disabled':''}>${[['tube','4 around each tube cut, turned'],['spots','Separate spots, not turned']].map(([v,t])=>`<option value="${v===O.detected?'auto':v}" ${(O.chosen==='auto'?O.detected:O.chosen)===v?'selected':''}>${t}${v===O.detected?' (detected)':''}</option>`).join('')}</select></dd></div>`:''}
+    ${needRange()?'':`<div><dt>Brightness</dt><dd>${cap(rangeText())}</dd>${!canRange()||Ropen?'':'<button class="act" data-rangeopen aria-label="Change the brightness, what counts and the smallest colony">Change</button>'}</div><div><dt>Counting</dt><dd style="grid-column:2/-1">${countText()}</dd></div>`}</dl>
+    </div></section>${pathWarnBox()}`}
+
+// 2. the brightness window, the same for every experiment: the numbers, what they do to four images, and
+// what that means for all of them. Scans without red: one range, suggested from the images, which has to be
+// chosen once; everything above black counts. Scans with red: the lab's ranges for green and red are the
+// standard, and the threshold is picked on each image as shown. Nothing is used until it is chosen.
+// Only the answer to the newest question is used: an older one can arrive later. R0 is what the window
+// opened with, to show what a change does and to go back to.
+let Rone=null,Rnow=null,Rlook=0;   // the example shown alone, the numbers its picture has already
+let Rseq=0,R0=null,Rahead=null,Rfar='';   // Rfar: how far the first reading is, shown where the images will be
+const rWait=()=>R?.error&&!R0?"Couldn't read the images":SPIN+(R||R0?'Loading the image':Rfar||'Loading the image');
+async function rangeFar(n){if(n!==Rseq||!Rbusy||R)return;
+  try{const r=await api('/api/range/progress');if(n===Rseq&&Rbusy&&!R&&r.total){Rfar=`${r.doing} image ${Math.min(r.done+1,r.total)} of ${r.total}`;document.querySelectorAll('.choose .wait>span,.choose .far').forEach(x=>x.innerHTML=SPIN+Rfar)}}catch(e){}
+  setTimeout(rangeFar,700,n)}
+const canRange=()=>!!O&&!!S.config.output&&!RO()&&canProcess()&&!job.running;
+const smallText=()=>S.settings.min_size>1?`colonies of ${S.settings.min_size} px or more`:'every colony';
+const rangeText=()=>{const d=S.settings.display;return `${green()?d.FITC.join(' to '):`green ${d.FITC.join(' to ')}, red ${d.TRITC.join(' to ')}`}, ${smallText()}`};
+const countText=()=>{const s=S.settings,g=s.count_from.FITC,x=s.count_from.TRITC;return !fixedCut()?"Fiji's method, for each image":green()||g===x?`From ${g}% of full${green()?' green':', green and red'}`:`From ${g}% of full green, ${x}% of full red`};
+const RIN={rcf:'cf',rcf2:'rcf',rlo:'lo',rhi:'hi',rlo2:'rlo',rhi2:'rhi',rmin:'min'},isRin=t=>t.id in RIN;   // the fields, and what the app calls them
+let Rtyped=null,Rseen=null,Rlooking=false;   // what is in the fields, if it was changed; what the pictures show of it; whether they are loading
+const form=()=>({...asked(R),...Rtyped}),filled=v=>Object.entries(v).every(([k,x])=>x!==''&&(/cf$|how/.test(k)||Number.isInteger(+x)&&+x>=0))&&+v.lo<+v.hi&&!(+v.rlo>=+v.rhi)&&[v.cf,v.rcf??0].every(x=>x>=0&&x<100);
+const asked=(r,of='')=>({lo:r[of?'suggested':'range'][0],hi:r[of?'suggested':'range'][1],cf:r[of+'level'],...(r.red?{rlo:r[of+'red'][0],rhi:r[of+'red'][1],rcf:r[of+'redlevel']}:{}),min:r[of+'smallest'],how:r[of+'how']});
+const sameAs=(a,b)=>Object.keys(a).every(k=>String(a[k])===String(b[k])||/cf$/.test(k)&&a.how==='image'&&b.how==='image');
+async function loadRange(v){const n=++Rseq;Rbusy=true;Rfar='';if(!R)setTimeout(rangeFar,700,n);if(route()[0]==='folders'&&$('.choose'))draw();
+  try{const r=await api('/api/range'+(v?'?'+new URLSearchParams(v):''));if(n!==Rseq)return;R=r;R0||=r;Rnow=null;Rlook++}
+  catch(e){if(n!==Rseq)return;Rnow=null;Rlook++;if(R&&!R.error)say(e.message,6000);else R={error:e.message}}
+  Rbusy=false;if(route()[0]==='folders')draw()}
+// Reading all images takes a few seconds the first time. While step 1 is open and nothing is being processed
+// that is done ahead, with the four examples, so the window opens complete. Only once something is processed:
+// before that the reading would be in the way of the processing.
+function readAhead(){clearTimeout(Rahead);if(!R&&!Rbusy&&canRange()&&F.some(f=>f.status==='done'))Rahead=setTimeout(async()=>{if(R||Rbusy||!canRange()||document.hidden||route()[0]!=='folders')return;
+  await loadRange();if(R&&!R.error&&!Ropen)R.examples.forEach(x=>[0,1].forEach(c=>{new Image().src=exImg(x,c)}))},1200)}
+async function openRange(){if(R?.error)R=null;Ropen=true;
+  if(route()[0]!=='folders'){const there=new Promise(ok=>addEventListener('hashchange',ok,{once:true}));location.hash='folders';await there}
+  draw();$('#rlo')?.focus()}
+const closeRange=()=>{Rone=Rnow=Rtyped=null;clearTimeout(Rtimer);Z={s:1,x:0,y:0};Rlook++;Rseq++;Rbusy=false;Ropen=false;R=R0};
+const exImg=(x,c,r=R,big)=>'/api/range/image?'+new URLSearchParams({folder:x.folder,file:x.file,...asked(r),counted:c,...(big?{big:1}:{}),v:3,for:exp_+S.settings.threshold_on});
+const exNum=x=>green()?x.stained.toFixed(2)+'%':x.dead==null?'–':x.dead.toFixed(1)+'%';   // the number that counts: how much is stained, or how much of that is dead
+function rangeBox(){const s=S.settings,one=green(),must=needRange();
+  if(!canRange()||!must&&!Ropen)return '';
+  if(!R&&!Rbusy)setTimeout(()=>{if(!R&&!Rbusy)loadRange()});
+  const r=R&&!R.error?R:R0&&!R0.error?R0:null,pr=r&&(Rnow||r),v=r||{range:s.display.FITC,red:one?null:s.display.TRITC,smallest:s.min_size,level:s.count_from.FITC,redlevel:s.count_from.TRITC,how:fixedCut()?'fixed':'image',n:O.counts.images,examples:['Dimmest','Most background','Typical','Brightest'].map(what=>({what}))};
+  const t={...asked(v),...Rtyped},set=t.how==='fixed',raw=!set&&s.threshold_on==='raw',same=!r||sameAs(t,asked(r,'suggested_')),by={};r?.hazy.forEach(x=>(by[x.folder]||=[]).push(x.file));
+  const inp=(id,x,more='')=>`<input id="${id}" type="number" min="0" value="${x}" ${more}>`,ex=[0,2,3,1].filter(i=>v.examples[i]);
+  // one color: black to full as a bar, with the place from where it counts, and the three numbers
+  const color=(k,name,what,c,lo,hi,p,spread)=>{const at=Math.max(0,Math.min(99,+p||0)),[a,m,b]=spread||[0,0,0];return `<fieldset class="rcol"><legend>${name} <span class="soft">(${what})</span></legend>
+    <div class="ramp" style="--c:${c}"><span class="b"></span>${set?`<span class="not" style="width:${at}%"></span><span class="mk" style="left:${at}%"></span><span class="tx" style="left:${Math.max(16,Math.min(84,at))}%">counts from here</span>`
+      :spread&&!raw?`<span class="by" style="left:${a}%;width:${Math.max(1,b-a)}%"></span><span class="tx" style="left:${Math.max(22,Math.min(78,(a+b)/2))}%">Fiji counts from here</span>`:''}<input type="range" id="rcfs${k}" min="0" max="99" value="${set?at:m}" tabindex="-1" aria-label="${name} counts from, % of full"></div>
+    <div class="three"><label>Black${inp('rlo'+k,lo)}</label><label>${term('Counts from','In % of the way from black to full. Pixels brighter than that count. 0 counts everything above black.\nDrag on the bar, or type.')}${inp('rcf'+k,set?p:'',`max="99" placeholder="auto" aria-label="${name} counts from, % of full"`)}</label><label>Full${inp('rhi'+k,hi)}</label></div>
+    <p class="eq">${set?`${at}% of full is ${Math.round(cutAt([+lo,+hi],at))} of 4095 in the scan.`:raw?'Picked on the raw image, so brightness only changes the look.':spread?`From ${a} to ${b}% of full, by image.`:'&nbsp;'}</p></fieldset>`};
+  const was=(k,u,d)=>{const o=R0?.[k];return o!=null&&r[k]!=null&&o.toFixed(d)!==r[k].toFixed(d)?` <span class="soft">was ${o.toFixed(d)}${u}</span>`:''},med=(k,d)=>r?(r[k]==null?'–':r[k].toFixed(d)+'%')+was(k,'%',d):'';
+  const fact=(t,x,cls='')=>`<div><dt>${t}</dt><dd class="${cls}">${r?x:'–'}</dd></div>`,none_=r?.emptied?plural(r.emptied,'image'):'no image',many=r&&r.emptied>r.n/10?'live':'';
+  return `<section class="choose ${Rbusy?'busy':''}" aria-labelledby="range-h" aria-busy="${Rbusy}"><div><h2 id="range-h">Brightness and counting</h2><p class="small soft" style="margin:0">The same for all ${v.n} images, so they can be compared.</p>
+    <form id="rform"><div class="rhow"><span class="l" id="rhow-l">What counts</span><div class="seg" role="group" aria-labelledby="rhow-l">${[['image',"Fiji's method"],['fixed','A set level']].map(([x,n])=>`<button type="button" data-how="${x}" aria-pressed="${x===t.how}">${n}</button>`).join('')}</div><p class="eq">${set?'The same share of full in every image.':`Fiji picks the level for each image (${term('how','Its “Default” method looks for the level that best separates bright from dark in the image as shown. The lab’s old Fiji script does the same.')}).`}</p></div>
+    ${color('','Green',one?'stained':'all stained','#0f0',t.lo,t.hi,t.cf,r?.spread)}${one?'':color('2','Red','dead','#f00',t.rlo,t.rhi,t.rcf,r?.redspread)}
+    <div class="row"><label for="rmin">Smallest colony, px</label>${inp('rmin',t.min,'aria-describedby="rmin-t"')}<span id="rmin-t">Leaves out smaller specks.</span></div></form>
+    <dl class="notes">${one?fact('Median stained area',med('stained',2)):fact('Median dead share',med('dead',1))+fact('Median stained area',med('stained',2))}
+    ${fact('Nothing counted',none_,many)}${fact(term('Background counted','Images whose empty part is brighter than the level from where green counts, so part of it counts as stained.'),r?.hazy.length?`<details class="which"><summary>${plural(r.hazy.length,'image')}</summary><div>${Object.entries(by).map(([n,c])=>`${esc(n)} (${c.map(x=>posLink(n,x)).join(', ')})`).join(', ')}.</div></details>`:'no image')}</dl></div>
+    <div class="exwrap"><p class="small soft key"><span><i style="background:#fff;box-shadow:0 0 0 1px var(--edge)"></i>${one?'counts':'live'}</span>${one?'':'<span><i style="background:#f0f"></i>dead</span>'}<span><i style="background:rgb(88 108 142)"></i>can be seen, but doesn't count</span></p>
+    <div class="exs ${Rone==null?'':'alone'}">${ex.map(i=>{const x=v.examples[i],im=c=>`<span class="pic"><span class="wait"><span>${rWait()}</span></span>${r?`<img src="${esc(exImg(x,c,pr))}" alt="" decoding="sync">`:'<img alt="">'}</span>`;return `<button class="ex" data-ex="${i}" ${r?'':'disabled'} aria-label="${esc(x.what)}: ${esc(x.folder)}, ${esc(x.file)}. Show large"><span class="heads"><span>Image</span><span>Counted${one?' as stained':''}</span></span><span class="imgs">${im(0)}${im(1)}</span><span class="cap"><b>${esc(x.what)}</b><span class="num">${r?`${exNum(x)} ${one?'stained':'dead'}`:'&nbsp;'}</span></span><small class="two-ends"><span>${r?`${esc(x.folder)}, ${esc(x.file)}`:'&nbsp;'}</span>${r?wasOf(x):''}</small></button>`}).join('')}${Rone==null?'':oneExample(v,pr)}</div></div>
+    <div class="cfoot"><button class="btn" type="button" data-rangeuse ${r&&!Rbusy&&filled(t)?'':'disabled'}>Use for all images</button><button type="button" class="act" data-rangesug ${same?'disabled':''}>Back to ${one?'suggested':'standard'}</button>
+    <span class="small soft cmsg">${R?.error?`<span class="warn">${esc(R.error)}</span> <button class="act" data-rangeretry>Try again</button>`:!r?`<span class="st live far">${SPIN}${Rfar||`Reading ${plural(v.n,'image')}`}</span>`:r&&!filled(t)?'<span class="warn">Use whole numbers, with black lower than full.</span>':Rbusy?`<span class="st live">${SPIN}Updating</span>`:!must&&F.some(x=>x.status==='done')?'After a change, the folders need processing again.':''}</span>
+    ${must?'':'<button type="button" class="act" data-rangecancel>Close without changing</button>'}</div></section>`}
+const wasOf=x=>{const o=R0?.examples?.find(y=>y.folder===x.folder&&y.file===x.file);return o&&exNum(o)!==exNum(x)?`<span class="num">was ${exNum(o)}</span>`:''};
+main.addEventListener('error',e=>{if(e.target.matches?.('.ex img[src],.exone img[src]'))e.target.previousElementSibling.textContent="Couldn't load the image"},true);
+// One example in place of the four, so a change of the numbers can be seen in it. The four stay where they
+// are, unseen, so the box keeps its size. Both images zoom and move together, as on step 3.
+function oneExample(v,r){const i=Math.min(Rone,v.examples.length-1),x=v.examples[i];
+  const im=(c,t)=>`<div><span class="soft">${t}</span><div class="pic view"><span class="wait"><span>${rWait()}</span></span>${r?`<img src="${esc(exImg(x,c,r,1))}" alt="${t}, ${esc(x.what)}" draggable="false" decoding="sync">`:'<img alt="">'}</div></div>`;
+  return `<div class="exone"><div class="two-ends"><nav class="seg" aria-label="Example">${[0,2,3,1].filter(k=>v.examples[k]).map(k=>`<button type="button" data-ex="${k}" aria-pressed="${k===i}">${esc(v.examples[k].what)}</button>`).join('')}</nav><button type="button" class="act" data-exall>All four</button></div>
+    <div class="imgs">${im(0,'Image')}${im(1,'Counted'+(green()?' as stained':''))}</div>
+    <div class="cap"><span>${r?`${esc(x.folder)}, ${esc(x.file)}`:'&nbsp;'}</span><b class="num">${r?`${exNum(x)} ${green()?'stained':'dead'}`:'&nbsp;'}</b></div><small class="two-ends"><span class="zinfo" data-hint="Scroll to zoom, drag to move">${zoomed()||'Scroll to zoom, drag to move'}</span>${r?wasOf(x):''}</small></div>`}
+addEventListener('keydown',e=>{if(e.key==='Escape'&&Rone!=null&&route()[0]==='folders'&&$('.exone')&&!tipOn){e.preventDefault();e.stopImmediatePropagation();allFour()}},true);
+function allFour(){const i=Rone;Rone=null;Z={s:1,x:0,y:0};draw();$(`[data-ex="${i}"]`)?.focus({preventScroll:true})}
+// The pictures on screen follow the numbers at once; the counts of all images follow a moment later
+async function lookNow(v){const n=++Rlook,r=R;if(!r||r.error||!filled(v))return;
+  const t={...r,range:[+v.lo,+v.hi],red:r.red&&[+v.rlo,+v.rhi],smallest:+v.min,how:v.how,level:+v.cf,redlevel:+v.rcf},x=Rone==null?r.examples:[r.examples[Rone]];
+  const ok=await Promise.all(x.flatMap(y=>[0,1].map(c=>new Promise(f=>{const i=new Image();i.onload=()=>f(true);i.onerror=()=>f(false);i.src=exImg(y,c,t,Rone!=null)}))));
+  if(n===Rlook&&Ropen_()&&ok.every(Boolean)){Rnow=t;draw()}}
+// While a level is dragged the pictures follow as fast as they load: the next one is asked for when the last is there
+async function follow(){if(Rlooking)return;Rlooking=true;try{while(Rtyped&&Rtyped!==Rseen){Rseen=Rtyped;await lookNow(Rseen)}}finally{Rlooking=false}}
+function change(o){if(!R||R.error)return;Rtyped={...form(),...o};draw();follow();clearTimeout(Rtimer);Rtimer=setTimeout(()=>{if(Rtyped&&filled(Rtyped)&&Ropen_())loadRange(Rtyped)},600)}
+const Ropen_=()=>route()[0]==='folders'&&!!$('.choose');
+
+// 3. the folders as the experiment: conditions down, days across, replicates as lines
+const runOf=a=>{const p=a[0].replace(/\d+$/,''),n=a.map(x=>x.startsWith(p)?+(x.slice(p.length)||NaN):NaN);return a.length>2&&n.every((v,i)=>!isNaN(v)&&(!i||v===n[i-1]+1))?`${a[0]} to ${a.at(-1)}`:a.length>6?`${a.slice(0,5).join(', ')} … ${a.at(-1)}`:a.join(', ')};
+function namesRead(){if(!O)return '';
+  const off=RO()||!S.config.output||job.running,all=k=>uniq(F.map(f=>f[k]).filter(Boolean)).sort(num);
+  if(!O.parts.length)return `<div class="reads"><span class="soft">Read from the names:</span>${['condition','sample','position'].filter(k=>all(k).length).map(k=>`<span>${esc(runOf(all(k)))} <span class="soft">= ${k}</span></span>`).join('')}</div>`;
+  const twice=uniq(O.parts.map(p=>p.role)).find(r=>!['ignore','both'].includes(r)&&O.parts.filter(p=>p.role===r).length>1),size={};F.forEach(f=>(size[f.group]||=new Set).add(f.sample||f.name));
+  const single=F.length>2&&Object.keys(size).length>1&&Object.values(size).every(x=>x.size===1);
+  return `<div class="reads"><span class="soft">Read from the names:</span>${O.parts.map(p=>`<label>${esc(runOf(p.values))} <span class="soft">=</span> <select data-part="${esc(p.key)}" ${off?'disabled':''} aria-label="What ${esc(runOf(p.values))} means">${[...(/^([*#]|date$)/.test(p.key)?[]:['both']),'condition','day','replicate','position','ignore'].sort((a,b)=>(b==='condition')-(a==='condition')).map(r=>`<option value="${r}" ${r===p.role?'selected':''}>${({ignore:'nothing',both:'condition and sample'})[r]||r}</option>`).join('')}</select></label>`).join('')}${twice?`<span class="soft">(read together as one ${twice})</span>`:''}${single?`<span class="live">Every group has only one sample, so the plots have no error bars or p-values.</span>`:''}</div>`}
+// In a table with many days the place already says the condition and the day: only the rest of the name is shown
+const restOf=f=>{const role=Object.fromEntries((O?.parts||[]).map(p=>[p.key,p.role]));let n=0;
+  const t=f.name.split(/[_\-\s]+/).filter(Boolean).filter(x=>{const m=x.match(/^([A-Za-z]*)(\d+)$/),k=!m?'*':m[1]||(x.length===6||x.length===8?'date':++n===1?'#':'#'+n);return ['replicate','position','both'].includes(role[k])});return t.join('_')||f.name};
+let short_=()=>'';
+const retake=t=>{const m=t.match(/: (.+) -> using (.+)$/);return m?`Same spot: ${m[1]}. The newest, ${m[2]}, is used.`:t};
+const none=()=>!job.running&&F.every(f=>f.status==='new'&&!job.errors?.[f.name]);   // nothing processed yet: say it once, not on every line
+const heads=()=>`<span>Images</span>${none()?'':F.some(f=>f.status!=='new')?green()?'<span>Stained</span><span>Colonies</span>':'<span>Green</span><span>Red</span>':'<span></span><span></span>'}`;
+function line(f,odd){const busy=job.current===f.name,wait=(job.queue||[]).includes(f.name),err=!busy&&!wait&&job.errors?.[f.name],o=odd[f.name],n=(v,d)=>v==null?'–':v.toFixed(d),fresh=none();
+  const v=f.status==='done'&&!busy&&!wait&&!err?green()?`<span>${f.stained==null?'–':f.stained.toFixed(2)+'%'}</span><span>${n(f.green,1)}</span>`:`<span>${n(f.green,1)}</span><span>${n(f.red,1)}</span>`
+    :`<span class="wide">${busy?`<span class="st live">${SPIN}Processing${job.steps?` ${job.step}/${job.steps}`:''}</span>`:wait?'<span class="soft">Waiting</span>':err?`<span class="st warn">${icon('fix')}Failed</span>`:f.status==='outdated'?`<span class="st warn">${icon('fix')}${term('Process again',whyOld([f]))}</span>`:'<span class="soft">Not processed</span>'}</span>`;
+  return `<div class="ln${fresh?' fresh':''}"><span class="nm">${picking?`<label><input type="checkbox" id="t-${esc(f.name)}" data-sel="${esc(f.name)}" ${sel.has(f.name)?'checked':''}><span title="${esc(f.name)}">${esc(short_(f)||f.name)}</span></label>`:`<a href="#${to('positions',f.name)}" aria-label="${esc(f.name)}" data-tip="${esc(f.name)}${f.finished?`\nProcessed ${esc(day(f.finished))}`:''}">${esc(short_(f)||f.name)}</a>`}${o?`<a href="#odd" data-tip="${esc(uniq(o).join('. '))}" aria-label="${esc(f.name)}: ${esc(uniq(o).join('. '))}">${icon('odd')}</a>`:''}${f.retakes?`<small class="rt">${term(plural(f.retakes,'retake'),f.retake_notes.map(retake).join('\n'))}</small>`:''}</span><span>${f.used}</span>${fresh?'':v}</div>
+  ${err?`<p class="lnote warn"><span>${esc(err)}</span></p>`:''}${f.layout_warnings.slice(0,1).map(w=>`<p class="lnote warn">${icon('fix')}<span>${esc(human(w))}${f.layout_warnings.length>1?`, and ${f.layout_warnings.length-1} more`:''}</span></p>`).join('')}`}
+function gainStrip(g){return Object.entries(O?.gain_by||{}).map(([c,groups])=>{const a=groups.find(([k])=>k===g)?.[1];if(!a?.length)return '';const all=uniq(groups.flatMap(([,x])=>x.map(y=>y[0]))),lo=Math.min(...all),hi=Math.max(...all);
+  return `<div class="gainbar" aria-hidden="true">${a.map(([v,n])=>`<i style="flex:${n};--k:${Math.round(14+72*(v-lo)/(hi-lo||1))}%"></i>`).join('')}</div><div class="gaint">${green()?'Gain':`${cap(c)} gain`} ${a.map(([v,n],i)=>`${v}${a.length>1?` (${n}${i?'':n===1?' image':' images'})`:''}`).join(', ')}</div>`}).join('')}
+function plate(){
+  if(!F.length)return '';
+  const fresh=none()?' fresh':'',odd={};openKinds().forEach(k=>k.l.forEach(x=>{if(x.folder)(odd[x.folder]||=[]).push(k.title)}));
+  const named=uniq(F.map(f=>f.condition)).filter(Boolean).sort(num),days=uniq(F.map(f=>f.day)).length,many=days>4,longest=Math.max(...named.map(c=>c.length),0);
+  short_=f=>days>3&&F.filter(x=>x.group===f.group&&restOf(x)===restOf(f)).length===1?restOf(f):'';
+  const cell=fs=>fs.map(f=>line(f,odd)).join('')+gainStrip(fs[0].group),at=(c,d)=>F.filter(f=>f.condition===c&&f.day===d);let body,head='',cols=1;
+  if(F.some(f=>f.day)){const ds=uniq(F.map(f=>f.day)).sort(num),shared=d=>named.length>1&&at('',d).length&&!named.some(c=>at(c,d).length);   // a start that all conditions share stands before their names
+    const first=ds.filter(shared),rest=ds.filter(d=>!shared(d)),th=d=>`<th scope="col"><div class="ln h${fresh}"><span>${d===''?'No day':'Day '+esc(d)}</span>${heads()}</div></th>`;cols=ds.length;
+    const rows=[...(rest.some(d=>at('',d).length)||!named.length?['']:[]),...named];
+    head=`<thead><tr>${first.map(th).join('')}<td class="who"></td>${rest.map(th).join('')}</tr></thead>`;
+    body=rows.map((c,i)=>`<tr>${i?'':first.map(d=>`<td rowspan="${rows.length}">${cell(at('',d))}<p class="nocond">No condition in the name, so it stands for ${named.length===2?'both':'all'}.</p></td>`).join('')}<th scope="row">${esc(c)||'<span class="soft">None</span>'}</th>${rest.map(d=>`<td>${at(c,d).length?cell(at(c,d)):''}</td>`).join('')}</tr>`).join('')}
+  else body=uniq(F.map(f=>f.condition)).sort(num).map(c=>{const fs=F.filter(f=>f.condition===c);return `<tr><th scope="row" class="who">${esc(c)||'<span class="soft">None</span>'}</th><td><div class="flow">${(O?.parts.length?['']:uniq(fs.map(f=>f.sample)).sort(num)).map(s=>{const g=O?.parts.length?fs:fs.filter(f=>f.sample===s);return `<div><div class="ln h${fresh}"><span>${s?'Sample '+esc(s):'Folders'}</span>${heads()}</div>${cell(g)}</div>`}).join('')}</div></td></tr>`}).join('');
+  return `<section class="sec" id="folders-h"><div class="sech"><h2>Folders${none()?' <span class="soft" style="font-size:15px;font-weight:400">none processed yet</span>':F.some(f=>f.status==='done')?` <span class="soft" style="font-size:15px;font-weight:400;margin-left:6px">${green()?'average per image':'average colonies per image'}</span>`:''}</h2>${namesRead()}</div>
+    <div class="scroll" tabindex="0" role="region" aria-label="Folders by condition and day"><table class="plate ${picking?'ticking':''} ${F.some(f=>f.day)?'':'byname'} ${many?'many':''}" style="--cols:${cols};--who:${longest>30?170:longest>9?132:76}px">${head}<tbody>${body}</tbody></table></div></section>`}
+// 5. what the files say
+function know(){if(!O)return '';const c=O.counts,dt=t=>new Date(t).toLocaleDateString([],{month:'short',day:'numeric',year:'numeric'}),two=o=>cap(Object.entries(o).map(([k,a])=>`${k} ${range2(a)}`).join(', '));
+  const each=(a,f)=>a.length===1?f(a[0][0]):a.map(([v,n])=>`${f(v)} (${n})`).join(', ');
+  const it=[['Images',`${c.images}${c.stacks?`, and ${plural(c.stacks,'z-stack')} of ${range2(O.slices)} slices`:''}${c.large?spots()?`. ${plural(c.large,'overview')}`:`. ${plural(c.large,'stitched image')} not used`:''}`],['Channels',cap(each(O.channels,v=>v.map(x=>CHN[x]||x).join(', ')))+(O.channels.every(([v])=>v.includes('FITC'))?'':'. Scans without green can be looked at but not processed')],
+    ['Microscope',`${each(O.objective,v=>v)}, ${each(O.um,v=>v+' µm per pixel')}`],Object.keys(O.laser).length&&['Laser power',two(O.laser)],Object.keys(O.gain).length&&['Detector gain',two(O.gain)],O.first&&['Taken',dt(O.first)===dt(O.last)?dt(O.first):`${dt(O.first)} to ${dt(O.last)}, on ${plural(O.days,'day')}`]].filter(Boolean);
+  return `<section class="sec"><h2>About the scans</h2><dl class="know">${it.map(([a,b])=>`<div><dt>${a}</dt><dd>${esc(b)}</dd></div>`).join('')}</dl></section>`}
+async function setup(body){const r=await api('/api/setup',body);O=r.overview;S.settings=r.settings;S.layout=r.layout;if(body.ignore||body.range)R=R0=Rone=Rnow=Rtyped=null;if(!body.fine){F=await api('/api/folders');D={}}draw()}
+// ---------- z-stack sums (step 3, after the captures)
+const zs=(name,file)=>(D[name]?.zstacks||[]).find(z=>z.file===file&&!z.error);
+function stackNotes(name,f,d){const bad=(d.zstacks||[]).filter(z=>z.error),miss=f.stacks_missing||[],busy=job.current===name||(job.queue||[]).includes(name);
+  return `${bad.map(z=>`<p class="small warn">${esc(z.file.slice(4))} ${esc(z.error)}</p>`).join('')}${miss.length&&!RO()?`<p class="small">${busy?'<span class="live">Z-stacks are being added up</span>':`<button class="text" data-stacks="${esc(name)}">Add up ${miss.length>1?miss.length+' z-stacks':esc(miss[0])}</button>`}</p>`:''}`}
+const CHCOLS='<colgroup><col style="width:96px"><col><col></colgroup>';
+function stackView(name,f,d,z){
+  const td=z.channels.includes('TD'),live=!!z.depth_factor&&!RO(),sl=[...(td?['slover']:[]),'slice'],keys=[...(td?['zcomp']:[]),'zsum',...(spots()?[]:['orig']),...(live?sl:[])];
+  if(!keys.includes(layer))layer=keys[0];const on=onSlices();
+  adj=on?{name,file:z.file,slice:true,std:sliceStd(z),channels:z.channels,...sliceRanges(name,z)}:{name,file:z.file,std:z.standard,channels:z.channels,...z.display};
+  const cols=Object.keys(z.standard).map(c=>c==='FITC'?'green':'red').join(' and ');
+  const depth=z.step_um?` over ${Math.round((z.slices-1)*z.step_um)} µm`:'';
+  V=viewer(name,f,z,keys,'',live?[]:sl,on?depthBar(name,z):'');
+  return `    <section class="part look"><div class="viewer">${V.bar}
+      <div class="vhead"><h2>${esc(name)} · ${esc(z.file)}</h2><p class="small soft">${spots()&&z.like?`Same spot as ${esc(z.like)}.`:z.like?`Same spot as ${esc(z.like)}, turned ${z.rotation_ccw_deg}° counterclockwise.`:z.note?`<span class="warn">${esc(cap(z.note))}.</span>`:'Not turned.'}</p>${strip(name,z.file)}${(watchSeen(name,z.file),'')}${stackNotes(name,f,d)}</div>
+      <div class="vimg">${V.img}${V.note}</div>
+      <div class="facts side"><div><h3>${on?term('Single slices',`One slice of the z-stack at a time, as recorded, turned like the sum.\nShown with the standard brightness of the single images. Read from the scan when you look at it; nothing is saved.`):term('Z-stack sum',`All slices added up, as Fiji's “Z Project, Sum Slices” does. Cells at different depths overlap, so nothing is counted.\nThe standard brightness is ${green()?'the range chosen on step 1':"the range from the lab's A2_P1 image"}, scaled to the number of slices.`)} <span class="soft" style="font-weight:400;margin-left:6px">not counted</span></h3><dl><dt>Slices</dt><dd>${z.slices}${on&&z.step_um?` over ${depthUm(z,z.slices-1)} µm of gel`:depth}</dd><dt>Channels</dt><dd>${cols}${td?', brightfield':''}</dd><dt>Files</dt><dd><button class="text" data-reveal="${esc(d.rel)}/images/${esc(z.file)}.png">Show images</button></dd></dl></div>${on?colPanel(name,f,z):''}
+      <table class="ch">${CHCOLS}${f.status==='done'?adjRows(on?{...z,display:sliceRanges(name,z)}:z):''}</table></div></div>${V.big}</section>`}
+// What a flag is about (k: the row it belongs to), in a word or two (t) and in full (why)
+const FLAG=[[/nothing stained/,'none','Nothing stained'],[/^background/,'bg','Bright background'],[/saturated/,'sat','Saturated'],[/no (green|red) signal/,'none','No signal'],[/no (green|red) particles/,'none','No colonies'],[/less sharp/,'blur','Not sharp']];
+const flagsOf=r=>(r.qc_flags||'').split('; ').filter(Boolean).map(x=>{const f=FLAG.find(([re])=>re.test(x))||[,'none',cap(x)];return {k:f[1],t:f[2],c:(x.match(/\b(green|red)\b/)||[])[1],why:cap(x)+'.'}});
 const median=a=>{const b=a.filter(x=>x!=null).sort((x,y)=>x-y);return b.length?b[b.length>>1]:1};
 const SIZE={green:['#cfe8d6','#8cc79e','#3f9b5c','#1d6e37'],red:['#fad6ce','#f4a493','#ee6f5a','#b23d2a']};
 function mix(r,c,small){const a=[r[c+'_n_1px'],r[c+'_n_2_4px'],r[c+'_n_5_9px'],r[c+'_n_10px_plus']],t=a.reduce((x,y)=>x+y,0)||1;return `<span class="mix" ${small?'':'style="width:100%"'} data-tip="${c==='green'?'Green':'Red'} cells by size. 1 px: ${a[0]}, 2–4 px: ${a[1]}, 5–9 px: ${a[2]}, 10 px or more: ${a[3]}">${a.map((x,i)=>x?`<i style="width:${100*x/t}%;background:${SIZE[c][i]}"></i>`:'').join('')}</span>`}
-function pair(name,c){
-  return `<figure class="pair ${c.use?'':'off'}"><div class="imgs"><img src="${thumb(name,c.file,'td')}" alt="${esc(c.file)} brightfield" loading="lazy"><img src="${thumb(name,c.file,'comp')}" alt="${esc(c.file)} composite" loading="lazy"><div class="side"><span>center</span><span>outer</span></div></div>
-  <figcaption><b>${esc(c.file)}</b><span class="soft">${c.use?`turned ${c.rot}°`:'not used'}</span></figcaption>${!c.use?`<p class="small soft" style="margin:2px 0 0">Replaced by ${esc(c.retake_of||'a retake')}, taken later at the same spot.</p>`:''}${c.flags?`<p class="small warn" style="margin:2px 0 0">${esc(c.flags)}</p>`:''}</figure>`;
+// The overview of the sample (a stitched image) with a box where each scan was taken, and the images beside it.
+// Pointing at a box or its image marks both.
+let mapLayer='color',mapFile={};
+const mapSrc=(name,file,k)=>`/api/map?folder=${encodeURIComponent(name)}&file=${encodeURIComponent(file)}&kind=${k}&v=${green()?1:2}`;
+const mapOf=(name,d)=>d.overviews.find(o=>o.file===mapFile[name])||d.overviews[0];
+const mapKinds=o=>{const td=o.channels.includes('TD'),c=[...(o.channels.includes('FITC')?['green']:[]),...(!green()&&o.channels.includes('TRITC')?['red']:[])];return [...(c.length?[['color',`${td?'Overview + ':''}${c.join(' and ')}`]]:[]),...(td?[['plain','Overview']]:[])]};
+function sampleMap(name,f,d){
+  const o=mapOf(name,d),kinds=mapKinds(o),now=kinds.some(([k])=>k===mapLayer)?mapLayer:kinds[0]?.[0],used=Object.fromEntries(d.captures.map(c=>[c.file,c])),done=f.status==='done';
+  const at=p=>p.stack?d.zstacks.find(z=>z.source?.[0]===p.file+'.nd2'&&!z.error)?.file:done?p.file:null;
+  const ps=o.places.filter(p=>p.stack||used[p.file]),short=p=>p.stack?'Z-stack'+(p.file.match(/ \d+$/)||[''])[0]:p.file.replace(/\D/g,'')||(/captur/i.test(p.file)?'0':p.file.slice(0,12));
+  const box=p=>{const t=at(p),r=`<rect class="${p.stack?'zs':used[p.file].use?used[p.file].flags?'bad':'':'off'}" data-spot="${esc(p.file)}" x="${p.x-p.w/2}" y="${p.y-p.h/2}" width="${p.w}" height="${p.h}"><title>${esc(p.file)}</title></rect>`;return t?`<a href="#${to('images',name,t)}" tabindex="-1" aria-hidden="true">${r}</a>`:r};
+  const names=a=>a.map(p=>esc(p.file)).join(', ').replace(/, ([^,]*)$/,' and $1'),part=ps.filter(p=>p.out===1),off=ps.filter(p=>p.out===2),lie=a=>a.length>1?'lie':'lies';
+  const pct=green()&&done?Object.fromEntries((d.summary||[]).map(r=>[r.file,r.stained_density_pct])):{};
+  return `<section class="omap"><div class="left"><div class="top"><nav class="seg" aria-label="Layer">${kinds.length>1?kinds.map(([k,t])=>`<button data-map="${k}" aria-pressed="${k===now}">${t}</button>`).join(''):''}</nav>${d.overviews.length>1?`<nav class="seg end" aria-label="Overview">${d.overviews.map(x=>`<button data-mapfile="${esc(x.file)}" aria-pressed="${x===o}">${esc(x.file)}</button>`).join('')}</nav>`:''}</div>
+    <div class="pic" style="aspect-ratio:${o.w}/${o.h}"><span class="wait small">Reading the overview…</span>${kinds.map(([k])=>`<img class="${k}${k===now?' now':''}" src="${mapSrc(name,o.file,k)}" alt="${k===now?`Overview of ${esc(name)}`:''}">`).join('')}
+      <svg viewBox="0 0 ${o.w} ${o.h}" aria-hidden="true">${[...ps].filter(p=>p.out<2).sort((a,b)=>b.stack-a.stack).map(box).join('')}</svg>${ps.filter(p=>p.out<2).map(p=>`<b style="left:${(100*Math.max(p.x-p.w/2,0)/o.w).toFixed(2)}%;top:${(100*Math.max(p.y-p.h/2,0)/o.h).toFixed(2)}%" class="${p.y-p.h/2<.04*o.h?'in':''}">${esc(short(p))}</b>`).join('')}</div>
+    <div class="under small"><span>${part.length?`<span class="warn">${names(part)} ${lie(part)} partly outside the overview.</span> `:''}${off.length?`<span class="warn">${names(off)} ${lie(off)} outside the overview.</span> `:''}${part.length+off.length?'<span class="soft">The sample may have moved in between.</span>':''}</span><span class="soft num">${o.w.toFixed(1)} × ${o.h.toFixed(1)} mm</span></div></div>
+    <div><h2>${term('Where they are',`The boxes come from the stage position and size saved in each scan, and are right to about 0.1 mm. Dashed: a z-stack.\nThe colors are strengthened to be seen. Nothing is counted on the overview, and its brightness can't be compared between folders.`)}${Object.keys(pct).length?' <span class="soft">stained area</span>':''}</h2><div class="spots">${d.captures.map(c=>{const t=at({file:c.file}),i=`<span class="imgs"><img src="${thumb(name,c.file,'td')}" alt="" loading="lazy"><img class="over" src="${thumb(name,c.file,'comp')}" alt="${esc(c.file)}" loading="lazy"></span><span class="cap"><span>${esc(c.file)}</span><span class="soft num">${!c.use?'not used':pct[c.file]==null?'':pct[c.file].toFixed(2)+'%'}</span></span>${c.flags?`<span class="small warn">${esc(cap(human(c.flags)))}</span>`:''}`;return t?`<a class="${c.use?'':'off'}" href="#${to('images',name,t)}" data-spot="${esc(c.file)}">${i}</a>`:`<div class="${c.use?'':'off'}" data-spot="${esc(c.file)}">${i}</div>`}).join('')}</div></div></section>`}
+const spotOn=f=>document.querySelectorAll('.omap [data-spot]').forEach(x=>x.classList.toggle('on',f!=null&&x.dataset.spot===f));
+for(const [on,off] of [['pointerover','pointerout'],['focusin','focusout']]){main.addEventListener(on,e=>{const s=e.target.closest?.('.omap [data-spot]');if(s)spotOn(s.dataset.spot)});main.addEventListener(off,e=>{if(e.target.closest?.('.omap [data-spot]'))spotOn(null)})}
+main.addEventListener('click',e=>{const b=e.target.closest('[data-map],[data-mapfile]');if(!b)return;if(b.dataset.map)mapLayer=b.dataset.map;else mapFile[route()[1].split('/')[0]]=b.dataset.mapfile;draw()});
+main.addEventListener('error',e=>{const p=e.target.closest?.('.omap .pic');if(p)p.querySelector('.wait').textContent="The overview can't be read."},true);
+function pair(name,c,flat){
+  return `<figure class="pair ${c.use?'':'off'}"><div class="imgs"><img src="${thumb(name,c.file,'td')}" alt="${esc(c.file)} brightfield" loading="lazy"><img src="${thumb(name,c.file,'comp')}" alt="${esc(c.file)} composite" loading="lazy">${flat?'':'<div class="side"><span>center</span><span>outer</span></div>'}</div>
+  <figcaption><b>${esc(c.file)}</b><span class="soft">${c.use?flat?'':`turned ${c.rot}°`:'not used'}</span></figcaption>${!c.use?`<p class="small soft" style="margin:2px 0 0">Replaced by ${esc(c.retake_of||'a retake')}, taken later at the same spot.</p>`:''}${c.flags?`<p class="small warn" style="margin:2px 0 0">${esc(cap(human(c.flags)))}</p>`:''}</figure>`;
 }
-function stage(cs){
+function stage(cs,flat){
   const R=Math.max(...cs.map(c=>Math.hypot(c.dx,c.dy)),1),k=70/R;
-  return `<svg class="stage" viewBox="-100 -100 200 200" width="200" height="200" role="img" aria-label="Stage positions of ${cs.length} scans around the middle of the cut"><circle class="ring" r="6"/><circle class="ring" r="70" style="stroke-dasharray:1 4"/>${cs.map(c=>{const x=-c.dx*k,y=c.dy*k,n=c.file.replace(/\D/g,'')||'0';return `<line class="ray" x1="0" y1="0" x2="${x}" y2="${y}"/><circle class="dot ${c.use?c.flags?'bad':'':'off'}" cx="${x}" cy="${y}" r="5"><title>${esc(c.file)}: ${c.angle}° from the middle, turned ${c.rot}°</title></circle><text class="lab" x="${x*(c.use?1.22:1.42)}" y="${y*(c.use?1.22:1.42)+4}" text-anchor="middle" ${c.use?'':'style="fill:var(--soft);font-weight:400"'}>${n}</text>`}).join('')}</svg>`;
+  return `<svg class="stage" viewBox="-100 -100 200 200" width="200" height="200" role="img" aria-label="Stage positions of ${cs.length} scans around the middle of the cut">${flat?'':'<circle class="ring" r="6"/><circle class="ring" r="70" style="stroke-dasharray:1 4"/>'}${cs.map(c=>{const x=-c.dx*k,y=c.dy*k,n=c.file.replace(/\D/g,'')||(/captur/i.test(c.file)?'0':esc(c.file.slice(0,12)));return `${flat?'':`<line class="ray" x1="0" y1="0" x2="${x}" y2="${y}"/>`}<circle class="dot ${c.use?c.flags?'bad':'':'off'}" cx="${x}" cy="${y}" r="5"><title>${esc(c.file)}${flat?'':`: ${c.angle}° from the middle, turned ${c.rot}°`}</title></circle><text class="lab" x="${flat?x:x*(c.use?1.22:1.42)}" y="${flat?y-10:y*(c.use?1.22:1.42)+4}" text-anchor="middle" ${c.use?'':'style="fill:var(--soft);font-weight:400"'}>${n}</text>`}).join('')}</svg>`;
 }
-function progress(){const t=(job.queue||[]).length+(job.current?1:0),pct=job.steps?100*job.step/job.steps:0;return `<div class="prog"><div class="small"><span class="live">Processing ${esc(job.current||'')}</span><span class="soft">: ${esc(job.message)}${t>1?`. ${plural(t-1,'folder')} after this one.`:''}</span></div><div class="line"><i style="width:${pct}%"></i></div></div>`}
 
 // ---------- drawing
-function route(){const h=(location.hash.slice(1)||'folders').replace(/^(quality|counts)(?=-|$)/,'images'),i=h.indexOf('-');return i<0?[h,'']:[h.slice(0,i),decodeURIComponent(h.slice(i+1))]}
+// Pages are drawn as text and compared with what is shown: only what differs is changed. So nothing
+// flashes while processing or when going through captures, and an image stays until the next has loaded.
+const keyOf=n=>n.nodeType===1?`${n.nodeName}#${n.id}.${n.classList[0]||''}`:n.nodeType;
+function same(x,y){
+  if(x.nodeType!==1){if(x.data!==y.data)x.data=y.data;return}
+  if(x.id==='pos')return;       // moved by point()
+  const was=x.getAttribute('value');
+  for(const a of [...x.attributes])if(!y.hasAttribute(a.name))x.removeAttribute(a.name);
+  for(const a of y.attributes)if(x.getAttribute(a.name)!==a.value)x.setAttribute(a.name,a.value);
+  patch(x,y);
+  if(x.nodeName==='INPUT'){if(/^(checkbox|radio)$/.test(x.type))x.checked=y.hasAttribute('checked');else if(x.type==='range'||was!==y.getAttribute('value'))x.value=y.getAttribute('value')??''}   // what is being typed stays
+  else if(x.nodeName==='SELECT')x.value=y.value}
+function patch(a,b){let x=a.firstChild;const rest=[...b.childNodes];
+  rest.forEach((y,i)=>{
+    if(x&&keyOf(x)!==keyOf(y)){let z=x.nextSibling;while(z&&keyOf(z)!==keyOf(y))z=z.nextSibling;
+      if(z&&!rest.slice(i+1).some(n=>keyOf(n)===keyOf(x)))while(x!==z){const n=x.nextSibling;drop(x);x=n}
+      else{a.insertBefore(y,x);return}}
+    if(!x){a.append(y);return}
+    const n=x.nextSibling;same(x,y);x=n});
+  while(x){const n=x.nextSibling;drop(x);x=n}}
+// The slider's preview stays over the image until the image made from it has loaded
+function drop(x){const im=x.className==='live'&&x.parentNode.querySelector('img');if(im&&!im.complete){im.onload=im.onerror=()=>{im.onload=im.onerror=null;x.remove()}}else x.remove()}
+function show(el,html){const b=el.cloneNode(false);b.innerHTML=html;patch(el,b)}
+// Nothing may move under the eye when a text above gets longer or shorter: the control just used, or
+// else the image or the first block on screen, is put back where it was.
+let shown='',used=null;
+const top_=n=>n.getBoundingClientRect().top;
+function holds(){const line=$('#track.away')?4:$('#track').getBoundingClientRect().bottom,on=n=>{const b=n?.getBoundingClientRect();return b&&b.height&&b.bottom>line&&b.top<innerHeight};
+  const u=used&&performance.now()-used.at<1500&&main.contains(used.n)&&on(used.n)?used.n:null,rest=[...main.querySelectorAll('#view,.cut,.figure,.choose,h1,h2,table,section')].filter(on);
+  return [u,rest.find(n=>n.id==='view'),...rest].filter(Boolean).map(n=>[n,top_(n)])}
+function hold(a){const x=a.find(([n])=>n.isConnected);if(!x)return;const d=top_(x[0])-x[1];if(Math.abs(d)>.5)scrollBy(0,d)}
+document.addEventListener('click',e=>{const n=e.target.closest?.('button,a,input,select,label,summary,tr');if(n)used={n,at:performance.now()}},true);
+document.addEventListener('keydown',()=>{used=null},true);
+// After a click with the mouse the keys work for the page again (arrows, Enter), not for the clicked button
+main.addEventListener('click',e=>{const n=e.target.closest('button,a,summary');if(e.detail&&n)setTimeout(()=>{if(document.activeElement===n)n.blur()})});
+const updating_=()=>updating;
+function route(){const h=(location.hash.slice(1)||'folders').replace(/^(quality|counts)(?=-|$)/,'images'),i=h.indexOf('-');return i<0?[h,'']:[h.slice(0,i),decoded(h.slice(i+1))]}
+const decoded=x=>{try{return decodeURIComponent(x)}catch(e){return x}};
 async function draw(fade){
-  if(!S)return;let [v,arg]=route();if(!views[v])v='folders';
-  if(['positions','images'].includes(v)&&!arg&&F.length){const f=F.find(f=>['live','fix'].includes(state(v,f)))||F[0];history.replaceState(null,'',`#${v}-${encodeURIComponent(f.name)}`);arg=f.name}
-  if(v==='plots'&&S.config.output&&F.some(f=>f.saved==='saved'))setTimeout(plot);
+  if(!S)return;let [v,arg]=route();if(!views[v]||S.output_missing&&v!=='settings')v='folders';
+  if(['positions','images'].includes(v)&&!arg&&F.length){const f=F.find(f=>['live','fix'].includes(state(v,f)))||F[0];history.replaceState(null,'','#'+to(v,f.name));arg=f.name}
+  if(v==='plots'&&S.config.output&&F.some(f=>f.plots))setTimeout(plot);
   const name=arg.split('/')[0];if(name&&row(name)&&!D[name]&&!LOADERR[name])load(name);
   if(name&&row(name)){const i=F.findIndex(f=>f.name===name);[F[i-1],F[i+1]].forEach(f=>{if(f&&!D[f.name])load(f.name,true)})}
-  const a=document.activeElement?.id;main.innerHTML=views[v](arg);if(a&&$('#'+CSS.escape(a)))$('#'+CSS.escape(a)).focus({preventScroll:true});
+  const a=document.activeElement?.id;
+  // another folder that isn't read yet: the page stays as it is until it can be shown
+  if(v===shown&&name&&row(name)&&!D[name]&&!LOADERR[name]&&$('.folders')){$('.folders').querySelectorAll('a').forEach(x=>x.hash==='#'+to(v,name)?x.setAttribute('aria-current','page'):x.removeAttribute('aria-current'));return}
+  const html=views[v](arg);if(v==='plots')keepPlace();if(v===shown){const h=holds();show(main,html);hold(h)}else main.innerHTML=html;shown=v;drawKeys();if(a&&document.activeElement?.id!==a&&$('#'+CSS.escape(a)))$('#'+CSS.escape(a)).focus({preventScroll:true});
   document.querySelectorAll('#nav a').forEach(x=>x.hash==='#'+(v==='settings'?'settings':v==='folders'?'folders':'-')?x.setAttribute('aria-current','page'):x.removeAttribute('aria-current'));
-  $('#exp').textContent=S.config.input?S.config.input.split('/').slice(-1)[0]+(S.config.output?'  →  '+S.config.output.split('/').slice(-2).join('/'):''):'';
-  $('#tip').hidden=true;track();if(v==='plots')hookFigure();
-  if(keepY!=null&&(!name||D[name])){scrollTo(0,keepY);keepY=null}
-  if(v!=='images')big=false;applyZoom();document.body.classList.toggle('noscroll',big);
-  if(fade){scrollTo(0,0);main.classList.remove('in');main.offsetWidth;main.classList.add('in')}
+  $('#exp').textContent=S.config.input&&v!=='folders'?S.config.input.split('/').slice(-1)[0]+(S.config.output?'  →  '+S.config.output.split('/').slice(-2).join('/'):''):'';
+  track();tipAgain();if(v==='plots')hookFigure();if(v==='folders')readAhead();
+  const one=$('.folders.one'),on=one?.querySelector('[aria-current]');if(on&&one.scrollWidth>one.clientWidth)one.scrollLeft=on.offsetLeft-one.offsetLeft-(one.clientWidth-on.offsetWidth)/2;
+  if(v!=='images')big=false;if(v!=='folders'&&Rone!=null){Rone=null;Z={s:1,x:0,y:0}}applyZoom();document.body.classList.toggle('noscroll',big);
+  if(fade)scrollTo(0,0);
+  if(v==='images'&&D[name]?.summary&&!onSlices())nearby(name,arg.split('/')[1]).forEach(r=>{new Image().src=layerSrc(name,r.file,row(name))})
 }
 const loading={};
 const LOADERR={};
 const loadingMsg=name=>LOADERR[name]?`<p class="warn">Couldn't load ${esc(name)}: ${esc(LOADERR[name])}</p><div class="actions"><button class="btn quiet" data-reload="${esc(name)}">Try again</button></div>`:'<p class="soft">Loading…</p>';
-async function load(name,quietly){if(loading[name])return;loading[name]=1;try{D[name]=await api('/api/folder/'+encodeURIComponent(name));delete LOADERR[name];if(!quietly||route()[1].split('/')[0]===name)draw()}catch(e){LOADERR[name]=e.message;if(!quietly||route()[1].split('/')[0]===name)draw()}finally{delete loading[name]}}
+async function load(name,quietly){if(loading[name])return;loading[name]=1;try{D[name]=await api('/api/folder/'+encodeURIComponent(name));delete LOADERR[name];if(quietly&&route()[0]==='positions'&&spots()&&D[name].overviews?.length){const o=mapOf(name,D[name]);mapKinds(o).forEach(([k])=>{new Image().src=mapSrc(name,o.file,k)})}if(!quietly||route()[1].split('/')[0]===name)draw()}catch(e){LOADERR[name]=e.message;if(!quietly||route()[1].split('/')[0]===name)draw()}finally{delete loading[name]}}
+let opening='';   // the experiment that is being read
 async function refresh(){
-  try{S=await api('/api/state');job=S.job;F=S.config.input||S.config.output?await api('/api/folders'):[];D={};sel=new Set([...sel].filter(n=>row(n)));draw()}
-  catch(e){main.innerHTML=`<h1 class="say">The app isn't answering <span>${esc(e.message)} Start it again with Start.command, then reload this page.</span></h1>`}
+  try{const s=await api('/api/state');exp_=s.experiment;const f=s.config.input||s.config.output?await api('/api/folders'):[],o=f.length?(await api('/api/overview')).overview:null,rec=await api('/api/recent');
+    S=s;job=s.job;F=f;O=o;Recent=rec;OddAll=[];ownAxes();editing=null;picking=false;opening='';main.inert=false;R=R0=Rone=Rnow=Rtyped=null;Rseq++;Rbusy=false;Ropen=false;D={};sel=new Set([...sel].filter(n=>row(n)));draw()}
+  catch(e){opening='';main.inert=false;shown='';main.innerHTML=`<h1 class="say">The app isn't answering <span>${esc(e.message)} Start it again with Start.command, then reload this page.</span></h1>`}
 }
 // while processing: poll; reload folder rows whenever a folder finishes
-let poll;function watch(){clearInterval(poll);poll=setInterval(async()=>{try{const s=await api('/api/state');job=s.job;const key=JSON.stringify([job.done,job.errors,job.current]);if(key!==lastDone){lastDone=key;F=await api('/api/folders');D={}}
-  if(!job.running){clearInterval(poll);F=await api('/api/folders');D={};say('Processing finished',4000)}draw()}catch(e){}},1000)}
+// Every few seconds: is the app running, are the scans and the results still there, and is it still this experiment?
+let lost=0;
+async function look(){if(document.hidden||opening||updating_())return;let h;
+  try{h=await api('/api/here')}catch(e){if(++lost===2)$('#down').hidden=false;return}
+  const back=lost>1;lost=0;$('#down').hidden=true;if(!S)return refresh();
+  if(h.experiment!==exp_)return moved();
+  if(back||h.gone!==S.output_missing||!!S.config.input&&h.scans===S.input_missing){if(editing||$('dialog[open]'))return;await refresh();if(job.running)watch();else if(!back)say(S.output_missing?'The results folder is gone':S.input_missing?"The scans aren't connected any more":'The folders are back',6000);return}
+  if(h.running&&!job.running){job=(await api('/api/state')).job;watch();draw()}}
+setInterval(look,4000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)look()});
+const renew=()=>{const open=route()[1].split('/')[0];for(const n of Object.keys(D))if(n!==open)delete D[n];if(D[open])load(open,true)};
+let poll;function watch(){clearInterval(poll);poll=setInterval(async()=>{try{const s=await api('/api/state');job=s.job;const key=JSON.stringify([job.done,job.errors,job.current]);if(key!==lastDone){lastDone=key;F=await api('/api/folders');renew()}
+  if(!job.running){clearInterval(poll);F=await api('/api/folders');renew();const bad=Object.keys(job.errors||{}).length;say(job.problem?'Processing stopped':bad?`Processing finished, ${plural(bad,'folder')} failed`:'Processing finished',4000)}draw()}catch(e){if(lost<2)look()}},1000)}
 
 // ---------- folder browser (used when there is no system folder picker)
 async function browse(target,path){
@@ -341,63 +745,96 @@ async function browse(target,path){
 let pathWarn=null;   // a results folder from another experiment, waiting for the person to choose
 async function setPaths(force){pathWarn=null;
   const input=$('#in').value.trim().replace(/\/+$/,'');let output=$('#out').value.trim();const was=S.config;
-  if(input&&input!==was.input&&(!output||output===was.output)){const last=(was.recent||[]).find(r=>r.input===input&&r.output);
-    output=last?last.output:S.results_home+'/'+input.split('/').pop();$('#out').value=output;
-    say(last?'Using the results folder this scan folder had last time.':'Results for this scan folder will go to a new folder in Documents. Change it if you like.',6000)}
-  try{await api('/api/config',{input,output,force:!!force});sel.clear();main.innerHTML='<p class="say">Reading the scan folders…</p>';await refresh()}
-  catch(e){if(e.status===409&&e.data?.owner){pathWarn={input,output,owner:e.data.owner};draw();return}
-    say(e.message,7000)}
+  if(input&&input!==was.input&&(!output||output===was.output))output=null;   // the app finds the one it had, or a free one
+  opening=base(input||output);main.inert=true;draw();
+  try{const c=await api('/api/config',{input,output,force:!!force});sel.clear();await refresh();if(c.how)say(c.how==='last'?'Using the results folder these scans had last time':`Results will go to a new folder in Documents: ${base(c.output)}`,6000)}
+  catch(e){opening='';main.inert=false;if(e.status===409&&e.data?.owner){pathWarn={input,output:output||'',owner:e.data.owner,free:e.data.free};draw();return}
+    draw();say(e.message,7000)}
 }
 
 // ---------- events
+const warm=()=>{if(S?.platform==='Darwin')api('/api/pick',{warm:true}).catch(()=>{})};
+main.addEventListener('pointerover',e=>{if(e.target.closest('[data-edit],[data-pick]')&&!warm.at)warm.at=setTimeout(()=>{warm.at=0},3000),warm()});
 main.addEventListener('click',async e=>{
   const t=e.target.closest('button,[data-open],[data-p],#view');if(!t)return;const d=t.dataset;
   try{
     if(d.open){location.hash=d.open;return}
-    if(d.pick){if(S.platform==='Darwin'){say('Choose the folder in the window that opened',0);const r=await api('/api/pick',{prompt:d.pick==='in'?'Choose the experiment folder with the scans':'Choose a folder for the results'});say('');if(r.path){$('#'+d.pick).value=r.path;setPaths()}}else browse(d.pick)}
-    else if(d.recent){const r=JSON.parse(d.recent);$('#in').value=r.input;$('#out').value=r.output;setPaths()}
-    else if(d.run){const names=d.run==='new'?F.filter(f=>f.status!=='done').map(f=>f.name):[...sel];job=await api('/api/process',{folders:names});sel.clear();watch();draw()}
+    if(d.pick){if(S.platform==='Darwin'){say('Choose the folder in the window that opened',0);const r=await api('/api/pick',{prompt:d.pick==='in'?'Choose the experiment folder with the scans':'Choose a folder for the results',start:$('#'+d.pick).value.split('/').slice(0,-1).join('/')});say('');if(r.path){$('#'+d.pick).value=r.path;setPaths()}}else browse(d.pick)}
+    else if('fresh' in d){opening=base(S.config.input||S.config.output);main.inert=true;draw();try{await api('/api/config',{input:S.config.input,output:S.config.output,fresh:true,force:true})}finally{opening='';main.inert=false}await refresh()}
+    else if('allrecent' in d)openPast();
+    else if(d.recent){const r=JSON.parse(d.recent);$('#in').value=r.input;$("#out").value=r.output;setPaths(true)}
+    else if(d.run){const names=d.run==='new'?F.filter(f=>f.status!=='done').map(f=>f.name):[...sel];job=await api('/api/process',{folders:names});sel.clear();picking=false;watch();draw()}
     else if(d.process!==undefined){job=await api('/api/process',{folders:[d.process]});watch();location.hash='folders'}
+    else if(d.again){job=await api('/api/process',{folders:JSON.parse(d.again)});watch();location.hash='folders';draw()}
     else if('cancel' in d){job=await api('/api/cancel',{});say('Stops after the current folder');draw()}
-    else if(d.check){const r=await api('/api/check',{folder:d.f,step:d.check,on:d.on==='1'});F[F.findIndex(f=>f.name===d.f)]=r;draw();say(d.on==='1'?'Saved':'Removed')}
+    else if('checkall' in d){const a=calm().map(f=>f.name);for(const n of a){const r=await api('/api/check',{folder:n,step:'positions',on:true});F[F.findIndex(f=>f.name===n)]=r}
+      const left=F.find(f=>['live','fix'].includes(state('positions',f)));say(`Marked ${a.length} folders`);if(left)location.hash=to('positions',left.name);draw()}
+    else if(d.check){const r=await api('/api/check',{folder:d.f,step:d.check,on:d.on==='1'});F[F.findIndex(f=>f.name===d.f)]=r;const on=d.on==='1';draw();say(on?'Marked as checked':'Mark removed')}
     else if(d.layer){layer=d.layer;draw()}
     else if('zreset' in d){Z={s:1,x:0,y:0};applyZoom()}
+    else if('large' in d){big=!big;draw()}
     else if(d.reload){delete LOADERR[d.reload];delete D[d.reload];load(d.reload)}
+    else if('edit' in d){editing=d.edit||null;const id=d.edit||t.closest('dd,div').querySelector('input')?.id;draw();(editing?$('#'+id):$(`[data-edit="${id}"]`))?.focus()}
+    else if('picking' in d){picking=d.picking==='1';sel.clear();draw();$(picking?'[data-sel]':'[data-picking]')?.focus({preventScroll:true})}
+    else if(d.ex){if(Rone==null)used=null;if(Rone!==+d.ex)Z={s:1,x:0,y:0};Rone=+d.ex;draw();if(!e.detail)$(`.exone [data-ex="${d.ex}"]`)?.focus({preventScroll:true})}
+    else if('exall' in d)allFour();
+    else if('rangeopen' in d)await openRange();
+    else if('rangecancel' in d){closeRange();draw();$('[data-rangeopen]')?.focus()}
+    else if('rangeretry' in d){R=null;await loadRange()}
+    else if(d.how)change({how:d.how});
+    else if('rangesug' in d){clearTimeout(Rtimer);Rtyped=null;await loadRange(asked(R,'suggested_'))}
+    else if('rangeuse' in d){clearTimeout(Rtimer);const v=form();if(!filled(v))return say('Use whole numbers, with black lower than full and the level from 0 to 99%',6000);Rseq++;Rbusy=Ropen=false;try{await setup({range:[+v.lo,+v.hi],...(v.rlo===undefined?{}:{red:[+v.rlo,+v.rhi],redlevel:+v.rcf}),min_size:+v.min,how:v.how,level:+v.cf})}catch(e){Ropen=true;throw e}scrollTo(0,0);$('#go')?.focus()}
+    else if(d.fine){const id=t.closest('.oddr')?.id;await setup({fine:JSON.parse(d.items).map(x=>({...x,on:d.fine==='1'}))});if(id&&!e.detail)$('#'+CSS.escape(id))?.querySelector('.acts button:last-child')?.focus({preventScroll:true})}
+    else if(d.ignore)await setup({ignore:{folder:d.f,item:d.id,on:d.ignore==='1'}});
+    else if(d.stacks){const names=d.stacks==='*'?F.filter(f=>f.stacks_missing?.length).map(f=>f.name):[d.stacks];job=await api('/api/process',{folders:names,stacks_only:true});watch();draw()}
+    else if('colfind' in d){const [n,z]=shownStack();if(z)findCols([n],z.file,z.colonies?.edge)}
+    else if(d.colall)findCols(F.filter(f=>f.status==='done'&&f.edges?.some(e=>e!==+d.colall)).map(f=>f.name),undefined,+d.colall);
+    else if(d.colgo){const [n,z]=shownStack();if(z)pickCol((sliceAt(n,z).sel||(d.colgo>0?0:1))+ +d.colgo,true)}
     else if('adjreset' in d){resetAdj(false)}
     else if('adjall' in d){commitAdj(true)}
-    else if('adjresetall' in d){resetAdj(true)}
-    else if(d.p){P[d.p]=JSON.parse(d.v);try{localStorage.setItem('plot2',JSON.stringify(P))}catch(e){};plot();if(t.tagName==='A')e.preventDefault()}
+    else if(d.p){if(d.p in AX0)setAxes(P.kind,{[d.p]:JSON.parse(d.v)});else P[d.p]=JSON.parse(d.v);try{localStorage.setItem('plot2',JSON.stringify(P))}catch(e){};plot();if(t.tagName==='A')e.preventDefault()}
     else if(d.reveal!==undefined){await api('/api/reveal',{path:d.reveal})}
-    else if(d.store){const names=d.store==='*'?F.filter(f=>f.status==='done'&&f.saved!=='saved').map(f=>f.name):[d.store];say('Saving…',0);const r=await api('/api/save',{folders:names});F=r.folders;names.forEach(n=>delete D[n]);plotKey='';say(r.saved.length?`Saved ${plural(r.saved.length,'folder')}${r.skipped.length?`; ${r.skipped.length} not ready`:''}`:'Nothing to save',5000);draw()}
+    else if(d.store){const names=d.store==='*'?F.filter(f=>f.status==='done'&&f.saved!=='saved').map(f=>f.name):[d.store];say('Saving…',0);const r=await api('/api/save',{folders:names});F=r.folders;names.forEach(n=>delete D[n]);plotKey='';const bad=Object.values(r.failed||{});say(bad.length?bad.join(' '):r.saved.length?`Saved ${plural(r.saved.length,'folder')}${r.skipped.length?`; ${r.skipped.length} not ready`:''}`:'Nothing to save',5000);draw()}
+    else if(d.resetask){resetAsk=d.resetask==='1';draw()}
     else if(d.engine){if(!t.disabled){document.querySelectorAll('[data-engine]').forEach(b=>b.setAttribute('aria-pressed',b===t))}}
-    else if(t.id==='save'||t.id==='reset'){const def=S.defaults,v=id=>+$('#'+id).value;const s=t.id==='reset'?def:{engine:$('[data-engine][aria-pressed=true]').dataset.engine,min_size:v('min'),display:{FITC:[v('FITClo'),v('FITChi')],TRITC:[v('TRITClo'),v('TRITChi')]}};S.settings=await api('/api/settings',s);F=await api('/api/folders');D={};draw();say('Settings saved')}
+    else if(t.id==='save'||t.id==='reset'){const s=t.id==='reset'?S.defaults:{engine:$('[data-engine][aria-pressed=true]').dataset.engine};S.settings=await api('/api/settings',s);F=await api('/api/folders');D={};R=R0=Rone=Rnow=Rtyped=null;resetAsk=false;draw();say('Settings saved')}
   }catch(err){say(err.message,7000)}
 });
-main.addEventListener('change',e=>{const t=e.target;if(t.id==='pfolder'){P.folder=t.value;try{localStorage.setItem('plot2',JSON.stringify(P))}catch(e){};plot();return}if(t.id==='in'||t.id==='out')setPaths();else if(t.dataset.sel){t.checked?sel.add(t.dataset.sel):sel.delete(t.dataset.sel);draw()}else if(t.id==='all'){sel=t.checked?new Set(F.map(f=>f.name)):new Set();draw()}});
+let Rtimer=null;main.addEventListener('input',e=>{const t=e.target,k=RIN[t.id]||{rcfs:'cf',rcfs2:'rcf'}[t.id];if(k&&!t.validity.badInput)change({[k]:t.value,...(/cf$/.test(k)?{how:'fixed'}:{})})});
+main.addEventListener('submit',e=>e.preventDefault());
+main.addEventListener('change',e=>{const t=e.target;if(isRin(t))return;if(t.id==='cond'){const fs=F.filter(f=>f.group===t.value);t.blur();location.hash=to(t.dataset.step,(fs.find(f=>['live','fix'].includes(state(t.dataset.step,f)))||fs[0]).name);return}if(t.id==='layout'||t.dataset.part){setup(t.id==='layout'?{layout:t.value}:{names:Object.fromEntries([...document.querySelectorAll('[data-part]')].map(x=>[x.dataset.part,x.value]))}).catch(err=>{say(err.message,6000);draw()});return}if(t.id==='pfolder'){P.folder=t.value;try{localStorage.setItem('plot2',JSON.stringify(P))}catch(e){};plot();return}if(t.id==='in'||t.id==='out')setPaths();else if(t.dataset.sel){t.checked?sel.add(t.dataset.sel):sel.delete(t.dataset.sel);draw()}else if(t.id==='all'){sel=t.checked?new Set(F.map(f=>f.name)):new Set();draw()}});
 // Keys: left/right folders, Enter checked + next folder, U undo, up/down captures, 1-5 layers, Z zoom
-// Step 3: one dot per capture (filled = looked at, ringed = open now, dashed = retake not used).
-// A capture counts as looked at after a second on screen; kept with the folder's checks.
-let seenTimer=null;
-const unseen=name=>{const f=row(name),d=D[name];if(!f||!d?.summary)return [];const v=new Set(f.seen||[]);return d.summary.filter(r=>r.use&&!v.has(r.file))};
-function capDots(name,s,file){const v=new Set(row(name)?.seen||[]),u=s.filter(r=>r.use),k=u.filter(r=>v.has(r.file)).length;
-  const dots=s.map(r=>`<button class="cd${r.use?'':' off'}${v.has(r.file)?' seen':''}${r.file===file?' now':''}" data-open="images-${esc(name)}/${esc(r.file)}" aria-label="${esc(r.file)}${r.use?(v.has(r.file)?', looked at':', not looked at yet'):', retake, not used'}" data-tip="${esc(r.file)}${r.use?'':' (retake, not used)'}"></button>`).join('');
-  return `<div class="cdots">${dots}<span class="small soft">${k===u.length?`All ${u.length} looked at`:`${k} of ${u.length} looked at, ${u.length-k} to go`}</span></div>`}
-function watchSeen(name,file){clearTimeout(seenTimer);if(RO())return;if((row(name)?.seen||[]).includes(file))return;
-  seenTimer=setTimeout(async()=>{const [v,arg]=route();if(v!=='images'||arg.split('/')[0]!==name)return;const cur=(arg.split('/')[1]||D[name]?.summary?.[0]?.file);if(cur!==file)return;
-    try{const r=await api('/api/seen',{folder:name,file});const f=row(name);if(f)f.seen=r.seen;
-      const el=document.querySelector('.cdots');if(el&&D[name]?.summary)el.outerHTML=capDots(name,D[name].summary,file)}catch(e){}},1000)}
+// Step 3: every image of the folder, in the order ↑ and ↓ go: a circle per capture, a square per
+// z-stack. Filled = looked at, ringed = open now, dashed = retake not used. An image counts as looked
+// at after a moment on screen, so passing by it doesn't count; kept with the folder's checks.
+let seenTimer=null,lastCapture={};
+const seenIn=name=>new Set(row(name)?.seen||[]),toSee=name=>D[name]?.summary?[...D[name].summary.filter(r=>r.use),...stacksOf(name)]:[];
+const unseen=name=>{const v=seenIn(name);return toSee(name).filter(r=>!v.has(r.file))};
+function strip(name,file){const v=seenIn(name),s=D[name].summary,z=stacksOf(name),onZ=z.some(r=>r.file===file);
+  const dot=(r,off)=>`<button class="cd${zs(name,r.file)?' sq':''}${off?' off':''}${v.has(r.file)?' seen':''}${r.qc_flags?' bad':''}${r.file===file?' now':''}" ${key(r)} data-open="${esc(to('images',name,r.file))}" aria-label="${esc(r.file)}${off?', retake, not used':v.has(r.file)?', looked at':', not looked at yet'}${r.qc_flags?', '+esc(flagsOf(r).map(x=>x.t).join(', ')):''}" data-tip="${esc(r.file)}${off?' (retake, not used)':v.has(r.file)?'':' (not looked at yet)'}${r.qc_flags?'\n'+esc(flagsOf(r).map(x=>x.t).join(', ')):''}"></button>`;
+  const all=inOrder(name),at=all.findIndex(r=>r.file===file),key=r=>r===all[at+1]?'data-key="↓"':r===all[at-1]?'data-key="↑"':'';
+  const lab=(t,on,r)=>on||!r?`<b>${t}</b>`:`<a class="act" href="#${to('images',name,r.file)}">${t}</a>`;
+  if(!onZ)lastCapture[name]=file;
+  const back=s.find(r=>r.file===lastCapture[name])||s[0];
+  return `<div class="strip">${lab('Captures',!onZ,back)}<div class="cdots">${s.map(r=>dot(r,!r.use)).join('')}</div>${z.length?`${lab(z.length>1?'Z-stacks':'Z-stack',onZ,z[0])}<div class="cdots">${z.map(r=>dot(r)).join('')}</div>`:''}</div>`}
+function watchSeen(name,file){clearTimeout(seenTimer);const f=row(name);if(RO()||!f||(f.seen||[]).includes(file))return;
+  seenTimer=setTimeout(async()=>{const [v,arg]=route();if(v!=='images'||arg.split('/')[0]!==name)return;const cur=arg.split('/')[1]||D[name]?.summary?.[0]?.file;if(cur!==file)return;
+    f.seen=[...(f.seen||[]),file];const el=$('.strip');if(el&&D[name]?.summary)el.outerHTML=strip(name,file);
+    try{const r=await api('/api/seen',{folder:name,file}),g=row(name);if(g)g.seen=[...new Set([...r.seen,...(g.seen||[])])]}catch(e){}},300)}
 async function checkAndNext(){
   const [v,arg]=route(),name=arg.split('/')[0],f=row(name);if(!['positions','images'].includes(v)||!f)return;
   if(v!=='positions'&&f.status==='new')return say('Process this folder first');
   if(RO())return say("Results only: marks can't be changed",4000);
   const left=v==='images'?unseen(name).length:0;
   let noted=false;
-  try{if(!f.checks[v]){F[F.findIndex(x=>x.name===name)]=await api('/api/check',{folder:name,step:v,on:true});noted=left>0;say(left?`${name}: checked. ${left} ${left===1?'capture':'captures'} not looked at yet`:`${name}: checked`,left?5000:undefined)}
+  try{if(!f.checks[v]){F[F.findIndex(x=>x.name===name)]=await api('/api/check',{folder:name,step:v,on:true});noted=left>0;say(left?`${name}: checked. ${left} ${left===1?'image':'images'} not looked at yet`:`${name}: checked`,left?5000:undefined)}
     const i=F.findIndex(x=>x.name===name),n=[...F.slice(i+1),...F.slice(0,i)].find(x=>['live','fix'].includes(state(v,x)));
-    if(n)location.hash=`${v}-${n.name}`;else{draw();if(!noted)say(`Every folder is checked in this step`,4000)}}catch(err){say(err.message,6000)}
+    if(n)location.hash=to(v,n.name);else{draw();if(!noted)say(`Every folder is checked in this step`,4000)}}catch(err){say(err.message,6000)}
 }
 async function uncheck(){const [v,arg]=route(),name=arg.split('/')[0];if(!['positions','images'].includes(v)||!row(name)?.checks[v])return;try{F[F.findIndex(x=>x.name===name)]=await api('/api/check',{folder:name,step:v,on:false});draw();say(`${name}: check removed`)}catch(err){say(err.message,6000)}}
-function capture(d){const [v,arg]=route();if(v!=='images')return false;const [name,file]=arg.split('/'),s=D[name]?.summary;if(!s)return false;const i=Math.max(0,s.findIndex(r=>r.file===file)),n=s[i+d];if(n)location.hash=`${v}-${name}/${n.file}`;return true}
+const inOrder=name=>[...(D[name]?.summary||[]),...stacksOf(name)],stacksOf=name=>(D[name]?.zstacks||[]).filter(z=>!z.error);   // as ↑ and ↓ go through them
+const nearby=(name,file)=>{const s=inOrder(name),i=Math.max(0,s.findIndex(r=>r.file===file));return [s[i+1],s[i-1]].filter(r=>r&&LAYERS[layer]&&!!zs(name,r.file)===!!zs(name,file))};
+function capture(d){const [v,arg]=route();if(v!=='images')return false;const [name,file]=arg.split('/'),s=inOrder(name);if(!D[name]?.summary)return false;const i=Math.max(0,s.findIndex(r=>r.file===file)),n=s[i+d];if(n)location.hash=to(v,name,n.file);return true}
 addEventListener('keydown',e=>{
   if(e.target.closest?.('input,select,textarea,button,a,dialog')&&e.key!=='ArrowLeft'&&e.key!=='ArrowRight'||e.target.matches?.('input,select,textarea')||e.metaKey||e.ctrlKey||e.altKey||e.shiftKey||e.repeat&&e.key==='Enter')return;
   const k=e.key,go=id=>{if($(id)){e.preventDefault();$(id).click()}};
@@ -405,141 +842,219 @@ addEventListener('keydown',e=>{
   else if(k==='Enter'){e.preventDefault();checkAndNext()}
   else if(k==='u'||k==='U'||k==='Backspace'){e.preventDefault();uncheck()}
   else if((k==='ArrowUp'||k==='ArrowDown')&&capture(k==='ArrowUp'?-1:1))e.preventDefault();
-  else if(/^[1-6]$/.test(k)&&$('[data-layer]')){const b=document.querySelectorAll('[data-layer]')[k-1];if(b)b.click()}
+  else if(k.toLowerCase()==='c'&&shownStack()[1]&&colHas(shownStack()[1])){colsOn=!colsOn;draw()}
+  else if((k==='['||k===']')&&shownStack()[1]){e.preventDefault();const [n,z]=shownStack();goSlice(sliceAt(n,z).z+(k===']'?1:-1))}
+  else if(/^[1-7]$/.test(k)&&$('[data-layer]')){const b=document.querySelectorAll('[data-layer]')[k-1];if(b)b.click()}
   else if(k==='Escape'&&big){big=false;draw()}
   else if(k===' '&&$('#view')){e.preventDefault();big=!big;draw()}
-  else if((k==='+'||k==='=')&&$('#view')){const v=$('#bigview')||$('#view'),r=v.getBoundingClientRect();zoomAt(v,1.5,r.left+r.width/2,r.top+r.height/2)}
-  else if((k==='-'||k==='_')&&$('#view')){const v=$('#bigview')||$('#view'),r=v.getBoundingClientRect();zoomAt(v,1/1.5,r.left+r.width/2,r.top+r.height/2)}
-  else if(k==='0'&&$('#view')){Z={s:1,x:0,y:0};applyZoom()}
+  else if((k==='+'||k==='=')&&zoomOn()){const v=zoomOn(),r=v.getBoundingClientRect();zoomAt(v,1.5,r.left+r.width/2,r.top+r.height/2)}
+  else if((k==='-'||k==='_')&&zoomOn()){const v=zoomOn(),r=v.getBoundingClientRect();zoomAt(v,1/1.5,r.left+r.width/2,r.top+r.height/2)}
+  else if(k==='0'&&zoomOn()){Z={s:1,x:0,y:0};applyZoom()}
 });
-let lastView=route()[0],keepY=null,dragged=false,drag=null;
-main.addEventListener('wheel',e=>{const v=e.target.closest('#view,#bigview');if(!v)return;e.preventDefault();zoomAt(v,Math.exp(-e.deltaY*(e.ctrlKey?0.012:0.003)),e.clientX,e.clientY)},{passive:false});
-main.addEventListener('pointerdown',e=>{const v=e.target.closest('#view,#bigview');if(!v||e.button)return;drag=[e.clientX,e.clientY,Z.x,Z.y,v];dragged=false});
+let lastView=route()[0],dragged=false,drag=null;
+main.addEventListener('wheel',e=>{const v=e.target.closest(ZOOMS);if(!v)return;e.preventDefault();zoomAt(v,Math.exp(-e.deltaY*(e.ctrlKey?0.012:0.003)),e.clientX,e.clientY)},{passive:false});
+main.addEventListener('pointerdown',e=>{const v=e.target.closest(ZOOMS);if(!v||e.button)return;drag=[e.clientX,e.clientY,Z.x,Z.y,v];dragged=false});
 addEventListener('pointermove',e=>{if(!drag)return;const dx=e.clientX-drag[0],dy=e.clientY-drag[1];if(Math.abs(dx)+Math.abs(dy)>4)dragged=true;if(dragged){const w=drag[4].clientWidth;Z.x=drag[2]+dx/w;Z.y=drag[3]+dy/w;clampZ();applyZoom();drag[4].classList.add('drag')}});
-addEventListener('pointerup',()=>{if(drag){const v=drag[4];v.classList.remove('drag');if(!dragged){big=v.id==='view';draw()}}drag=null;dragged=false});
+addEventListener('pointerup',e=>{if(drag){const v=drag[4];v.classList.remove('drag');if(!dragged){const c=e.target.closest?.('[data-col]');if(c)pickCol(+c.dataset.col);else if(v.id){big=v.id==='view';draw()}}}drag=null;dragged=false});
 main.addEventListener('click',e=>{if(e.target.id==='bigwrap'){big=false;draw()}});
-addEventListener('hashchange',()=>{const v=route()[0],same=v===lastView;keepY=same?scrollY:null;lastView=v;draw(!same)});
-const tip=e=>{const a=e.target.closest?.('[data-tip]'),t=$('#tip');if(!a){t.hidden=true;return}t.textContent=a.dataset.tip;t.hidden=false;const r=a.getBoundingClientRect(),w=t.offsetWidth,h=t.offsetHeight;t.style.left=Math.max(8,Math.min(innerWidth-w-8,r.left+r.width/2-w/2))+'px';t.style.top=(r.bottom+h+12>innerHeight?r.top-h-8:r.bottom+8)+'px'};
-addEventListener('pointerover',e=>{if(e.pointerType==='mouse')tip(e)});addEventListener('scroll',()=>{$('#tip').hidden=true},{passive:true});
+addEventListener('hashchange',()=>{const v=route()[0],same=v===lastView;lastView=v;if(!same&&v==='folders')OddAll=[];draw(!same)});   // coming back to step 1: what was decided is now in its own list
+// To the unusual things: first what is open, else what was marked as fine
+main.addEventListener('click',e=>{const a=e.target.closest('a[href="#odd"]');if(!a)return;e.preventDefault();
+  const fine=$('#fined'),to=$('#odd .oddr:not(.done)')?$('#odd'):fine?.querySelector('.oddr.done')||fine||$('#odd');if(!to)return;
+  if(fine?.contains(to))fine.open=true;to.scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'})});
+// Tips: after a short rest of the pointer, so passing over the page shows nothing; at once with Tab or a tap.
+// Under a word, starting where the word starts, so it never reaches over the image beside it; over a heading
+// or a layer button, because what they are about is below them.
+let tipOn=null,tipTimer=0;
+const hideTip=()=>{clearTimeout(tipTimer);tipOn=null;$('#tip').hidden=true};
+function showTip(a){clearTimeout(tipTimer);tipOn=a;const t=$('#tip'),k=a.dataset.key;t.innerHTML=esc(a.dataset.tip)+(k?` ${kbd(k)}`:'');t.hidden=false;
+  const r=a.getBoundingClientRect(),w=t.offsetWidth,h=t.offsetHeight,up=a.closest('.vbar,h2,h3')&&r.top>h+8||r.bottom+h+12>innerHeight;
+  t.style.left=Math.max(8,Math.min(root.clientWidth-w-8,a.matches('.dfn')?r.left-11:r.left+r.width/2-w/2))+'px';t.style.top=(up?r.top-h-8:r.bottom+8)+'px'}
+const tipAgain=()=>{if(tipOn)tipOn.isConnected&&tipOn.dataset.tip?showTip(tipOn):hideTip()};   // after a redraw
+const tabbed=a=>a===document.activeElement&&a.matches(':focus-visible');
+addEventListener('pointerover',e=>{if(e.pointerType!=='mouse'||e.buttons)return;const a=e.target.closest?.('[data-tip]');if(a===tipOn&&a)return;
+  clearTimeout(tipTimer);if(!a){if(tipOn&&!tabbed(tipOn))hideTip()}else if(tipOn)showTip(a);else tipTimer=setTimeout(()=>{if(a.isConnected)showTip(a)},250)});
+addEventListener('focusin',e=>{if(e.target.matches?.('[data-tip]:focus-visible'))showTip(e.target)});addEventListener('focusout',e=>{if(e.target===tipOn)hideTip()});
+document.addEventListener('mousedown',e=>{if(e.target.closest('.dfn'))e.preventDefault()});   // a click on a word leaves the keys with the page
+document.addEventListener('click',e=>{const a=e.target.closest?.('.dfn');if(a){e.preventDefault();showTip(a)}else hideTip()});
+addEventListener('scroll',()=>{if(tipOn)tabbed(tipOn)?showTip(tipOn):hideTip()},{passive:true,capture:true});
+// All keys: one line at the bottom of the window (in the large view, in its top row). It stays while you work, until ? or Esc
+let keysOn=false;
+function keyList(large){const [v]=route(),on=v==='images'||v==='positions',n=document.querySelectorAll('[data-layer]').length||6,it=(k,t)=>`<span>${k} ${t}</span>`,
+    img=[it(kbd('↑ ↓'),'image'),it(`${kbd('1')} to ${kbd(String(n))}`,'layer'),...(shownStack()[1]?[it(kbd('[ ]'),'slice'),...(colHas(shownStack()[1])?[it(kbd('C'),'outlines')]:[])]:[]),large?'':it(kbd('Space'),'large view'),it('<b>Scroll</b>','zoom'),it('<b>Drag</b>','move'),it(kbd('0'),'whole image')];
+  if(v==='plots')return it(kbd('O'),'hide or show the options')+it(kbd('Esc'),'close');
+  return large?img.join(''):`${on?'':'<span>On steps 2 and 3:</span>'}${it(kbd('← →'),'folder')}${v==='positions'?'':img.join('')}${it(kbd('Enter'),'checked, next folder')}${it(kbd('U'),'undo')}`}
+function drawKeys(){const l=$('#keyline');l.hidden=!keysOn||big;document.body.classList.toggle('keyson',!l.hidden);$('#keysbtn').setAttribute('aria-expanded',keysOn);
+  if(keysOn)show(l,`<div class="wrap small soft keyl">${keyList()}<span class="end"><button class="text" data-keysoff>Hide</button> ${kbd('?')}</span></div>`)}
+const toggleKeys=()=>{keysOn=!keysOn;big?draw():drawKeys()};
+for(const id of ['#keysbtn','#keyline'])$(id).addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;toggleKeys();if(e.detail)b.blur()});
+document.addEventListener('keydown',e=>{if(e.metaKey||e.ctrlKey||e.altKey||e.target.matches?.('input:not([type=range],[type=checkbox]),select,textarea')||$('dialog[open]'))return;
+  if(e.key==='?'){e.preventDefault();toggleKeys()}
+  else if(e.key==='Escape'){if(tipOn)hideTip();else if(keysOn&&!big)toggleKeys()}
+  else if((e.key==='Enter'||e.key===' ')&&e.target.matches?.('.dfn')){e.preventDefault();e.stopPropagation();tipOn===e.target?hideTip():showTip(e.target)}});
 addEventListener('resize',()=>requestAnimationFrame(point));
 const root=document.documentElement;try{const m=localStorage.getItem('mode');if(m)root.dataset.mode=m}catch(e){}
 $('#mode').onclick=()=>{const cs=getComputedStyle(root).colorScheme,dark=cs==='dark'||cs!=='light'&&matchMedia('(prefers-color-scheme:dark)').matches;root.dataset.mode=dark?'light':'dark';try{localStorage.setItem('mode',root.dataset.mode)}catch(e){}};
-$('#foot').innerHTML='Runs on this computer only. <kbd>←</kbd> <kbd>→</kbd> move between folders. <span id="ver"></span>';
+$('#foot').innerHTML='Runs on this computer only. <span id="ver"></span>';
 refresh().then(()=>{if(job.running)watch()});
 // ---------- saving plots: a name, the formats, and whether each panel gets its own file too.
 // The list of saved plots comes from plots/ in the results folder, so it shows what's really there.
-let SAVED=null,savingNow=false;const SV={open:false,name:'',del:'',...(()=>{try{return JSON.parse(localStorage.getItem('saveopts')||'{}')}catch(e){return {}}})()};
+let SAVED=null,savedOf=null,savingNow=false;const SV={open:false,name:'',auto:'',del:'',...(()=>{try{return JSON.parse(localStorage.getItem('saveopts')||'{}')}catch(e){return {}}})()};
 SV.fmts=SV.fmts||{png:true,svg:false,pdf:false};SV.panels=!!SV.panels;
 const keepSV=()=>{try{localStorage.setItem('saveopts',JSON.stringify({fmts:SV.fmts,panels:SV.panels}))}catch(e){}};
 async function loadSaved(){try{SAVED=await api('/api/plots/saved')}catch(e){SAVED=[]}if(route()[0]==='plots')draw()}
 // The suggested name spells out the plot's settings, so two saves of the same plot with different
 // choices never get the same name: e.g. "Conditions - area - dot per sample - bars for condition - dots".
 function defaultName(){const o=plotOpts(P.kind),t=(FG().titles||{})[plotRes?.stem],num=v=>String(+(+v).toFixed(2));
-  const y=o.ymode==='fit'?'y fit':o.ymode==='log'?'y log':o.ymode==='fixed'?`y ${num(o.ymin)} to ${num(o.ymax)}`:'',
+  const y=o.ymode==='fit'?'y fit':o.ymode==='log'?'y log':o.ymode==='fixed'?`y ${num(o.ymin)} to ${o.ymax?num(o.ymax):'auto'}`:'',
     size=o.w||o.h?`${o.w?num(o.w):'auto'} x ${num(o.h||4.8)} in`:'',font=o.font?`${num(o.font)} pt`:'',leg=o.legend?`legend ${o.legend==='top'?'on top':'on the side'}`:'';
-  const parts={compare:['Conditions',o.measures==='cells'?'colonies':'area',`dot per ${o.unit==='folder'?'folder':'sample'}`,
+  const parts={days:['Over the days',o.measures==='cells'?'colonies':'area',o.dstyle,o.value==='median'?'median per sample':'',o.pvalues?'':'no p-values'],compare:['Conditions',o.measures==='cells'?'colonies':'area',`dot per ${o.unit==='folder'?'folder':'sample'}`,
       `bars for ${o.split==='sample'?'sample':o.split?'position':'condition'}`,{dots:'dots',bars:'bars',paired:'live and dead'}[o.style]],
     profile:['Center to outer',`${o.bands} bands`,`average over ${o.unit==='folder'?'folder':'sample'}`,o.units==='px'?'px':'µm'],
-    scatter:['Position and size',o.by==='capture'?o.folder:'by condition',o.units==='um'?'µm':'px',o.fixed?'area 0 to 800 px':'area fit']}[o.kind];
+    scatter:['Position and size',o.by==='capture'?o.folder:'by condition',o.units==='um'?'µm':'px',o.fixed?'area 0 to 800 px':green()?'all colonies':'area fit']}[o.kind];
   return [t,...parts,y,leg,size,font].filter(Boolean).join(' - ')}
 const fileUrl=f=>'/out/'+f.split('/').map(encodeURIComponent).join('/');
-function saveBox(r){const a=r.saved_as,taken=n=>(SAVED||[]).some(e=>e.name===n.trim());
-  const status=!a?'<span class="soft">Not saved yet.</span>':a.state==='saved'?`Saved as <b>${esc(a.name)}</b>, ${esc(day(a.saved))}.`:`<span class="warn">Changed since it was saved as <b>${esc(a.name)}</b> (${esc(day(a.saved))}).</span>`;
-  if(!SV.open)return `<div class="actions"><button class="btn" data-sv="open">${a?'Save again…':'Save…'}</button><span class="small">${status}</span></div>`;
+const suggest=()=>(plotRes?.saved_as&&!plotRes.saved_as.old?plotRes.saved_as.name:'')||defaultName(),taken=n=>(SAVED||[]).some(e=>e.name.toLowerCase()===n.trim().toLowerCase()),
+  nameNote=()=>taken(SV.name)?'<span class="warn">A saved plot already has this name. Saving replaces it.</span>':'Goes to <code>plots/</code> in the results folder, with a CSV of the numbers.';
+// At the foot of the options panel, always in the same place. The form opens upward, over the options
+function saveBox(r){const a=r?.saved_as,ok=r&&!r.error;
+  const status=!ok?'':!a?'Not saved yet':a.state==='saved'?`Saved as ${esc(a.name)}, ${esc(day(a.saved))}`:`<span class="warn">Changed since it was saved as ${esc(a.name)}, ${esc(day(a.saved))}</span>`;
+  if(!SV.open||!ok)return `<div class="psave"><button class="btn" data-sv="open" ${ok?'':'disabled'}>${a?'Save again…':'Save…'}</button><span class="small soft" ${a?`data-tip="${esc(a.name)}"`:''}>${status}</span></div>`;
+  if(plotRes&&SV.name===SV.auto)SV.name=SV.auto=suggest();   // a name that wasn't typed follows the plot
   const panels=!(P.kind==='compare'&&P.style==='paired');
-  return `<div class="svform part"><p class="small" style="margin:0 0 12px">${status}</p>
-    <div class="svgrid"><label for="pname" class="soft">Name</label><input id="pname" value="${esc(SV.name)}" spellcheck="false" aria-describedby="pname-note">
-    <span class="soft">Formats</span><div class="svck">${['png','svg','pdf'].map(f=>`<label><input type="checkbox" data-svf="${f}" ${SV.fmts[f]?'checked':''}>${f.toUpperCase()}</label>`).join('')}
-      ${panels?`<label><input type="checkbox" data-svp ${SV.panels?'checked':''}>Each panel on its own too</label>`:''}</div></div>
-    <p class="small soft" id="pname-note" style="margin:10px 0 12px">${taken(SV.name)?'<span class="warn">A saved plot already has this name. Saving replaces it.</span>':'Saves to <code>plots/</code> in the results folder, with a CSV of the numbers.'}</p>
+  return `<div class="psave form"><label for="pname" class="small soft">Name</label><textarea id="pname" rows="3" spellcheck="false" aria-describedby="pname-note">${esc(SV.name)}</textarea>
+    <div class="svck">${['png','svg','pdf'].map(f=>`<label><input type="checkbox" data-svf="${f}" ${SV.fmts[f]?'checked':''}>${f.toUpperCase()}</label>`).join('')}</div>
+    <div class="svck"><label><input type="checkbox" data-svp ${SV.panels&&panels?'checked':''} ${panels?'':'disabled'}>Each panel as its own file too</label></div>
+    <p class="small soft" id="pname-note">${nameNote()}</p>
     <div class="acts"><button class="btn" data-sv="go">${taken(SV.name)?'Replace':'Save'}</button><button class="text" data-sv="cancel">Cancel</button></div></div>`}
-function savedList(){if(SAVED===null){loadSaved();return ''}
-  return `<section class="part saved"><h3>Saved plots</h3>${!SAVED.length?'<p class="small soft">None yet. Saved plots go to <code>plots/</code> in the results folder.</p>':
+function savedList(){if(!SAVED)return '<p class="small soft">Looking for saved plots…</p>';
+  return !SAVED.length?'<p class="small soft">None yet. Saved plots go to <code>plots/</code> in the results folder.</p>':
     SAVED.map(e=>`<div class="srow">${e.preview?`<img src="${fileUrl('plots/'+e.preview)}" alt="" loading="lazy">`:'<span class="noimg">PDF</span>'}
-      <div><b>${esc(e.name)}</b><div class="small soft">${esc((e.formats||[]).map(f=>f.toUpperCase()).join(', '))}${e.panels?', each panel too':''}, ${esc(day(e.saved))}${e.old?', saved before names':''}</div></div>
-      <div class="sacts">${e.options?`<button class="text" data-svo="${esc(e.name)}">Open</button>`:''}<button class="text" data-svr="${esc(e.name)}">Show in Finder</button>${SV.del===e.name?`<button class="text warn" data-svd="${esc(e.name)}" data-yes="1">Move to Trash</button><button class="text" data-svd="" >Keep</button>`:`<button class="text" data-svd="${esc(e.name)}">Delete</button>`}</div></div>`).join('')}</section>`}
+      <div><b>${esc(e.name)}</b><div class="small soft">${esc((e.formats||[]).map(f=>f.toUpperCase()).join(', '))}${e.panels?', each panel too':''}, ${esc(day(e.saved))}${e.old?', saved before names':''}</div>
+      <div class="sacts">${SV.del===e.name?`<button class="text warn" data-svd="${esc(e.name)}" data-yes="1">Move to Trash</button><button class="text" data-svd="">Keep</button>`:`${e.options?`<button class="text" data-svo="${esc(e.name)}">Open</button>`:''}<button class="text" data-svr="${esc(e.name)}">Show in ${S.platform==='Darwin'?'Finder':'folder'}</button><button class="text" data-svd="${esc(e.name)}">Delete</button>`}</div></div></div>`).join('')}
 main.addEventListener('click',async e=>{const b=e.target.closest('[data-sv],[data-svo],[data-svr],[data-svd]');if(!b)return;const d=b.dataset;
   try{
-  if(d.sv==='open'){SV.open=true;SV.name=(plotRes?.saved_as&&!plotRes.saved_as.old?plotRes.saved_as.name:'')||defaultName();draw();$('#pname')?.focus()}
-  else if(d.sv==='cancel'){SV.open=false;draw()}
-  else if(d.sv==='go'){if(savingNow)return;const name=$('#pname').value.trim();if(!name)return say('Give the plot a name first',4000);
+  if(d.sv==='open'){SV.open=true;SV.name=SV.auto=suggest();draw();$('#pname')?.focus()}
+  else if(d.sv==='cancel'){SV.open=false;draw();$('[data-sv="open"]')?.focus()}
+  else if(d.sv==='go'){if(savingNow)return;if(!plotRes||plotRes.error)return say('Wait until the plot is drawn',3000);const name=$('#pname').value.trim();if(!name)return say('Give the plot a name first',4000);
     const formats=Object.keys(SV.fmts).filter(f=>SV.fmts[f]);if(!formats.length)return say('Choose at least one format',4000);
     savingNow=true;say('Saving…',0);const r=await api('/api/plot/save',{opts:plotRes.opts,name,formats,panels:SV.panels&&!(P.kind==='compare'&&P.style==='paired')});
     SV.open=false;say(`Saved ${plural(r.files.length,'file')} in plots/`,5000);delete plotCache[plotKeyOf(plotRes.opts)];plotKey='';await loadSaved();plot()}
   else if(d.svo!==undefined){const x=SAVED.find(s=>s.name===d.svo);if(!x)return;const o=x.options;
-    Object.assign(P,{ymode:'zero',ymin:'',ymax:'',w:'',h:'',font:'',legend:''},o);if(o.kind==='scatter'&&o.units)P.sunits=o.units;if(o.kind!=='scatter'&&o.units)P.units=o.units;
-    try{localStorage.setItem('plot2',JSON.stringify(P))}catch(err){};plot().then(()=>$('.figure')?.scrollIntoView({block:'nearest'}));say(`Opened ${x.name}`,3000)}
+    const own=Object.keys(AX0);for(const k in o)if(!own.includes(k)&&k!=='units')P[k]=o[k];if(o.kind==='scatter'&&o.units)P.sunits=o.units;if(o.kind!=='scatter'&&o.units)P.units=o.units;setAxes(o.kind,{...AX0,...Object.fromEntries(own.filter(k=>k in o).map(k=>[k,o[k]]))});
+    try{localStorage.setItem('plot2',JSON.stringify(P))}catch(err){};plot().then(()=>{if($('.figure')?.getBoundingClientRect().top<0)$('.figure').scrollIntoView()});say(`Opened ${x.name}`,3000)}
   else if(d.svr!==undefined){const x=SAVED.find(s=>s.name===d.svr);if(x)await api('/api/reveal',{path:'plots/'+x.files[0]})}
   else if(d.svd!==undefined){if(d.yes){await api('/api/plots/delete',{name:d.svd});SV.del='';say(`Moved ${d.svd} to the Trash`,4000);delete plotCache[plotKeyOf(plotRes.opts)];plotKey='';await loadSaved();plot()}else{SV.del=d.svd;draw()}}
   }catch(err){say(err.message,6000)}finally{if(d.sv==='go')savingNow=false}});
-main.addEventListener('input',e=>{if(e.target.id!=='pname')return;SV.name=e.target.value;const taken=(SAVED||[]).some(x=>x.name===SV.name.trim()),n=$('#pname-note'),g=$('[data-sv="go"]');
-  if(n)n.innerHTML=taken?'<span class="warn">A saved plot already has this name. Saving replaces it.</span>':'Saves to <code>plots/</code> in the results folder, with a CSV of the numbers.';if(g)g.textContent=taken?'Replace':'Save'});
-main.addEventListener('keydown',e=>{if(e.target.id==='pname'&&e.key==='Enter'){e.preventDefault();$('[data-sv="go"]')?.click()}});
+main.addEventListener('input',e=>{if(e.target.id!=='pname')return;SV.name=e.target.value;const n=$('#pname-note'),g=$('[data-sv="go"]');if(n)n.innerHTML=nameNote();if(g)g.textContent=taken(SV.name)?'Replace':'Save'});
+main.addEventListener('keydown',e=>{if(e.target.id==='pname'&&e.key==='Enter'){e.preventDefault();$('[data-sv="go"]')?.click()}else if(e.key==='Escape'&&e.target.closest('.psave.form')){e.preventDefault();$('[data-sv="cancel"]')?.click()}});
 main.addEventListener('change',e=>{const t=e.target;if(t.dataset.svf){SV.fmts[t.dataset.svf]=t.checked;keepSV()}else if(t.dataset.svp!==undefined){SV.panels=t.checked;keepSV()}});
 
 // ---------- figure settings: condition names and order, folders and captures left out, labels and
 // titles. Kept in the results folder (cellpipe_figure.json), so every plot and every save uses them.
 const FG=()=>S.figure||(S.figure={});
 async function saveFG(f){try{S.figure=await api('/api/figure',f);draw();plot()}catch(e){say(e.message,6000)}}
-const condsOf=done=>{const o=FG().order||[];return [...new Set(done.map(f=>f.condition))].sort((a,b)=>((o.indexOf(a)+1||99)-(o.indexOf(b)+1||99))||a.localeCompare(b))};
+const condsOf=done=>{const o=FG().order||[],k=Object.fromEntries(done.map(f=>[f.group,f.day?[f.condition,f.day]:[f.group,'']])),cmp=(x,y)=>x.localeCompare(y,undefined,{numeric:true});
+  return Object.keys(k).sort((a,b)=>((o.indexOf(a)+1||99)-(o.indexOf(b)+1||99))||cmp(k[a][0],k[b][0])||cmp(k[a][1],k[b][1]))};
 const openP=k=>{try{return (JSON.parse(localStorage.getItem('plotopen')||'{}'))[k]}catch(e){return false}};
-function figPanels(done,r,seg){
-  const f=FG(),names=f.names||{},hide=new Set(f.hide||[]),hideC=new Set(f.hide_conditions||[]),lo=f.leave_out||{},conds=condsOf(done);
-  const what=`<details class="fgp" data-k="what" ${openP('what')?'open':''}><summary>What's in the plots <span class="soft">${hide.size||hideC.size||Object.keys(lo).length?`${[hideC.size?plural(hideC.size,'condition'):'',hide.size?plural(hide.size,'folder'):'',Object.keys(lo).length?plural(Object.keys(lo).length,'capture'):''].filter(Boolean).join(', ')} left out`:'everything saved'}</span></summary>
-    <table class="fgt"><thead><tr><th>In</th><th>Condition</th><th>Name in the plots</th><th>Order</th><th>Folders (click to leave one out)</th></tr></thead><tbody>
-    ${conds.map((c,i)=>`<tr class="${hideC.has(c)?'off':''}"><td><input type="checkbox" data-fg="cond" data-c="${esc(c)}" ${hideC.has(c)?'':'checked'} aria-label="Include condition ${esc(c)}"></td><td><b>${esc(c)}</b></td>
-      <td><input class="nm" data-fg="name" data-c="${esc(c)}" value="${esc(names[c]||'')}" placeholder="${esc(c)}" aria-label="Name for condition ${esc(c)}"></td>
-      <td class="ord"><button class="text" data-fg="move" data-c="${esc(c)}" data-d="-1" style="visibility:${i?'visible':'hidden'}" aria-label="Move ${esc(c)} earlier">←</button><button class="text" data-fg="move" data-c="${esc(c)}" data-d="1" style="visibility:${i<conds.length-1?'visible':'hidden'}" aria-label="Move ${esc(c)} later">→</button></td>
-      <td><span class="chips">${done.filter(x=>x.condition===c).map(x=>`<button class="chip" data-fg="folder" data-f="${esc(x.name)}" aria-pressed="${!hide.has(x.name)}">${esc(x.name)}</button>`).join('')}</span></td></tr>`).join('')}
-    </tbody></table>
-    <p class="small soft" style="margin:10px 0 0">${Object.keys(lo).length?`Captures left out (from step 3): ${Object.entries(lo).map(([k,v])=>`<span class="lo">${esc(k.replace('/',' '))}${v?` (${esc(v)})`:''} <button class="text" data-fg="back" data-k="${esc(k)}">Put back</button></span>`).join('')}`:'To leave out one capture, open it on step 3 and choose <i>Leave this capture out of the plots</i>.'} Leaving something out only changes the plots; the results stay as they are. Saved plots list what was left out.</p></details>`;
-  const labs=r&&!r.error?r.labels||[]:[],L=f.labels||{},T=f.titles||{};
-  const rows=[...labs].sort((a,b)=>(a.where[0]==='Y'?0:1)-(b.where[0]==='Y'?0:1)||a.where.localeCompare(b.where,undefined,{numeric:true})),
-    lrow=(where,std,input)=>`<tr><td>${where}</td><td class="soft">${std}</td><td>${input}</td></tr>`;
-  const lab=`<details class="fgp" data-k="labels" ${plotRes?'':'inert'} ${openP('labels')?'open':''}><summary>Labels and title</summary>
-    <table class="fgt fglt"><thead><tr><th>Where</th><th>Standard text</th><th>Your text</th></tr></thead><tbody>
-    ${lrow('Title','none',`<input data-fg="title" data-s="${esc(r?.stem||'')}" value="${esc(T[r?.stem]||'')}" placeholder="Type a title" aria-label="Title of this plot">`)}
-    ${rows.map(u=>lrow(esc(u.where),esc(u.text),`<input data-fg="label" data-t="${esc(u.text)}" value="${esc(L[u.text]||'')}" placeholder="Keep the standard text" aria-label="${esc(u.where)}: your text">`)).join('')}
-    </tbody></table>
-    <p class="small soft" style="margin:10px 0 0">A changed label is used in every plot that has it. The title is for this plot only.</p></details>`;
-  // one live and one dead color per condition, the same in every plot
-  const C=f.colors||{},eff=r&&!r.error?r.colors||{}:{},swatch=(c,ch,t)=>`<input type="color" data-fg="color" data-c="${esc(c)}" data-ch="${ch}" value="${esc((C[c]||{})[ch]||eff[c]?.[ch]||'#888888')}" aria-label="${t} color for ${esc(names[c]||c)}">`;
-  const colp=`<details class="fgp" data-k="colors" ${plotRes?'':'inert'} ${openP('colors')?'open':''}><summary>Colors</summary>
-    <table class="fgt"><thead><tr><th>Condition</th><th>Live, green</th><th>Dead, red</th><th></th></tr></thead><tbody>
-    ${conds.filter(c=>!hideC.has(c)).map(c=>`<tr><td><b>${esc(names[c]||c)}</b></td><td>${swatch(c,'live','Live')}</td><td>${swatch(c,'dead','Dead')}</td><td>${C[c]?`<button class="text" data-fg="color-reset" data-c="${esc(c)}">Standard colors</button>`:''}</td></tr>`).join('')}
-    </tbody></table>
-    <p class="small soft" style="margin:10px 0 0">Used in every plot of this experiment. Plots you've already saved keep their colors until you save them again.</p></details>`;
-  const num=(k,l,ph,st)=>`<label class="f">${l}<input type="number" data-pp="${k}" value="${esc(P[k])}" placeholder="${ph}" step="${st}" min="0" style="width:96px"></label>`;
-  const ax=`<details class="fgp" data-k="axes" ${openP('axes')?'open':''}><summary>Axes, legend, size and text</summary><div class="pctl" style="margin-top:12px">
-    ${P.kind!=='scatter'?seg('ymode',[['zero','Start at 0'],['fit','Fit to the data'],['fixed','Fixed range'],['log','Log']],'Y axis'):''}
-    ${P.kind!=='scatter'&&P.ymode==='fixed'?`<label class="f">From<input type="number" data-pp="ymin" value="${esc(P.ymin)}" step="any" style="width:96px"></label><label class="f">To<input type="number" data-pp="ymax" value="${esc(P.ymax)}" step="any" style="width:96px"></label>`:''}
-    ${legendPlaces()?seg('legend',legendPlaces(),'Legend'):''}
-    ${num('w','Panel width (in)','auto','0.1')}${num('h','Panel height (in)','4.8','0.1')}${num('font','Text size (pt)','14','1')}</div>
-    <p class="small soft" style="margin:10px 0 0">${P.kind==='scatter'?'This plot sets its own axes (above). ':'A fixed range is the same for every panel, so figures can share a scale. '}Empty fields use the lab style: 4.6 × 4.8 in panels, 14 pt text.</p></details>`;
-  // all three sit behind one button; what's been changed shows next to it, so nothing is hidden silently
-  const nLo=hide.size+hideC.size+Object.keys(lo).length,changed=[nLo?`${nLo} left out`:'',Object.keys(names).length||(f.order||[]).length?'conditions renamed or reordered':'',
-    Object.keys(L).length?plural(Object.keys(L).length,'label')+' changed':'',T[r?.stem]?'title':'',Object.keys(C).length?'colors':'',P.kind!=='scatter'&&P.ymode!=='zero'?{fit:'y axis fit to the data',fixed:'fixed y axis',log:'log y axis'}[P.ymode]:'',
-    r?.opts?.legend?`legend ${r.opts.legend==='top'?'on top':'on the side'}`:'',P.w||P.h||P.font?'custom size':''].filter(Boolean),on=openP('all');
-  return `<div class="fgbar"><button class="text" data-fgall aria-expanded="${on}">${on?'Hide plot options':'Plot options'}</button>${changed.length?`<span class="small soft">${esc(changed.join(', '))}</span>`:''}</div>${on?`<div class="fgps">${what}${lab}${colp}${ax}</div>`:''}`}
+// The plots this experiment has: kind, its tab, and the question it answers
+const PLOTKINDS=()=>[['compare','Conditions compared','How do the conditions compare?'],['days','Over the days','How does it change over the days?'],['profile','Center to outer',green()?'Where is the stained area, from the tube center to the outer layer?':'Where are live and dead areas, from the tube center to the outer layer?'],['scatter','Position and size','Where is each colony, and how big is it?']].filter(([k])=>k==='days'?hasDays():k==='profile'?!spots():true);
+// Above the plot: how many folders it is made of, what it shows and how to use it
+function plotHas(r){const n=F.length,hide=FG().hide||[],hideC=FG().hide_conditions||[],miss=new Set(r?.missing||F.filter(f=>!f.plots).map(f=>f.name)),
+    out=F.filter(f=>!miss.has(f.name)&&(hide.includes(f.name)||hideC.includes(f.group))),k=n-miss.size-out.length,stale=F.filter(f=>f.saved==='unsaved'&&f.changed.includes('counts')&&!miss.has(f.name)&&!out.includes(f)).map(f=>f.name);
+  const why=[miss.size&&`Not saved yet: ${[...miss].join(', ')}. Save them on step 4.`,out.length&&`Left out under All plots: ${out.map(f=>f.name).join(', ')}.`].filter(Boolean).join('\n');
+  return `${why?`${term(`${k} of ${plural(n,'folder')}`,why)} ${k===1?'is':'are'}`:n===1?'The folder is':`All ${n} folders are`} in the plots${stale.length?`, ${term(`${stale.length} as saved earlier`,`Changed since they were saved: ${stale.join(', ')}. The plots show what was saved. Save them again on step 4.`)}`:''}.`}
+function plotLead(){const what=green()?P.measures==='cells'?'How many colonies an image has':'How much of the image is stained':P.measures==='cells'?'How many live and dead colonies an image has':'How much of the image is live and dead',
+    use=' Point at a dot or bar for its numbers, click a dot to open its folder.';
+  return {compare:`${what}.${use}`,days:`${what}.${use}`,
+    profile:`The image in bands, from the center side on the left to the outer side. Point at a dot for its numbers.`,
+    scatter:`Every colony by its place across the image and its area.`}[P.kind]}
+// What is left out of every plot, in a few words
+const leftOut=()=>{const f=FG(),n=[[f.hide_conditions?.length,'condition'],[f.hide?.length,'folder'],[Object.keys(f.leave_out||{}).length,'capture']].filter(([n])=>n);return n.map(([n,w])=>plural(n,w)).join(', ')};
+// The options stand beside the plot, in three parts: what belongs to the plot shown, what all plots
+// share, and the saved ones. Rows that don't apply are switched off instead of removed, so nothing moves.
+function plotPanel(done,r,wait){const tab=openP('tab')||'this',f=FG(),nAll=[leftOut(),Object.keys(f.names||{}).length,(f.order||[]).length,Object.keys(f.colors||{}).length,Object.keys(f.labels||{}).length].filter(Boolean).length;
+  return `<aside class="pset" aria-label="Plot options"><div class="seg pscope">${[['this','This plot'],['all',`All plots<i class="chg" style="visibility:${nAll?'visible':'hidden'}"></i>`],['saved','Saved'+(SAVED?.length?` <span class="num">${SAVED.length}</span>`:'')]].map(([k,t])=>`<button data-pt="${k}" aria-pressed="${k===tab}" ${k==='all'&&nAll?'data-tip="Something here was changed"':''}>${t}</button>`).join('')}</div>
+  <div class="pbody" id="pset-${tab}">${tab==='all'?allOptions(done,r):tab==='saved'?savedList():thisOptions(done,r,wait)}</div>${saveBox(r)}</aside>`}
+const prow=(label,c,cls='')=>`<div class="prow ${cls}"><span>${label}</span><div>${c}</div></div>`;
+function thisOptions(done,r,wait){
+  const seg=(k,opts,label,now=P[k],off)=>prow(label,`<div class="seg" role="group" aria-label="${label.replace(/<[^>]*>/g,'')}">${opts.map(([v,t])=>`<button data-p="${k}" data-v="${esc(JSON.stringify(v))}" aria-pressed="${!off&&JSON.stringify(now)===JSON.stringify(v)}" ${off?'disabled':''}>${t}</button>`).join('')}</div>`);
+  const byDay=done.some(f=>f.day)&&!done.some(f=>f.position);   // one folder per replicate: sample and scan folder are the same
+  const why=P.unit==='sample'?"Sample is the number in the folder name: A3_P1 is condition A, sample 3, position P1. A sample's positions (A3_P1, A3_P2, A3_P3) are averaged into one dot, because they come from the same tube and aren't independent.":'Scan folder: every folder (A3_P1, A3_P2, …) is its own dot. Positions of the same sample count as separate, so the error bars can look smaller than they really are.',
+    unit=t=>seg('unit',[['sample','Sample'],['folder','Scan folder']],term(t,why)),measure=()=>seg('measures',[['area','Area'],['cells','Colonies']],'Measure');
+  const ctl={days:()=>[measure(),seg('dstyle',[['lines','Lines'],['bars','Bars']],'Style'),seg('value',[['mean','Mean'],['median','Median']],term('Each sample','The mean or the median of its images.')),new Set(done.map(f=>f.day&&f.condition).filter(Boolean)).size===2?seg('pvalues',[[true,'Show'],[false,'Hide']],'p-values'):''],
+    compare:()=>[measure(),byDay?'':unit('Each dot is a'),seg('split',[[false,'Condition'],...(done.some(f=>f.position)?[[true,'Position']]:[]),['sample','Sample']],'Bars for'),seg('style',[['dots','Dots'],['bars','Bars'],...(green()?[]:[['paired','Live + dead']])],'Style')],
+    profile:()=>[seg('bands',[[4,'4'],[8,'8'],[16,'16']],term('Bands','How many bands the image is divided into, from the center side to the outer side.')),unit('Average over'),seg('units',[['um','µm'],['px','Pixels']],'Units')],
+    scatter:()=>[seg('by',[['condition','Conditions'],['capture','One folder']],'Panels'),prow('Folder',`<select id="pfolder" aria-label="Folder" ${P.by==='capture'?'':'disabled'}>${done.map(f=>`<option ${f.name===P.folder?'selected':''}>${esc(f.name)}</option>`).join('')}</select>`),seg('sunits',[['px','Pixels'],['um','µm']],'Units'),green()?seg('gfixed',[[false,'All, log scale'],[true,'0 to 800 px']],'Area axis'):seg('fixed',[[true,'0 to 800 px'],[false,'Fit to the data']],'Area axis')]}[P.kind]();
+  const A=axes(P.kind),num=(k,l,ph,st)=>`<input type="number" data-pp="${k}" value="${esc(A[k])}" placeholder="${ph}" step="${st}" ${/^y/.test(k)?'':'min="0"'} aria-label="${l}">`,places=legendPlaces(),
+    strip=o=>JSON.stringify(Object.entries(o).filter(([k])=>!(k in AX0))),other=wait&&r?.opts&&strip(r.opts)!==strip(plotOpts(P.kind));   // the title belongs to the plot that is still shown
+  return `${ctl.join('')}
+    <h3>${term('Axes and size',`For this kind of plot only. ${P.kind==='scatter'?'':'A range is the same for every panel, so figures can share a scale. '}Empty fields use the lab style: 4.6 × 4.8 in panels, 14 pt text.`)}</h3>
+    ${P.kind!=='scatter'?seg('ymode',[['zero','From 0'],['fit','Fit'],['log','Log'],['fixed','Fixed']],'Y axis',A.ymode)+prow('Range',`<span class="pnum">${num('ymin','Y axis from','0','any')}<span>to</span>${num('ymax','Y axis to','auto','any')}</span>`,A.ymode==='fixed'?'':'idle'):''}
+    ${seg('legend',places||[['top','On top'],['side','On the side']],'Legend',legendNow(),!places)}
+    ${prow('Panel size',`<span class="pnum">${num('w','Panel width in inches','auto','0.1')}<span>×</span>${num('h','Panel height in inches','4.8','0.1')}<span>in</span></span>`)}
+    ${prow('Text size',`<span class="pnum">${num('font','Text size in points','14','1')}<span>pt</span></span>`)}
+    ${prow('Title',`<input data-fg="title" data-s="${esc(r?.stem||'')}" value="${esc((f=>f[r?.stem]||'')(FG().titles||{}))}" placeholder="None" aria-label="Title of this plot" ${r?.stem&&!other?'':'inert'}>`)}`}
+function allOptions(done,r){
+  const f=FG(),names=f.names||{},hide=new Set(f.hide||[]),hideC=new Set(f.hide_conditions||[]),lo=f.leave_out||{},conds=condsOf(done),labs=r?.labels||[],L=f.labels||{};
+  const rows=[...labs].sort((a,b)=>(a.where[0]==='Y'?0:1)-(b.where[0]==='Y'?0:1)||a.where.localeCompare(b.where,undefined,{numeric:true}));
+  // one live and one dead color per condition, the same in every plot; with days, one per condition on every day
+  const lineConds=[...new Set(done.map(x=>x.day&&x.condition).filter(Boolean))].sort();
+  const C=f.colors||{},eff=r?.colors||{},swatch=(c,ch,t)=>`<input type="color" data-fg="color" data-c="${esc(c)}" data-ch="${ch}" value="${esc((C[c]||{})[ch]||eff[c]?.[ch]||'#888888')}" aria-label="${t} color for ${esc(names[c]||c)}" data-tip="${t}">`;
+  return `<h3>${term('Conditions and folders',`Untick a condition or click a folder to leave it out. Type a name to show instead. This only changes the plots; the results stay as they are, and saved plots list what was left out. To leave out one capture, open it on step 3 and choose Leave this capture out of the plots.${hasDays()?' To rename a line in the plot over the days, use Labels below.':''}`)}</h3>
+    ${conds.map((c,i)=>`<div class="pcond${hideC.has(c)?' off':''}"><input type="checkbox" id="pc-${i}" data-fg="cond" data-c="${esc(c)}" ${hideC.has(c)?'':'checked'} aria-label="Include condition ${esc(c)}"><label for="pc-${i}" title="${esc(c)}">${esc(c)}</label>
+      <input class="nm" data-fg="name" data-c="${esc(c)}" value="${esc(names[c]||'')}" placeholder="Same name" aria-label="Name for condition ${esc(c)}">
+      <span class="ord"><button class="text" data-fg="move" data-c="${esc(c)}" data-d="-1" style="visibility:${i?'visible':'hidden'}" aria-label="Move ${esc(c)} earlier">↑</button><button class="text" data-fg="move" data-c="${esc(c)}" data-d="1" style="visibility:${i<conds.length-1?'visible':'hidden'}" aria-label="Move ${esc(c)} later">↓</button></span>
+      <span class="chips">${done.filter(x=>x.group===c).map(x=>`<button class="chip" data-fg="folder" data-f="${esc(x.name)}" aria-pressed="${!hide.has(x.name)}">${esc(x.name)}</button>`).join('')}</span></div>`).join('')}
+    ${Object.keys(lo).length?`<div class="small plo"><span class="soft">Captures left out on step 3</span>${Object.entries(lo).map(([k,v])=>`<div><span>${esc(k.replace('/',' '))}${v?` (${esc(v)})`:''}</span><button class="text" data-fg="back" data-k="${esc(k)}">Put back</button></div>`).join('')}</div>`:''}
+    <h3>${term('Colors',"Used in every plot of this experiment. Plots you've already saved keep their colors until you save them again.")}</h3>
+    ${(lineConds.length?lineConds:conds.filter(c=>!hideC.has(c))).map(c=>prow(`<b>${esc(names[c]||c)}</b>`,`<span class="pcol">${green()?'':'<span>Live</span>'}${swatch(c,'live',green()?'Stained':'Live')}${green()?'':`<span>Dead</span>${swatch(c,'dead','Dead')}`}<button class="text" data-fg="color-reset" data-c="${esc(c)}" style="visibility:${C[c]?'visible':'hidden'}" aria-label="Standard colors for ${esc(names[c]||c)}">Standard</button></span>`)).join('')}
+    ${rows.length?`<h3>${term('Labels','A changed label is used in every plot that has it. Empty keeps the standard text. The title is for one plot only, under This plot.')}</h3>
+    ${rows.map(u=>prow(esc(u.where.replace(/, (panel|line)/,'$&').replace('Y axis, panel','Y, panel').replace('Legend, line','Legend')),`<input data-fg="label" data-t="${esc(u.text)}" value="${esc(L[u.text]||'')}" placeholder="${esc(u.text)}" aria-label="${esc(u.where)}, standard text ${esc(u.text)}: your text" ${L[u.text]?`data-tip="Standard: ${esc(u.text)}"`:''}>`)).join('')}`:''}`}
+// The numbers of the plot: beside it when there is room, else below. What is the same in every row is said once on top
+const COLS={sd:'SD',p_between_conditions:'p',mean_pct_of_band:'mean, % of band'};
+function numbersBox(r){const t=r.table;if(!t?.length)return '';const first=['measure','area'].find(k=>k in t[0]),groups=first?uniq(t.map(x=>x[first])):[''],
+    keys=Object.keys(t[0]).filter(k=>k!==first&&!(k==='cells'&&uniq(t.map(x=>x[k])).length===1)&&!(k==='p_between_conditions'&&t.every(x=>x[k]==null))).sort((a,b)=>(a==='values')-(b==='values'));
+  return `<section class="nums" aria-label="The numbers in this plot"><h3>The numbers in this plot</h3><div class="numt">${groups.map(g=>`<table class="small"><thead>${first?`<tr><th colspan="${keys.length}">${esc(cap(String(g)))}</th></tr>`:''}<tr>${keys.map(k=>`<th>${esc(COLS[k]||k.replace(/_/g,' '))}</th>`).join('')}</tr></thead><tbody>${t.filter(x=>!first||x[first]===g).map(x=>`<tr>${keys.map(k=>`<td class="num${k==='values'?' wide':''}">${esc(x[k]??'–')}</td>`).join('')}</tr>`).join('')}</tbody></table>`).join('')}</div></section>`}
+// The plot has a real size on paper. When it is shown smaller (or larger, without the options), the line above says by how much
+function plotScale(){const g=$('.pout .figure svg'),o=$('#pscale');if(!o)return;const w=parseFloat(g?.getAttribute('width')),h=parseFloat(g?.getAttribute('height'));
+  // without the options the plot may grow until it fills the height of the window
+  if(g){const f=g.closest('.figure'),full=!!g.closest('.full');g.style.width=full?Math.round(w*96/72*Math.max(1,(innerHeight-f.getBoundingClientRect().top-scrollY-44)/(h*96/72)))+'px':''}
+  const off=z=>Math.abs(z-1)>.015,z=g?g.getBoundingClientRect().width/(w*96/72):1;
+  $('#pinch').textContent=w?`${(w/72).toFixed(1)} × ${(h/72).toFixed(1)} in${off(z)?', ':''}`:'';o.innerHTML=w&&off(z)?`<span>shown at </span>${Math.round(z*100)}%`:'';$('[data-print]').style.visibility=w&&off(z)?'visible':'hidden'}
+addEventListener('resize',()=>requestAnimationFrame(plotScale));
+// A smaller plot makes the page shorter. When the page is scrolled it keeps enough height to stay where it is
+function keepPlace(){const w=$('.pwork');main.style.setProperty('--keep',w&&scrollY?Math.round(innerHeight-w.getBoundingClientRect().top-$('#foot').offsetHeight-40)+'px':'0px')}
+function printSize(on){const b=$('#figbig');if(!on){if(!b)return;b.remove();document.querySelectorAll('body>.wrap,#track').forEach(x=>x.inert=false);document.body.classList.remove('noscroll');$('[data-print]')?.focus({preventScroll:true});return}
+  if(b||!plotRes?.svg)return;const d=document.createElement('div');d.id='figbig';d.innerHTML=`<div class="fbtop"><span class="soft small">At print size</span><button class="btn quiet little" data-printclose>Close <kbd>Esc</kbd></button></div><div class="fbscroll" tabindex="0"><figure class="figure">${plotRes.svg}</figure></div>`;
+  document.body.append(d);document.body.classList.add('noscroll');document.querySelectorAll('body>.wrap,#track').forEach(x=>x.inert=true);hookFigure($('#figbig .figure'));
+  d.onclick=e=>{if(e.target.closest('[data-printclose]')||e.target.className==='fbscroll')printSize(false)};d.querySelector('button').focus()}
+addEventListener('keydown',e=>{if(e.key==='Escape'&&$('#figbig')){e.preventDefault();e.stopImmediatePropagation();printSize(false)}},true);
+addEventListener('hashchange',()=>printSize(false));
+const keep=o=>{try{localStorage.setItem('plotopen',JSON.stringify({...JSON.parse(localStorage.getItem('plotopen')||'{}'),...o}))}catch(err){}};
+const hideOpts=()=>{keep({noopts:!openP('noopts')});draw()};
+main.addEventListener('click',e=>{if(e.target.closest('[data-popts]'))hideOpts()});
+addEventListener('keydown',e=>{if((e.key==='o'||e.key==='O')&&!e.metaKey&&!e.ctrlKey&&!e.altKey&&route()[0]==='plots'&&$('#popts')&&!$('#figbig')&&!$('dialog[open]')&&!e.target.matches?.('input:not([type=checkbox]),select,textarea'))hideOpts()});
+main.addEventListener('click',e=>{const b=e.target.closest('[data-pt],[data-print]');if(!b)return;if('print' in b.dataset)return printSize(true);
+  keep({tab:b.dataset.pt,noopts:false});draw()});
 function leaveOut(name,file){const k=`${name}/${file}`,lo=FG().leave_out||{};
   if(k in lo)return `<div><h3>Plots</h3><p class="small warn">Left out of the plots${lo[k]?`: ${esc(lo[k])}`:''}.</p><p class="small"><button class="text" data-fg="back" data-k="${esc(k)}">Put it back</button></p></div>`;
   return `<div class="loask"><h3>Plots</h3><p class="small"><button class="text" data-fg="leave" data-k="${esc(k)}">Leave this capture out of the plots</button></p></div>`}
-main.addEventListener('click',e=>{if(!e.target.closest('[data-fgall]'))return;try{const o=JSON.parse(localStorage.getItem('plotopen')||'{}');o.all=!o.all;localStorage.setItem('plotopen',JSON.stringify(o))}catch(err){};draw()});
 main.addEventListener('click',e=>{const t=e.target.closest('[data-fg]');if(!t||t.tagName==='INPUT')return;const d=t.dataset,f=structuredClone(FG());
   if(d.fg==='folder'){const h=new Set(f.hide||[]);h.has(d.f)?h.delete(d.f):h.add(d.f);f.hide=[...h];saveFG(f)}
-  else if(d.fg==='move'){const done=F.filter(x=>x.saved==='saved'),o=condsOf(done),i=o.indexOf(d.c),j=i+(+d.d);if(j<0||j>=o.length)return;[o[i],o[j]]=[o[j],o[i]];f.order=o;saveFG(f)}
+  else if(d.fg==='move'){const done=F.filter(x=>x.plots),o=condsOf(done),i=o.indexOf(d.c),j=i+(+d.d);if(j<0||j>=o.length)return;[o[i],o[j]]=[o[j],o[i]];f.order=o;saveFG(f)}
   else if(d.fg==='color-reset'){delete (f.colors||{})[d.c];saveFG(f)}
   else if(d.fg==='back'){delete (f.leave_out||{})[d.k];saveFG(f)}
   else if(d.fg==='leave'){const box=t.closest('p');box.innerHTML=`<input data-fg="reason" data-k="${esc(d.k)}" placeholder="Why (optional), e.g. out of focus" aria-label="Why leave it out" style="width:100%;margin-bottom:8px"><button class="btn" data-fg="leave-ok" data-k="${esc(d.k)}">Leave out</button> <button class="text" data-fg="cancel">Cancel</button>`;box.querySelector('input').focus()}
   else if(d.fg==='leave-ok'){const r=t.closest('p').querySelector('input');(f.leave_out||(f.leave_out={}))[d.k]=r.value.trim();saveFG(f).then(()=>say('Left out of the plots'))}
   else if(d.fg==='cancel')draw()});
 main.addEventListener('click',e=>{const b=e.target.closest('[data-pw]');if(!b||!pathWarn)return;const w=pathWarn;
-  if(b.dataset.pw==='new'){pathWarn=null;draw();$('#in').value=w.input;$('#out').value=S.results_home+'/'+w.input.split('/').pop();setPaths()}
+  if(b.dataset.pw==='new'){pathWarn=null;draw();$('#in').value=w.input;$('#out').value=w.free;setPaths()}
   else if(b.dataset.pw==='anyway'){pathWarn=null;draw();$('#in').value=w.input;$('#out').value=w.output;setPaths(true)}
   else{pathWarn=null;draw();say('Kept your folders as they were',4000)}});
 main.addEventListener('keydown',e=>{const t=e.target;if(t.dataset?.fg==='reason'&&e.key==='Enter'){e.preventDefault();t.parentElement.querySelector('[data-fg="leave-ok"]').click()}else if(t.dataset?.fg==='reason'&&e.key==='Escape')draw()});
 main.addEventListener('change',e=>{const t=e.target,d=t.dataset;
-  if(d.pp){P[d.pp]=t.value;try{localStorage.setItem('plot2',JSON.stringify(P))}catch(err){};plot();return}
+  if(d.pp){const a=axes(P.kind),y=/^ym(in|ax)$/.test(d.pp);setAxes(P.kind,{[d.pp]:t.value,...(y?{ymode:t.value?'fixed':a.ymode==='fixed'&&!a[d.pp==='ymin'?'ymax':'ymin']?'zero':a.ymode}:{})});draw();plot();return}
   if(!d.fg||d.fg==='reason')return;const f=structuredClone(FG()),put=(k,key,v)=>{f[k]=f[k]||{};v.trim()?f[k][key]=v.trim():delete f[k][key]};
   if(d.fg==='cond'){const h=new Set(f.hide_conditions||[]);t.checked?h.delete(d.c):h.add(d.c);f.hide_conditions=[...h]}
   else if(d.fg==='name')put('names',d.c,t.value);else if(d.fg==='label')put('labels',d.t,t.value);else if(d.fg==='title')put('titles',d.s,t.value);else if(d.fg==='color'){f.colors=f.colors||{};f.colors[d.c]={...f.colors[d.c],[d.ch]:t.value}}else return;
@@ -557,7 +1072,7 @@ function methodsBox(){const m=MT&&MT.key===mtKey()?MT:null;
 main.addEventListener('click',async e=>{const b=e.target.closest('[data-mt]');if(!b)return;
   try{if(b.dataset.mt==='copy'){await navigator.clipboard.writeText(MT.text);return say('Methods text copied')}
     const key=mtKey();MT={...await api('/api/methods'),key};draw()}catch(err){say(err.message,5000)}});
-function hookFigure(){const fig=$('.figure'),r=plotRes;if(!fig||!r?.marks?.length)return;
+function hookFigure(fig=$('.pout .figure')){const r=plotRes;plotScale();if(fig)fig.onpointermove=fig.onpointerleave=fig.onclick=null;if(!fig||!r?.marks?.length)return;
   const ms=r.marks.map(m=>({...m,el:fig.querySelector('#'+CSS.escape(m.id))})).filter(m=>m.el),t=$('#tip');let cur=null;
   const find=(x,y)=>{let best=null,bd=12;for(const m of ms)if(m.kind==='dot'){const b=m.el.getBoundingClientRect(),dd=Math.hypot(x-b.left-b.width/2,y-b.top-b.height/2);if(dd<bd){bd=dd;best=m}}
     if(best)return best;for(const m of ms)if(m.kind==='bar'){const b=m.el.getBoundingClientRect();if(x>=b.left-3&&x<=b.right+3&&y>=b.top-5&&y<=b.bottom+5)return m}return null};
@@ -565,7 +1080,7 @@ function hookFigure(){const fig=$('.figure'),r=plotRes;if(!fig||!r?.marks?.lengt
     if(!m){t.hidden=true;return}t.textContent=m.tip+(m.open?`\nClick to open ${m.open} on step 3`:'');t.hidden=false;
     const b=m.el.getBoundingClientRect(),w=t.offsetWidth,h=t.offsetHeight;t.style.left=Math.max(8,Math.min(innerWidth-w-8,b.left+b.width/2-w/2))+'px';t.style.top=(b.top-h-10<8?b.bottom+10:b.top-h-10)+'px'};
   fig.onpointerleave=()=>{cur=null;t.hidden=true;fig.style.cursor='';ms.forEach(x=>x.el.classList.remove('hot'))};
-  fig.onclick=()=>{if(cur?.open){t.hidden=true;location.hash='images-'+encodeURIComponent(cur.open)}}}
+  fig.onclick=()=>{if(cur?.open){t.hidden=true;location.hash=to('images',cur.open)}}}
 
 
 // ---------- updates: the app looks for a newer release on GitHub, and installs it when asked.

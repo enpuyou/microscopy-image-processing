@@ -9,6 +9,8 @@ Output, in <dest>/:
     images/<name>_outlines.png    composite with counted particles outlined
                                   (white = green channel, magenta = red channel)
     images/thumbs/*.jpg           small copies for the web app
+    images/SUM_<stack>.png, SUM_<stack>_composite.png, raw_oriented/SUM_<stack>.tif
+                                  z-stacks with their slices added up (see zstack.py)
     raw_oriented/<name>.tif       oriented raw 16-bit channels (FITC, TRITC, TD), for re-checking in Fiji
     particles/<name>_C1.csv, _C2.csv   one row per particle: Area, X, Y, Circ., AR, Round, Solidity (pixels)
     summary.csv                   one row per capture: layout, colony counts, live/dead area, quality checks
@@ -18,7 +20,6 @@ Output, in <dest>/:
                                   means the folder finished
 """
 import filecmp
-import glob
 import json
 import os
 import shutil
@@ -32,7 +33,7 @@ import tifffile
 from PIL import Image
 from scipy import ndimage
 
-from . import core, particles_py
+from . import brightness, colonies, core, particles_py, survey, zstack
 
 PIPELINE_VERSION = "1.1"   # 1.1: live/dead by area, red = dead, green without red = live
 PROFILE_BANDS = 16
@@ -41,6 +42,9 @@ DEFAULTS = {
     "engine": "python",            # python | imagej (identical results; imagej needs Java 21)
     "min_size": 1,                 # smallest particle in pixels (1 keeps every particle, as the old Fiji script did)
     "threshold_on": "display",     # 8-bit image after the display range (as the old Fiji macro did), or the raw 12-bit channel
+    "threshold": "auto",           # image (picked for every image, as Fiji does; also auto), or fixed (a level set by
+                                   # the user, count_from)
+    "count_from": {"FITC": 20, "TRITC": 20},   # fixed: % of the way from black to full, above which a pixel counts
     "display": {"FITC": [500, 3600], "TRITC": [1000, 3100]},
     "qc": {
         "saturated_pct": 0.5,      # flag if more than this % of a channel's pixels are at the maximum
@@ -48,24 +52,47 @@ DEFAULTS = {
     },
 }
 
+# What the files are and what to do with them (cellpipe/survey.py). Set on step 1, not on the settings page.
+SETUP = {
+    "layout": "auto",              # auto | tube (4 scans around each cut, turned) | spots (separate places, not turned)
+    "names": {},                   # corrections to how folder names are read: {"D": "day", …}
+    "ignore": {},                  # files left out by the user: {folder: [names]}
+    "fine": {},                    # findings the user marked as fine: {folder or "": [ids]}
+    "range_set": False,            # scans without red: the brightness range was chosen (cellpipe/brightness.py)
+}
+
 THUMB = 480
 
 
 def settings_with_defaults(s=None):
-    out = json.loads(json.dumps(DEFAULTS))
+    out = json.loads(json.dumps({**DEFAULTS, **SETUP}))
     for k, v in (s or {}).items():
         if isinstance(v, dict) and isinstance(out.get(k), dict):
             out[k].update(v)
         else:
             out[k] = v
+    if out["threshold"] == "fixed" and "count_from" not in (s or {}):
+        out["count_from"] = {"FITC": 0, "TRITC": 0}     # from before the level could be set: everything above black
     return out
 
 
+def counted_by(settings, red=True):
+    """How a folder was counted, in words."""
+    S = settings_with_defaults(settings)
+    if S["threshold"] != "fixed":
+        return "Fiji's method"
+    g, r = S["count_from"]["FITC"], S["count_from"]["TRITC"]
+    if not red or g == r:
+        return f"From {g:g}% of full" if g else "Everything above black"
+    return f"From {g:g}% of full green and {r:g}% of full red"
+
+
 def find_scan_folders(root):
-    """Scan folders under root: root itself if it holds Captured*.nd2, else its subfolders that do."""
+    """Scan folders under root: root itself if it holds captures, else its subfolders that do."""
     if core.find_captures(root):
         return [root]
-    subs = sorted(d for d in glob.glob(os.path.join(root, "*")) if os.path.isdir(d))
+    subs = sorted((d for d in core.matching(root, "*") if os.path.isdir(d)), key=lambda d: core.natural_key(d + "."))
+    survey.read_ahead(subs)
     return [d for d in subs if core.find_captures(d)]
 
 
@@ -76,25 +103,34 @@ def same_files(a, b):
     return [list(x[:2]) for x in (a or [])] == [list(x[:2]) for x in (b or [])]
 
 
-def inputs_signature(folder):
+def inputs_signature(folder, ignore=()):
     """Names, sizes and modification times of the input files (to detect changed inputs)."""
     sig = []
-    for p in core.find_captures(folder):
+    for p in core.find_captures(folder, ignore):
         st = os.stat(p)
         sig.append([os.path.basename(p), st.st_size, int(st.st_mtime)])
     return sig
 
 
-def check_layout(folder):
+def check_layout(folder, layout="tube", ignore=()):
     """Fast layout check from metadata only. Returns (orientation info, warnings, n captures)."""
-    pos, times = {}, {}
-    for p in core.find_captures(folder):
+    pos, times, broken = {}, {}, []
+    for p in core.find_captures(folder, ignore):
         n = os.path.splitext(os.path.basename(p))[0]
+        if survey.read(p)["kind"] == "unreadable":
+            broken.append(f"{n} can't be read")
+            continue
         pos[n], times[n] = core.read_meta(p)
     if not pos:
-        return {}, ["no Captured*.nd2 files"], 0
-    ori, warnings = core.orientations(pos, times)
-    return ori, warnings, len(pos)
+        return {}, broken or ["no captures"], 0
+    ori, warnings = (core.spots if layout == "spots" else core.orientations)(pos, times)
+    return ori, broken + warnings, len(pos)
+
+
+def capture_positions(folder, ignore=()):
+    """{capture: (stage x, stage y)} in um."""
+    return {os.path.splitext(os.path.basename(p))[0]: core.read_meta(p)[0] for p in core.find_captures(folder, ignore)
+            if survey.read(p)["kind"] != "unreadable"}
 
 
 def _versions(engine):
@@ -139,33 +175,45 @@ def _size_bins(df, prefix):
 def render_capture(rot, n, use, ranges, S, dest, ij=None):
     """Everything that depends on the display ranges, for one turned capture: the display images,
     thresholds, particles, live/dead area and the band profile. Writes the files and returns
-    (summary fields, band rows). ranges: {"FITC": [lo, hi], "TRITC": [lo, hi]}."""
+    (summary fields, band rows). ranges: {"FITC": [lo, hi], "TRITC": [lo, hi]}. Without a red
+    channel there is no live and dead, only stained area. With a level set by the user, a pixel counts
+    when it is brighter than that share of the range: the experiment's range, or the capture's own if
+    it was adjusted."""
+    chans = {c: k for c, k in core.CHANNELS.items() if k in rot}
+    fixed = S["threshold"] == "fixed"
     img = os.path.join(dest, "images")
     g8 = core.display8(rot["FITC"], "FITC", ranges)
-    r8 = core.display8(rot["TRITC"], "TRITC", ranges)
-    comp = core.composite(g8, r8)
     zero = np.zeros_like(g8)
+    r8 = core.display8(rot["TRITC"], "TRITC", ranges) if "TRITC" in rot else zero
+    comp = core.composite(g8, r8)
     Image.fromarray(comp).save(os.path.join(img, f"{n}.png"))
     Image.fromarray(np.dstack([zero, g8, zero])).save(os.path.join(img, f"{n}_C1.png"))
-    Image.fromarray(np.dstack([r8, zero, zero])).save(os.path.join(img, f"{n}_C2.png"))
+    if "C2" in chans:
+        Image.fromarray(np.dstack([r8, zero, zero])).save(os.path.join(img, f"{n}_C2.png"))
     _thumb(comp, os.path.join(img, "thumbs", f"{n}.jpg"))
-    red_px, green_px, yellow_px = core.count_rgy_pixels(comp)
     tot = comp.shape[0] * comp.shape[1]
-    adjusted = any(list(ranges[c]) != list(S["display"][c]) for c in ("FITC", "TRITC"))
-    row = dict(green_display_lo=ranges["FITC"][0], green_display_hi=ranges["FITC"][1],
-               red_display_lo=ranges["TRITC"][0], red_display_hi=ranges["TRITC"][1], display_adjusted=adjusted)
+    row = {}
+    for cname, chan in chans.items():
+        color = "green" if cname == "C1" else "red"
+        row[f"{color}_display_lo"], row[f"{color}_display_hi"] = ranges[chan]
+    row["display_adjusted"] = any(list(ranges[c]) != list(S["display"][c]) for c in chans.values())
     overlay = comp.copy()
     masks = {}
-    for cname, chan in core.CHANNELS.items():
+    for cname, chan in chans.items():
         color = "green" if cname == "C1" else "red"
-        source = rot[chan] if S["threshold_on"] == "raw" else (g8 if chan == "FITC" else r8)
+        if fixed:   # as black and white, so the rest (and Fiji) finds exactly these pixels
+            cutoff = brightness.cutoff(ranges[chan], S["count_from"][chan])
+            source = np.where(rot[chan] > cutoff, 255, 0).astype(np.uint8)
+        else:
+            source = rot[chan] if S["threshold_on"] == "raw" else (g8 if chan == "FITC" else r8)
+        row[f"{color}_background_top"] = round(brightness.background(rot[chan]))
         label = f"{n}_{cname}"
-        if S["engine"] == "imagej":
+        if S["engine"] == "imagej" and source.min() < source.max():   # one value everywhere: nothing to count
             df, thr = ij.run(source, label, min_size=S["min_size"])
         else:
             df, thr = particles_py.run(source, label, min_size=S["min_size"])
         df.to_csv(os.path.join(dest, "particles", f"{label}.csv"), index=False)
-        mask, _ = particles_py.threshold_mask(source)
+        mask = source > 0 if fixed else particles_py.threshold_mask(source)[0]
         if S["min_size"] > 0:
             lab, k = ndimage.label(mask, structure=np.ones((3, 3), bool))
             sizes = np.bincount(lab.ravel())
@@ -174,7 +222,13 @@ def render_capture(rot, n, use, ranges, S, dest, ij=None):
         overlay[_outline(mask)] = (255, 255, 255) if cname == "C1" else (255, 0, 255)
         row[f"{color}_count"] = len(df)
         row[f"{color}_area_px"] = int(df["Area"].sum()) if len(df) else 0
-        if S["threshold_on"] == "raw":
+        if fixed:
+            row[f"{color}_threshold"] = cutoff
+        elif np.isnan(thr):
+            row[f"{color}_threshold"] = np.nan
+            if S["threshold_on"] != "raw":
+                row[f"{color}_threshold_8bit"] = np.nan
+        elif S["threshold_on"] == "raw":
             row[f"{color}_threshold"] = round(thr, 1)
         else:  # 8-bit level -> lowest raw value that reaches it, so it reads on the same 0-4095 scale
             lo, hi = ranges[chan]
@@ -187,6 +241,14 @@ def render_capture(rot, n, use, ranges, S, dest, ij=None):
     # Live/dead by area, one label per pixel. Green is a counterstain and red marks dead cells,
     # so a red pixel is dead (with or without green) and a green pixel with no red is live.
     # A colony can be part live, part dead.
+    edges = np.linspace(0, tot // comp.shape[0], PROFILE_BANDS + 1).astype(int)
+    if "red" not in masks:
+        stained = masks["green"]
+        row.update(stained_px=int(stained.sum()), total_pixels=tot, stained_density_pct=round(100 * float(stained.mean()), 4))
+        return row, [dict(file=n, use=use, band=b, x0_px=int(edges[b]), x1_px=int(edges[b + 1]),
+                          band_px=int(stained[:, edges[b]:edges[b + 1]].size),
+                          stained_px=int(stained[:, edges[b]:edges[b + 1]].sum())) for b in range(PROFILE_BANDS)]
+    red_px, green_px, yellow_px = core.count_rgy_pixels(comp)
     dead = masks["red"]
     live = masks["green"] & ~dead
     n_live, n_dead = int(live.sum()), int(dead.sum())
@@ -199,7 +261,6 @@ def render_capture(rot, n, use, ranges, S, dest, ij=None):
                composite_dead_pct=round(100 * (red_px + yellow_px) / tot, 6))
     # live and dead pixels in vertical bands from the tube-center side (left) to the outer side
     bands = []
-    edges = np.linspace(0, live.shape[1], PROFILE_BANDS + 1).astype(int)
     for b in range(PROFILE_BANDS):
         sl = slice(edges[b], edges[b + 1])
         bands.append(dict(file=n, use=use, band=b, x0_px=int(edges[b]), x1_px=int(edges[b + 1]),
@@ -216,9 +277,20 @@ def _qc(summary, S):
     for _, r in summary.iterrows():
         f = []
         for color in ("green", "red"):
+            if pd.isna(r.get(f"{color}_count")):
+                continue            # not recorded
+            top = r.get(f"{color}_background_top")      # not recorded before December 2026 with Fiji's method
+            if pd.notna(top) and pd.notna(r[f"{color}_threshold"]) and top > r[f"{color}_threshold"]:
+                f.append(f"{color} background (up to {top:.0f}) is brighter than the cutoff ({r[f'{color}_threshold']:.0f}), so noise counts too")
+            if S["threshold"] == "fixed":       # saturated pixels are above the cutoff either way
+                if r[f"{color}_count"] == 0:
+                    f.append("nothing stained here, counts as 0" if "red_count" not in r or pd.isna(r["red_count"]) else f"no {color} particles found")
+                continue
             if r[f"{color}_saturated_pct"] > q["saturated_pct"]:
                 f.append(f"{r[f'{color}_saturated_pct']:.1f}% of {color} pixels saturated")
-            if r[f"{color}_count"] == 0:
+            if pd.isna(r[f"{color}_threshold"]):
+                f.append(f"no {color} signal above the brightness range, so nothing was counted")
+            elif r[f"{color}_count"] == 0:
                 f.append(f"no {color} particles found")
         if med_focus and r["focus"] < q["focus_ratio"] * med_focus:
             f.append(f"brightfield less sharp than the rest ({r['focus'] / med_focus:.0%} of the folder median)")
@@ -252,13 +324,17 @@ def adjust_capture(dest, file, ranges, settings, ij=None):
     info = json.load(open(os.path.join(dest, "run_info.json")))
     ranges = {**S["display"], **(ranges or {})}
     arr = tifffile.imread(os.path.join(dest, "raw_oriented", f"{file}.tif"))
-    rot = {"FITC": arr[0], "TRITC": arr[1]}
     summary = pd.read_csv(os.path.join(dest, "summary.csv"))
+    S["threshold"] = info["settings"].get("threshold", "image")
+    S["count_from"] = settings_with_defaults(info["settings"])["count_from"]
     bands = pd.read_csv(os.path.join(dest, "area_profile.csv"))
     i = summary.index[summary["file"] == file]
     if not len(i):
         raise ValueError(f"{file} is not in this folder")
     i = i[0]
+    rot = {"FITC": arr[0]}
+    if pd.notna(summary.iloc[i].get("red_count")):
+        rot["TRITC"] = arr[1]
     _fill_ranges(summary, S)
     fields, b = render_capture(rot, file, bool(summary.at[i, "use"]), ranges, S, dest, ij)
     for k, v in fields.items():
@@ -271,7 +347,7 @@ def adjust_capture(dest, file, ranges, settings, ij=None):
     bands = bands.sort_values(["file", "band"], key=lambda c: c.map(order) if c.name == "file" else c)
     summary, warnings = _write_tables(dest, summary, bands, info.get("layout_warnings", []), S)
     info.update(edited=datetime.now().isoformat(timespec="seconds"), edits=info.get("edits", 0) + 1, warnings=warnings,
-                adjusted=_adjusted(summary))
+                adjusted=_adjusted(summary), own_cutoffs=_own_cutoffs(summary, S))
     _write_info(dest, info)
     return summary[summary["file"] == file].iloc[0].to_dict()
 
@@ -283,15 +359,26 @@ def _fill_ranges(summary, S):
             "red_display_lo": S["display"]["TRITC"][0], "red_display_hi": S["display"]["TRITC"][1],
             "display_adjusted": False}
     for k, v in cols.items():
+        if k.startswith("red") and "red_count" not in summary.columns:
+            continue
         if k not in summary.columns:
             summary[k] = v
         summary[k] = summary[k].astype(object).where(summary[k].notna(), v)
 
 
+def _own_cutoffs(summary, S):
+    """With a level set by the user: was every adjusted capture counted with its own? (Until December 2026 an
+    adjustment only changed how the image looked.)"""
+    a = summary[summary["display_adjusted"].astype(str) == "True"]
+    return all(abs(r["green_threshold"] - brightness.cutoff((r["green_display_lo"], r["green_display_hi"]), S["count_from"]["FITC"])) < 0.2
+               for _, r in a.iterrows())
+
+
 def _adjusted(summary):
-    return {r.file: {"FITC": [int(r.green_display_lo), int(r.green_display_hi)],
-                     "TRITC": [int(r.red_display_lo), int(r.red_display_hi)]}
-            for r in summary.itertuples() if str(r.display_adjusted) == "True"}
+    def ranges(r):
+        return {c: [int(r[f"{color}_display_lo"]), int(r[f"{color}_display_hi"])] for c, color in (("FITC", "green"), ("TRITC", "red"))
+                if pd.notna(r.get(f"{color}_count"))}
+    return {r["file"]: ranges(r) for _, r in summary.iterrows() if str(r["display_adjusted"]) == "True"}
 
 
 def copy_results(src, dest):
@@ -309,18 +396,54 @@ def copy_results(src, dest):
 
 def same_contents(a, b):
     """Do two folders hold the same files with the same bytes? (.DS_Store is ignored.)"""
-    def files(d):
-        return {os.path.relpath(os.path.join(r, f), d) for r, _, fs in os.walk(d) for f in fs if f != ".DS_Store"}
-    fa = files(a)
-    return fa == files(b) and all(
+    fa = files_in(a)
+    return fa == files_in(b) and all(
         os.path.samefile(os.path.join(a, f), os.path.join(b, f)) or
         filecmp.cmp(os.path.join(a, f), os.path.join(b, f), shallow=False) for f in fa)
+
+
+def files_in(d):
+    return {os.path.relpath(os.path.join(r, f), d) for r, _, fs in os.walk(d) for f in fs if f != ".DS_Store"}
+
+
+# What the app writes for one image or z-stack sum, by folder. For results saved before the files were listed in run_info.json.
+OWN_FILES = {"": ("summary.csv", "area_profile.csv", "run_info.json", "warnings.txt"),
+             "images": (".png", "_C1.png", "_C2.png", "_TD.png", "_outlines.png"),
+             os.path.join("images", "thumbs"): (".jpg", "_TD.jpg", "_outlines.jpg"),
+             "raw_oriented": (".tif",), "particles": ("_C1.csv", "_C2.csv")}
+
+
+def added_files(saved):
+    """Files in a saved folder that someone else put there, not the app. When in doubt a file counts as added."""
+    with open(os.path.join(saved, "run_info.json")) as fh:
+        info = json.load(fh)
+    if "files" in info:
+        return files_in(saved) - set(info["files"])
+    names = {os.path.splitext(os.path.basename(f[0] if isinstance(f, list) else f))[0] for f in info.get("inputs") or []}
+    stacks = {z["file"] for z in info.get("zstacks") or [] if z.get("file")}
+    try:
+        names |= set(pd.read_csv(os.path.join(saved, "summary.csv"), usecols=["file"], dtype=str)["file"])
+    except (OSError, ValueError):
+        pass
+    own = set(OWN_FILES[""]) | {os.path.join(d, n + end) for d, ends in OWN_FILES.items() if d for n in names | stacks for end in ends}
+    return {f for f in files_in(saved) - own if not (f.startswith("colonies" + os.sep) and any(os.path.basename(f).startswith(s) for s in stacks))}
 
 
 def save_folder(work, final, stamp):
     """Move a reviewed working folder into the results folder: copy it, compare the copy with the
     original, swap it in for any earlier save, and only then remove the working copy. If anything
-    fails before the swap, the working copy and the earlier save are left as they were."""
+    fails before the swap, the working copy and the earlier save are left as they were. Only an earlier save
+    is ever replaced, never scans or another folder of that name, and files someone added to it are kept."""
+    name, added = os.path.basename(final), set()
+    if os.path.isdir(final) and files_in(final):
+        if any(f.lower().endswith(".nd2") for f in files_in(final)):
+            raise ValueError(f"{name} was not saved: {final} has scans in it, and saving would replace them. Choose another results folder on step 1.")
+        if not os.path.exists(os.path.join(final, "run_info.json")):
+            raise ValueError(f"{name} was not saved: {final} is there already and wasn't made by this app. Move or rename it, then save again.")
+        try:
+            added = added_files(final)
+        except (OSError, ValueError, KeyError, TypeError):
+            raise ValueError(f"{name} was not saved: the earlier results in {final} can't be read. Move or rename that folder, then save again.")
     base = os.path.join(os.path.dirname(work), "." + os.path.basename(final))
     tmp, old, done = base + ".saving", base + ".old", base + ".done"
     for d in (tmp, old, done):
@@ -330,8 +453,11 @@ def save_folder(work, final, stamp):
         shutil.rmtree(tmp, ignore_errors=True)
         raise OSError(f"{os.path.basename(final)} was not saved: the copy doesn't match. The working copy is kept.")
     info = json.load(open(os.path.join(tmp, "run_info.json")))
-    info.update(saved=datetime.now().isoformat(timespec="seconds"), saved_token=stamp)
+    info.update(saved=datetime.now().isoformat(timespec="seconds"), saved_token=stamp, files=sorted(files_in(tmp) - added))
     _write_info(tmp, info)
+    for f in added - files_in(tmp):
+        os.makedirs(os.path.dirname(os.path.join(tmp, f)), exist_ok=True)
+        shutil.copy2(os.path.join(final, f), os.path.join(tmp, f))
     os.makedirs(os.path.dirname(final), exist_ok=True)
     if os.path.exists(final):
         os.rename(final, old)
@@ -357,7 +483,7 @@ def work_token(info):
 def process_folder(src, dest, settings=None, progress=None, ij=None, adjustments=None):
     """Process one scan folder into dest. progress(done, total, message) is called as it goes.
     adjustments: {capture: {"FITC": [lo, hi], "TRITC": [lo, hi]}} display ranges that replace
-    the experiment's for those captures.
+    the experiment's for those captures (or, for a z-stack sum, the standard ones).
 
     Returns the summary DataFrame. run_info.json is written last.
     """
@@ -365,18 +491,30 @@ def process_folder(src, dest, settings=None, progress=None, ij=None, adjustments
     say = progress or (lambda *a: None)
     src = src.rstrip("/")
     name = os.path.basename(src)
-    files = core.find_captures(src)
+    ignore = S["ignore"].get(name, [])
+    if S["layout"] == "auto":
+        S["layout"] = survey.detect_layout([src], S["ignore"])
+    files = core.find_captures(src, ignore)
     if not files:
-        raise ValueError(f"{src}: no Captured*.nd2 files")
+        raise ValueError(f"{src}: no captures")
+    for p in files:
+        if survey.read(p)["kind"] == "unreadable":
+            raise ValueError(f"{os.path.basename(p)} can't be read. Copy it again, or leave it out on step 1.")
+        if "FITC" not in survey.read(p)["channels"]:
+            raise ValueError(f"{os.path.basename(p)} has no green (FITC) channel, so nothing can be counted.")
+    red = any("TRITC" in survey.read(p)["channels"] for p in files)
+    if S["threshold"] == "auto":
+        S["threshold"] = "image"
     for sub in ("images", "images/thumbs", "raw_oriented", "particles"):
         os.makedirs(os.path.join(dest, sub), exist_ok=True)
     ri = os.path.join(dest, "run_info.json")
     if os.path.exists(ri):
         os.remove(ri)  # not complete until rewritten
 
-    total = len(files) + 1
+    stacks = zstack.find(src, ignore)
+    total = len(files) + len(stacks) + 1
     say(0, total, "reading stage positions")
-    ori, warnings = check_layout(src)[:2]
+    ori, warnings = check_layout(src, S["layout"], ignore)[:2]
     if S["engine"] == "imagej" and ij is None:
         from . import particles_ij as ij
         ij.start()
@@ -406,6 +544,8 @@ def process_folder(src, dest, settings=None, progress=None, ij=None, adjustments
                    stage_x_um=round(sx), stage_y_um=round(sy), um_per_px=round(um, 4),
                    width_px=rot["FITC"].shape[1], height_px=rot["FITC"].shape[0])
         for cname, chan in core.CHANNELS.items():
+            if chan not in ch:
+                continue
             color = "green" if cname == "C1" else "red"
             row[f"{color}_saturated_pct"] = round(100 * float((ch[chan] >= top).mean()), 3)
             row[f"{color}_background"] = float(np.median(ch[chan]))
@@ -415,24 +555,44 @@ def process_folder(src, dest, settings=None, progress=None, ij=None, adjustments
         bands += b
         rows.append(row)
 
-    say(len(files), total, "checking image quality")
+    sums = zstack.process_all(
+        stacks, dest, capture_positions(src, ignore), ori, adjustments,
+        lambda i, n, d, t: say(len(files) + i, total, f"adding up {n}, slice {d} of {t}"),
+        S["layout"] == "tube", S["display"] if not red else None)
+    say(total - 1, total, "checking image quality")
     layout_warnings = list(warnings)
     summary, warnings = _write_tables(dest, pd.DataFrame(rows), bands, layout_warnings, S)
     info = {
         "folder": name, "source": os.path.abspath(src), "finished": datetime.now().isoformat(timespec="seconds"),
-        "settings": S, "versions": _versions(S["engine"]), "inputs": inputs_signature(src),
+        "settings": {**{k: v for k, v in S.items() if k != "fine"}, "ignore": {name: ignore} if ignore else {}},
+        "versions": _versions(S["engine"]), "inputs": inputs_signature(src, ignore), "microscope": microscope(files),
+        "channels": ["FITC", "TRITC"] if red else ["FITC"],
         "n_captures": len(files), "n_used": int(summary["use"].sum()), "warnings": warnings,
-        "layout_warnings": layout_warnings,
+        "layout_warnings": layout_warnings, "zstacks": sums,
         "adjusted": {k: v for k, v in (adjustments or {}).items() if k in set(summary["file"])},
+        "own_cutoffs": _own_cutoffs(summary, S),
     }
     _write_info(dest, info)
+    again = colonies.chosen(adjustments)
+    if again:
+        colonies.add_to_folder(src, dest, again, lambda n, d, t: say(total - 1, total, f"finding colonies in {n}, slice {d} of {t}"))
     say(total, total, "done")
     return summary
 
 
+def microscope(files):
+    """How the captures were recorded, for the methods text: every value with its number of images."""
+    out = {}
+    for m in map(survey.read, files):
+        for k in ("camera", "objective", "na", "pinhole_um", "laser", "gain"):
+            v = json.dumps(m.get(k), sort_keys=True)
+            out.setdefault(k, {})[v] = out.setdefault(k, {}).get(v, 0) + 1
+    return {k: [[json.loads(v), n] for v, n in d.items()] for k, d in out.items()}
+
+
 def folder_status(src, dest, settings=None):
-    """'done', 'outdated' (inputs or settings changed), or 'new' (not processed). src None: the
-    scans aren't here (results only), so only settings and method are compared."""
+    """'done', 'outdated' (inputs, settings or method changed), or 'new' (not processed). src None: the
+    scans aren't here (results only), so the results count as done."""
     ri = os.path.join(dest, "run_info.json")
     if not os.path.exists(ri):
         return "new", None
@@ -440,19 +600,45 @@ def folder_status(src, dest, settings=None):
         info = json.load(open(ri))
     except (OSError, ValueError):
         return "new", None
-    S = settings_with_defaults(settings)
-    same_inputs = src is None or same_files(info.get("inputs"), inputs_signature(src))
-    same_settings = all(info["settings"].get(k) == S[k] for k in ("engine", "min_size", "threshold_on", "display"))
-    same_version = info.get("versions", {}).get("pipeline") == PIPELINE_VERSION
-    return ("done" if same_inputs and same_settings and same_version else "outdated"), info
+    return ("outdated" if what_changed(src, info, settings) else "done"), info
+
+
+def what_changed(src, info, settings=None):
+    """Why a folder needs processing again: the list of what differs from how it was processed. Without the
+    scans it can't be processed, so then its results are taken as they are."""
+    if src is None:
+        return []
+    S, was = settings_with_defaults(settings), info["settings"]
+    out = []
+    if not same_files(info.get("inputs"), inputs_signature(src, S["ignore"].get(os.path.basename(src.rstrip("/")), []))):
+        out.append("files")
+    if S["threshold"] != "auto" and (was.get("threshold", "image") != S["threshold"] or
+                                     S["threshold"] == "fixed" and settings_with_defaults(was)["count_from"] != S["count_from"]):
+        out.append("counting")
+    elif was.get("threshold_on") != S["threshold_on"]:
+        out.append("counting")
+    out += [what for k, what in (("display", "brightness"), ("min_size", "smallest"), ("engine", "engine")) if was.get(k) != S[k]]
+    if S["layout"] != "auto" and was.get("layout", "tube") != S["layout"]:      # results from before there was a choice are tube cuts
+        out.append("layout")
+    if info.get("versions", {}).get("pipeline") != PIPELINE_VERSION or \
+            was.get("threshold") == "fixed" and info.get("adjusted") and not info.get("own_cutoffs", False):
+        out.append("method")
+    return out
 
 
 def write_experiment_summary(out_root):
     """Concatenate every finished folder's summary.csv into <out_root>/experiment_summary.csv."""
     parts = []
-    for ri in sorted(glob.glob(os.path.join(out_root, "*", "run_info.json"))):
+    for ri in sorted(core.matching(out_root, "*", "run_info.json")):
         s = os.path.join(os.path.dirname(ri), "summary.csv")
         if os.path.exists(s):
-            parts.append(pd.read_csv(s))
+            t = pd.read_csv(s)
+            with open(ri) as fh:
+                S = settings_with_defaults(json.load(fh).get("settings"))
+            parts.append(t.assign(counted=counted_by(S, "red_count" in t), smallest_px=S["min_size"]))
     if parts:
         pd.concat(parts, ignore_index=True).to_csv(os.path.join(out_root, "experiment_summary.csv"), index=False)
+    found = [pd.read_csv(p) for p in sorted(core.matching(out_root, "*", "colonies", "*.csv"))]
+    found = [t for t in found if len(t)]
+    if found:
+        pd.concat(found, ignore_index=True).to_csv(os.path.join(out_root, "experiment_colonies.csv"), index=False)

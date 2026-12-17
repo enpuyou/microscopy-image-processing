@@ -1,0 +1,198 @@
+"""Z-stack sums: the same images as the lab made by hand in Fiji, turned like the captures."""
+import glob
+import io
+import json
+import os
+import urllib.parse
+import urllib.request
+
+import nd2
+import numpy as np
+import pandas as pd
+import pytest
+import tifffile
+from PIL import Image
+
+from cellpipe import core, pipeline, zstack
+from conftest import MANUAL, need
+
+STACK = "SUM_ND Acquisition"
+
+
+# ---------- against the hand-made A2_P1 images
+
+@pytest.fixture(scope="module")
+def a2(tmp_path_factory):
+    need(MANUAL)
+    return zstack.add_slices(os.path.join(MANUAL, "ND Acquisition.nd2"))
+
+
+def by_hand(name):
+    return np.asarray(Image.open(os.path.join(MANUAL, name + ".png")).convert("RGB")).astype(int)
+
+
+def test_sum_matches_the_hand_made_image(a2):
+    sums, info = a2
+    assert info["slices"] == 60
+    plain, _ = zstack.render(sums, zstack.standard(60))
+    assert abs(plain - by_hand(STACK)).max() <= 1
+
+
+def test_composite_matches_the_hand_made_image(a2):
+    """The hand-made composite had its own green and red ranges; brightfield is the app's own scaling."""
+    _, over = zstack.render(a2[0], {"FITC": [15093, 131428], "TRITC": [13611, 71373]})
+    assert abs(over - by_hand(STACK + "_composite")).max() <= 2
+
+
+def test_stack_is_turned_like_the_capture_at_its_spot(a2):
+    ori = pipeline.check_layout(MANUAL)[0]
+    rot, like = zstack.turn(a2[1]["x"], a2[1]["y"], pipeline.capture_positions(MANUAL), ori)
+    assert (rot, like) == (ori["Captured"]["rot"], "Captured") and rot == 90
+
+
+def test_only_stacks_are_found():
+    need(MANUAL)        # also holds captures and a stitched Large Image
+    assert [os.path.basename(p) for p in zstack.find(MANUAL)] == ["ND Acquisition.nd2"]
+
+
+# ---------- rules
+
+def test_range_follows_the_number_of_slices():
+    assert zstack.standard(60) == zstack.DISPLAY
+    assert zstack.standard(120, ["FITC"]) == {"FITC": [2 * v for v in zstack.DISPLAY["FITC"]]}
+
+
+def test_stack_away_from_every_capture_is_not_turned():
+    assert zstack.turn(9000, 0, {"a": (0, 0)}, {"a": {"rot": 90}}) == (0, None)
+    assert zstack.turn(50, 0, {"a": (0, 0)}, {"a": {"rot": 90}}) == (90, "a")
+
+
+def test_green_only_stack_has_no_red():
+    plain, over = zstack.render({"FITC": np.full((4, 4), 200000)}, zstack.standard(60, ["FITC"]))
+    assert plain[0, 0].tolist() == [0, 255, 0] and over is None
+
+
+def test_capture_without_signal_is_flagged_and_counts_nothing(tmp_path):
+    """Dimmer than the display range starts: black on screen, so 0 particles, not 1 of the whole image."""
+    for d in ("images/thumbs", "particles"):
+        os.makedirs(tmp_path / d)
+    rng = np.random.default_rng(0)
+    ch = {"FITC": rng.integers(0, 380, (64, 64)).astype(np.uint16), "TRITC": np.zeros((64, 64), np.uint16)}
+    ch["TRITC"][10:20, 10:20] = 3000
+    S = pipeline.settings_with_defaults()
+    row, _ = pipeline.render_capture(ch, "x", True, S["display"], S, str(tmp_path))
+    assert (row["green_count"], row["green_area_px"], row["live_px"]) == (0, 0, 0)
+    assert row["red_count"] == 1 and row["dead_px"] == 100
+    row.update(focus=1.0, green_saturated_pct=0, red_saturated_pct=0)
+    assert pipeline._qc(pd.DataFrame([row]), S) == ["no green signal above the brightness range, so nothing was counted"]
+
+
+# ---------- in the app
+
+def entry(d):
+    return json.load(open(os.path.join(d, "run_info.json")))["zstacks"][0]
+
+
+def test_processing_makes_the_stack_images(app):
+    d = os.path.join(app.out, "A3_P1")
+    for f in (f"images/{STACK}.png", f"images/{STACK}_composite.png", f"raw_oriented/{STACK}.tif"):
+        assert os.path.exists(os.path.join(d, f)), f
+    e = entry(d)
+    assert (e["slices"], e["rotation_ccw_deg"], e["like"], e["adjusted"]) == (60, 270, "Captured", False)
+    assert len(pd.read_csv(os.path.join(d, "summary.csv"))) == 8      # never counted as a capture
+    sums, _ = zstack.add_slices(os.path.join(app.scans, "A3_P1", "ND Acquisition.nd2"))
+    assert (tifffile.imread(os.path.join(d, "raw_oriented", STACK + ".tif"))[0] == core.rotate(sums["FITC"], 270)).all()
+
+
+def test_stacks_are_added_to_a_folder_processed_before(app):
+    """Results from before z-stacks: still done, and adding the stacks leaves counts and checks alone."""
+    d = os.path.join(app.out, "A3_P1")
+    info = json.load(open(os.path.join(d, "run_info.json")))
+    del info["zstacks"]
+    json.dump(info, open(os.path.join(d, "run_info.json"), "w"))
+    for f in glob.glob(os.path.join(d, "*", "SUM_*")):
+        os.remove(f)
+    app.post("/api/check", folder="A3_P1", step="images", on=True)
+    f = app.folder()
+    assert (f["status"], f["saved"], f["stacks_missing"]) == ("done", "saved", ["ND Acquisition"])
+    table = open(os.path.join(d, "summary.csv"), "rb").read()
+    app.post("/api/process", folders=["A3_P1"], stacks_only=True)
+    app.wait()
+    f = app.folder()
+    assert (f["status"], f["saved"], f["stacks_missing"]) == ("done", "unsaved", []) and f["checks"]["images"]
+    assert not glob.glob(os.path.join(d, "images", "SUM_*"))          # nothing in the results until Save
+    app.post("/api/save", folders=["A3_P1"])
+    assert os.path.exists(os.path.join(d, "images", STACK + ".png"))
+    assert open(os.path.join(d, "summary.csv"), "rb").read() == table
+
+
+def test_stack_brightness_is_adjusted_kept_and_reset(app):
+    d = os.path.join(app.out, "A3_P1")
+    path = os.path.join(d, "images", STACK + ".png")
+    saved, tif = open(path, "rb").read(), open(os.path.join(d, "raw_oriented", STACK + ".tif"), "rb").read()
+    new = {"FITC": [5000, 60000], "TRITC": [18921, 64569]}
+    r = app.post("/api/zstack", folder="A3_P1", file=STACK, ranges=new)
+    assert r["saved"] == "unsaved" and r["zstacks"][0]["display"] == new and r["adjusted"] == 0
+    assert open(path, "rb").read() == saved                           # only the working copy changed
+    work = os.path.join(app.out, ".cellpipe_work", "A3_P1")
+    assert open(os.path.join(work, "images", STACK + ".png"), "rb").read() != saved
+    app.post("/api/process", folders=["A3_P1"])                       # processing again keeps the adjustment
+    app.wait()
+    assert entry(work)["display"] == new
+    r = app.post("/api/zstack", folder="A3_P1", file=STACK, ranges=None)
+    assert not r["zstacks"][0]["adjusted"]
+    assert open(os.path.join(work, "images", STACK + ".png"), "rb").read() == saved
+    assert open(os.path.join(d, "raw_oriented", STACK + ".tif"), "rb").read() == tif
+
+
+def test_bad_stack_range_is_refused(app):
+    for ranges in ({"FITC": [10, 5]}, {}, {"FITC": ["x", 1]}):
+        assert app.call("/api/zstack", {"folder": "A3_P1", "file": STACK, "ranges": ranges})[0] == 400
+    assert app.call("/api/zstack", {"folder": "A3_P1", "file": "Captured", "ranges": None})[0] == 400
+
+
+# ---------- single slices
+
+def pixels(jpeg):
+    return np.asarray(Image.open(io.BytesIO(jpeg))).astype(int)
+
+
+def test_a_slice_is_the_recorded_plane_turned_like_the_sum():
+    need(MANUAL)
+    path = os.path.join(MANUAL, "ND Acquisition.nd2")
+    with nd2.ND2File(path) as f:
+        green, red, td = np.array(f.read_frame(20))
+    ranges = {"FITC": [500, 3600], "TRITC": [1000, 3100]}
+    want = np.dstack([core.to8(core.rotate(a, 90), *ranges[c]) for c, a in (("TRITC", red), ("FITC", green))]).astype(int)
+    got = pixels(zstack.slice_image(path, 20, 90, ranges, False))
+    assert got.shape == (1024, 1024, 3) and abs(got[..., :2] - want).mean() < 1      # jpeg, so not to the digit
+    over = pixels(zstack.slice_image(path, 20, 90, ranges, True))
+    grey = zstack.brightfield(core.rotate(td, 90))
+    assert abs(over[..., 2] - grey).mean() < 2
+    only = pixels(zstack.slice_image(path, 20, 90, {"FITC": [500, 3600]}, False))
+    assert only[..., 0].mean() < 1
+
+
+def test_depth_in_the_gel():
+    assert zstack.depth_factor(0.45, 1.0) == pytest.approx(1.37, abs=0.01)          # the dry 10x lens
+    assert zstack.depth_factor(1.15, 1.33) == pytest.approx(1, abs=0.03)            # in water
+    assert zstack.depth_factor(1.4, 1.515) == zstack.depth_factor(None, None) == 1  # oil at full aperture, or not known
+
+
+def test_the_app_serves_slices_only_from_the_stack_of_the_sum(app):
+    stack = lambda: app.get("/api/folder/A3_P1")["zstacks"][0]
+    z = stack()
+    assert z["depth_factor"] == pytest.approx(1.37, abs=0.01)
+    q = dict(folder="A3_P1", file=z["file"], over=1, z=0, FITC="500,3600", TRITC="1000,3100")
+    url = lambda q: "/api/slice?" + urllib.parse.urlencode(q)
+    with urllib.request.urlopen(f"http://127.0.0.1:{app.port}{url(q)}") as r:
+        assert r.headers["Content-Type"] == "image/jpeg" and pixels(r.read()).shape == (1024, 1024, 3)
+    for bad in (dict(z=z["slices"]), dict(z=-1), dict(z="x"), dict(FITC="9,9"), dict(file="other"), dict(folder="other")):
+        assert app.call(url({**q, **bad}))[0] == 404
+    path = os.path.join(app.scans, "A3_P1", z["source"][0])
+    assert os.path.islink(path)
+    os.remove(path)
+    assert stack()["depth_factor"] is None and app.call(url(q))[0] == 404
+    with open(path, "wb") as f:
+        f.write(b"another file")
+    assert stack()["depth_factor"] is None

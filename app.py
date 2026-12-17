@@ -9,6 +9,7 @@ written to the output folder chosen on the page.
 Processing writes to a working copy (<output>/.cellpipe_work/<folder>); the page reviews and
 adjusts that copy, and "Save" (step 4) copies it to <output>/<folder>. Plots use saved folders.
 """
+import errno
 import io
 import json
 import mimetypes
@@ -22,6 +23,7 @@ import threading
 import time
 import traceback
 import webbrowser
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
@@ -29,7 +31,7 @@ import numpy as np
 import pandas as pd
 from PIL import Image
 
-from cellpipe import core, pipeline, updates
+from cellpipe import brightness, colonies, core, overview as overviews, particles_py, pipeline, survey, updates, zstack
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(HERE, "web")
@@ -40,14 +42,20 @@ SOURCE = "cellpipe_source.json"                    # which scan folder a results
 FIGURE = "cellpipe_figure.json"                    # plot names, order, left-out folders and captures, labels
 ADJUST = "cellpipe_adjustments.json"               # per-capture display ranges, per folder
 WORK = ".cellpipe_work"                            # working copies, inside the output folder
+RESULTS_HOME = os.environ.get("CELLPIPE_RESULTS_HOME") or os.path.join(os.path.expanduser("~"), "Documents", "THB Confocal Process results")
 PORT = int(os.environ.get("CELLPIPE_PORT", 8765))
 
 lock = threading.Lock()
-config = {"input": "", "output": "", "recent": []}
+config = {"input": "", "output": "", "recent": []}     # recent: the experiments used here, see remember()
+RECENT = 200         # how many of them are kept
 job = {"running": False, "queue": [], "current": None, "done": [], "errors": {}, "step": 0, "steps": 0,
-       "message": "", "started": None}
+       "message": "", "started": None, "total": 0, "problem": ""}
 layout_cache = {}    # (path, signature) -> (orientations, warnings, n)
+stacks_only = set()  # queued folders whose captures are done: only their z-stacks are made
+colony_jobs = {}     # queued folders whose colonies are to be found: {folder: {stack: edge}}
 preview_cache = {}   # (path, file, kind, rot) -> jpeg bytes
+map_cache = {}       # key -> overview.pictures(), the ones looked at last
+map_lock = threading.Lock()      # one overview at a time: each takes about 1 GB of memory while it is read
 adjust_lock = threading.Lock()
 ij_engine = None
 
@@ -59,11 +67,71 @@ def load_config():
         config.update(json.load(open(CONFIG)))
     except (OSError, ValueError):
         pass
+    remember()
+
+
+def write_json(path, data):
+    """Written beside it first, so the file is never half there."""
+    with open(path + ".tmp", "w") as fh:
+        json.dump(data, fh, indent=2)
+    os.replace(path + ".tmp", path)
 
 
 def save_config():
-    with open(CONFIG, "w") as fh:
-        json.dump(config, fh, indent=2)
+    write_json(CONFIG, config)
+
+
+def tidy(path):
+    return os.path.expanduser(path or "").rstrip("/" + os.sep)
+
+
+def known(inp, out):
+    """What is remembered of a pair of folders, or None."""
+    return next((r for r in config["recent"] if r["input"] == inp and r["output"] == out), None)
+
+
+def remember(**what):
+    """Note something about the experiment that is open: when it was opened, how many of its folders are
+    saved, that its results folder exists (made). Newest first."""
+    inp, out = config["input"], config["output"]
+    if not inp and not out:
+        return
+    e = known(inp, out) or dict(input=inp, output=out)
+    if out and os.path.isdir(out):
+        e["made"] = True
+    e.update(what)
+    config["recent"] = ([e] + [r for r in config["recent"] if r is not e and (r["input"], r["output"]) != (inp, out)])[:RECENT]
+
+
+def results_gone():
+    """The results folder was there before and isn't now: moved, renamed, or on a drive that isn't
+    connected. Nothing is written then, so no second, empty one is made in its place."""
+    return bool(config["output"]) and not os.path.isdir(config["output"]) and bool((known(config["input"], config["output"]) or {}).get("made"))
+
+
+GONE = "The results folder isn't there any more. Choose it again on step 1."
+
+
+def experiment():
+    """A short name for the pair of folders that is open. The page sends it along, so a window that
+    still shows another experiment can't change this one."""
+    return _hash([config["input"], config["output"]])
+
+
+def plain(e):
+    """What went wrong, for someone who doesn't read Python."""
+    if isinstance(e, (ValueError, ResultsProblem)):
+        return str(e)
+    if isinstance(e, OSError):
+        if e.errno == errno.ENOSPC:
+            return "The disk with the results is full."
+        if e.errno in (errno.EACCES, errno.EPERM, errno.EROFS):
+            return f"The app isn't allowed to write or read here: {e.filename or 'the results folder'}"
+        if config["input"] and not os.path.isdir(config["input"]):
+            return "The scans can't be read any more. Is their drive still connected?"
+        if results_gone():
+            return GONE
+    return f"{type(e).__name__}: {e}"
 
 
 def exp_settings():
@@ -73,6 +141,341 @@ def exp_settings():
         return pipeline.settings_with_defaults()
 
 
+def left_out(path):
+    """Files of a scan folder that the user left out on step 1."""
+    return exp_settings()["ignore"].get(os.path.basename(path.rstrip("/")), [])
+
+
+_recent = {}     # what -> (time, inputs, value)
+
+
+def recent(what, get):
+    """get(), remembered for a second: one page load asks for the same thing once per folder, and
+    looking through the files on an external drive each time is slow."""
+    key = (config["input"], config["output"], json.dumps(exp_settings(), sort_keys=True))
+    t, k, v = _recent.get(what, (0, None, None))
+    if k != key or time.monotonic() - t > 1:
+        v = get()
+        _recent[what] = (time.monotonic(), key, v)
+    return v
+
+
+def layout_kind():
+    """'tube' or 'spots': what the user chose, else what the scans look like together."""
+    return recent("layout", _layout_kind)
+
+
+def _layout_kind():
+    S = exp_settings()
+    if S["layout"] != "auto":
+        return S["layout"]
+    folders = scans()
+    if folders:
+        return survey.detect_layout(folders.values(), S["ignore"])
+    for n in result_names():        # results only: as they were processed
+        return ((read_info(review_dir(n)) or {}).get("settings") or {}).get("layout", "tube")
+    return "tube"
+
+
+def has_red():
+    """Do the scans have a red channel? Without one there is stained area, but no live and dead."""
+    return recent("red", _has_red)
+
+
+def _has_red():
+    folders = scans()
+    if folders:
+        return survey.has_red(folders.values(), exp_settings()["ignore"])
+    infos = [read_info(review_dir(n)) or {} for n in result_names()]
+    return not infos or any("TRITC" in i.get("channels", ["TRITC"]) for i in infos)
+
+
+def with_layout(S):
+    """The settings with the layout and threshold that apply, to compare with what a folder was
+    processed with, or to process it."""
+    cut = S["threshold"] if S["threshold"] != "auto" else "image"
+    return {**S, "layout": layout_kind(), "threshold": cut}
+
+
+measured = {}        # (path, size) -> brightness.measure(): small, so it is kept
+tried = {}           # numbers tried last -> {(path, size): (% stained, % dead, cutoffs)}
+shown = {}           # (path, size) -> {channel: image}, for the few examples
+measure_lock = threading.Lock()
+reading = {"doing": "", "done": 0, "total": 0}      # how far each_image() is
+
+
+def green_files():
+    """{(folder, capture): path} of all captures with green, without the ones left out."""
+    return {(n, os.path.splitext(os.path.basename(p))[0]): p for n, d in scans().items()
+            for p in core.find_captures(d, left_out(d)) if "FITC" in survey.read(p).get("channels", [])}
+
+
+def local_copies():
+    """{(folder, capture): its turned image among the results}, where that was made from the scan as it is now.
+    On this computer's disk, so reading all of them takes seconds; the scans are often on a slow drive."""
+    out = {}
+    for n, d in scans().items():
+        info = read_info(review_dir(n)) or {} if config["output"] else {}
+        made = {x[0]: x[1] for x in info.get("inputs") or []}
+        for p in core.find_captures(d, left_out(d)):
+            k = os.path.splitext(os.path.basename(p))[0]
+            f = os.path.join(review_dir(n), "raw_oriented", k + ".tif") if made else ""
+            if made.get(os.path.basename(p)) == os.path.getsize(p) and os.path.isfile(f):
+                out[n, k] = f
+    return out
+
+
+def read_colors(p, copy=None):
+    """{channel: image} of a capture, green and red only."""
+    if copy:
+        import tifffile
+        names = [c for c in zstack.ORDER if c in survey.read(p)["channels"]]
+        try:
+            a = tifffile.imread(copy)
+            if a.ndim == 3 and len(a) == len(names):
+                return {c: x for c, x in zip(names, a) if c != "TD"}
+        except (OSError, ValueError):
+            pass            # being replaced, or damaged: the scan has it too
+    return {c: x for c, x in core.load(p)[0].items() if c in ("FITC", "TRITC")}
+
+
+def each_image(one, doing):
+    """{key: one(key, path, its local copy)} for all captures, four at a time. Says how far it is."""
+    files, copies = green_files(), local_copies()
+    reading.update(doing=doing, done=0, total=len(files))
+
+    def step(k):
+        x = one(files[k], copies.get(k))
+        with lock:
+            reading["done"] += 1
+        return k, x
+    with ThreadPoolExecutor(4) as pool:
+        return dict(pool.map(step, files))
+
+
+def measure_green():
+    """{(folder, capture): what is needed of it to choose a range}. Reads every image, once."""
+    def one(p, copy):
+        key = (p, os.path.getsize(p))
+        if key not in measured:
+            measured[key] = brightness.measure(read_colors(p, copy)["FITC"])
+        return measured[key]
+    with measure_lock:
+        return each_image(one, "Reading")
+
+
+def example_image(folder, file):
+    """{channel: image} of one capture, without the brightfield."""
+    p = green_files()[folder, file]
+    key = (p, os.path.getsize(p))
+    a = shown.get(key)
+    if a is None:
+        a = read_colors(p, local_copies().get((folder, file)))
+        with measure_lock:
+            while len(shown) > 7:
+                shown.pop(next(iter(shown)))
+            shown[key] = a
+    return a
+
+
+def whole(x, what="Black and full"):
+    """x as a whole number, with a message a person can use if it isn't one."""
+    try:
+        v = float(x)
+        if v == int(v) and v >= 0:
+            return int(v)
+    except (TypeError, ValueError, OverflowError):
+        pass
+    raise ValueError(f"{what} must be a whole number." if what != "Black and full" else "Black and full must be whole numbers.")
+
+
+def check_ranges(*ranges):
+    for lo, hi in ranges:
+        if not 0 <= lo < hi:
+            raise ValueError("Black must be lower than full.")
+
+
+def counted_masks(a, display, smallest, S):
+    """{channel: (the pixels that count, the cutoff in % of the way from black to full, or None)}, as
+    pipeline.render_capture does it: with Fiji's method for this image, or from the level the user set."""
+    out = {}
+    for c in ("FITC", "TRITC"):
+        if c not in a:
+            continue
+        if S["threshold"] == "fixed":
+            out[c] = brightness.mask(a[c], brightness.cutoff(display[c], S["count_from"][c]), smallest), S["count_from"][c]
+        else:
+            raw = S["threshold_on"] == "raw"
+            m, level = particles_py.threshold_mask(a[c] if raw else core.to8(a[c], *display[c]))
+            out[c] = brightness.mask(m, 0, smallest), None if raw or np.isnan(level) else 100 * level / 255
+    return out
+
+
+def counted_areas(display, smallest, S):
+    """{(folder, capture): (% stained, % of the stained area that is dead or None, {channel: cutoff in %})}.
+    Reads every image, unless these numbers are among the last ones tried."""
+    def one(p, copy):
+        key = (p, os.path.getsize(p))
+        if key not in have:
+            m = counted_masks(read_colors(p, copy), display, smallest, S)
+            dead = m["TRITC"][0] if "TRITC" in m else None
+            stained = m["FITC"][0] | dead if dead is not None else m["FITC"][0]
+            n = int(stained.sum())
+            have[key] = (100 * n / stained.size, 100 * float(dead.sum()) / n if n and dead is not None else None,
+                         {c: x for c, (_, x) in m.items()})
+        return have[key]
+    which = json.dumps([display, smallest, S["threshold_on"], S["threshold"], S["threshold"] == "fixed" and S["count_from"]])
+    with measure_lock:
+        have = tried.pop(which, {})
+        while len(tried) > 5:
+            tried.pop(next(iter(tried)))
+        tried[which] = have
+        return each_image(one, "Counting in")
+
+
+def asked_counting(q, S):
+    """S with the way of counting that is being tried in the brightness window."""
+    if q.get("how") not in (None, "image", "fixed"):
+        raise ValueError("how must be image or fixed")
+    share = {c: float(q[k]) if k in q else S["count_from"][c] for c, k in (("FITC", "cf"), ("TRITC", "rcf"))}
+    check_shares(share)
+    return {**S, "threshold": q.get("how") or with_layout(S)["threshold"], "count_from": share}
+
+
+def check_shares(share):
+    if not all(0 <= x < 100 for x in share.values()):
+        raise ValueError("Counts from must be at least 0 and below 100%.")
+
+
+def brightness_range(q):
+    """What the brightness window on step 1 shows: the standard, and what the numbers asked for do. Standard
+    is Fiji's method at the lab's ranges, the same for every experiment; scans without red get a suggested
+    range, made from their images."""
+    ms = measure_green()
+    if not ms:
+        raise ValueError("There is no image with green.")
+    S, d = exp_settings(), pipeline.DEFAULTS
+    best, small = (d["display"]["FITC"], d["min_size"]) if has_red() else (brightness.suggest(list(ms.values())), brightness.SMALLEST)
+    if not has_red() and not S["range_set"]:        # nothing chosen yet
+        S = {**S, "display": {**S["display"], "FITC": best}, "min_size": small}
+    S = asked_counting(q, S)
+    chans = {"FITC": ("lo", "hi"), **({"TRITC": ("rlo", "rhi")} if has_red() else {})}
+    display = {c: [whole(q[k]) for k in ks] if all(k in q for k in ks) else S["display"][c] for c, ks in chans.items()}
+    check_ranges(*display.values())
+    smallest = whole(q.get("min", S["min_size"]), "The smallest colony")
+    areas = counted_areas(display, smallest, S)
+    dead = [x for _, x, _ in areas.values() if x is not None]
+    spread = {}         # where Fiji's method put the cutoff: for 9 of 10 images it is in between
+    for c in chans:
+        levels = [x[c] for _, _, x in areas.values() if x.get(c) is not None]
+        spread[c] = [round(float(v)) for v in np.percentile(levels, [5, 50, 95])] if levels else None
+    share = S["count_from"]
+    return dict(suggested=best, range=display["FITC"], smallest=smallest, suggested_smallest=small, n=len(ms),
+                how=S["threshold"], suggested_how="image", level=share["FITC"], suggested_level=d["count_from"]["FITC"], spread=spread["FITC"],
+                **(dict(red=display["TRITC"], suggested_red=d["display"]["TRITC"], redlevel=share["TRITC"],
+                        suggested_redlevel=d["count_from"]["TRITC"], redspread=spread["TRITC"]) if has_red() else {}),
+                stained=float(np.median([a for a, _, _ in areas.values()])), dead=float(np.median(dead)) if dead else None,
+                emptied=sum(a == 0 for a, _, _ in areas.values()),
+                hazy=[dict(folder=n, file=f) for (n, f), m in ms.items() if (p := areas[n, f][2].get("FITC")) is not None
+                      and m["background"] > brightness.cutoff(display["FITC"], p)],
+                examples=[dict(what=w, folder=n, file=f, stained=areas[n, f][0], dead=areas[n, f][1])
+                          for w, (n, f) in brightness.examples(ms)])
+
+
+def range_example(q):
+    """One example as it would look at this range, or (counted) what would count: white, and magenta if dead."""
+    a, S, smallest = example_image(q["folder"], q["file"]), exp_settings(), whole(q.get("min", 1), "The smallest colony")
+    display = {"FITC": [whole(q["lo"]), whole(q["hi"])], **({"TRITC": [whole(q["rlo"]), whole(q["rhi"])]} if "rlo" in q and "TRITC" in a else {})}
+    if q.get("counted") == "1":
+        im = counted_colors({c: a[c] for c in display}, display, smallest, asked_counting(q, S))
+    else:
+        g = core.to8(a["FITC"], *display["FITC"])
+        im = Image.fromarray(core.composite(g, core.to8(a["TRITC"], *display["TRITC"]) if "TRITC" in display else np.zeros_like(g)))
+    side = 2048 if q.get("big") == "1" else pipeline.THUMB
+    im.thumbnail((side, side))
+    b = io.BytesIO()
+    im.save(b, "PNG", compress_level=3)     # JPEG turns specks of a pixel or two gray
+    return b.getvalue()
+
+
+def counted_image(name, file):
+    """What counted in one processed capture, as the summary has it: white, and magenta if dead."""
+    import tifffile
+    folder = review_dir(name)
+    S = pipeline.settings_with_defaults((read_info(folder) or {}).get("settings"))
+    t = pd.read_csv(os.path.join(folder, "summary.csv")).set_index("file").loc[file]
+    a = tifffile.imread(os.path.join(folder, "raw_oriented", file + ".tif"))
+    a = {c: a[i] for i, c in enumerate(("FITC", "TRITC")) if f"{('green', 'red')[i]}_display_lo" in t}
+    display = {c: [int(t[f"{k}_display_lo"]), int(t[f"{k}_display_hi"])] for c, k in (("FITC", "green"), ("TRITC", "red")) if c in a}
+    b = io.BytesIO()
+    counted_colors(a, display, S["min_size"], S).save(b, "PNG")
+    return b.getvalue()
+
+
+DIM = (88, 108, 142)        # can be seen but doesn't count
+
+
+def counted_colors(a, display, smallest, S):
+    """What counts, as a picture: white, and magenta where it is dead. What can be seen in the image but
+    doesn't count (too dim, or too small a piece) is grey-blue, darker where the image is darker."""
+    m = {c: x for c, (x, _) in counted_masks(a, display, smallest, S).items()}
+    dead = m.get("TRITC", np.zeros_like(m["FITC"]))
+    seen = np.max([core.to8(a[c], *display[c]) for c in m], axis=0)
+    out = (np.minimum(1, seen[..., None] / 80) * DIM).astype(np.uint8)
+    out[m["FITC"]] = 255
+    out[dead] = (255, 0, 255)
+    return Image.fromarray(out)
+
+
+def overview():
+    """What the scans are and what looks unusual, with the user's decisions marked on each finding."""
+    folders = scans()
+    if not folders:
+        return None
+    S = exp_settings()
+    o = survey.describe(folders, S["names"], S["layout"], S["ignore"])
+    for name, fs in o["findings"].items():
+        for f in fs:
+            f["fine"] = f["id"] in S["fine"].get(name, [])
+    o["chosen"] = S["layout"]
+    return o
+
+
+def change_setup(b):
+    """Apply one choice from step 1 to the experiment's settings."""
+    S = exp_settings()
+    if "layout" in b:
+        if b["layout"] not in ("auto", "tube", "spots"):
+            raise ValueError("layout must be auto, tube or spots")
+        S["layout"] = b["layout"]
+    if "names" in b:
+        if not isinstance(b["names"], dict) or any(r not in survey.ROLES for r in b["names"].values()):
+            raise ValueError("bad name parts")
+        S["names"] = {str(k): r for k, r in b["names"].items()}
+    if "range" in b:
+        new = {"FITC": [whole(v) for v in b["range"]], **({"TRITC": [whole(v) for v in b["red"]]} if "red" in b else {})}
+        check_ranges(*new.values())
+        S["display"].update(new)
+        if "how" in b:
+            if b["how"] not in ("image", "fixed"):
+                raise ValueError("how must be image or fixed")
+            share = {**S["count_from"], **{c: float(b[k]) for c, k in (("FITC", "level"), ("TRITC", "redlevel")) if k in b}}
+            check_shares(share)
+            S.update(threshold=b["how"], count_from=share)
+        S["range_set"] = not has_red() or new["FITC"] != pipeline.DEFAULTS["display"]["FITC"]
+        S["min_size"] = whole(b.get("min_size", S["min_size"]), "The smallest colony")
+    for key in ("ignore", "fine"):
+        for one in b.get(key) if isinstance(b.get(key), list) else [b[key]] if key in b else []:
+            folder, item = one.get("folder") or "", one.get("item")
+            if (folder and folder not in scans()) or not isinstance(item, str):
+                raise ValueError("bad folder")
+            have = [x for x in S[key].get(folder, []) if x != item] + ([item] if one.get("on", True) else [])
+            S[key][folder] = have
+            if not have:
+                del S[key][folder]
+    save_exp_settings(S)
+
+
 def results_owner(out):
     """The scan folder a results folder belongs to: from cellpipe_source.json, or else (results made
     before that file existed) from where its processed folders came from. None if it has no results."""
@@ -80,8 +483,7 @@ def results_owner(out):
         return json.load(open(os.path.join(out, SOURCE)))["input"]
     except (OSError, ValueError, TypeError, KeyError):
         pass
-    import glob
-    for ri in glob.glob(os.path.join(out, "*", "run_info.json")) + glob.glob(os.path.join(out, WORK, "*", "run_info.json")):
+    for ri in core.matching(out, "*", "run_info.json") + core.matching(out, WORK, "*", "run_info.json"):
         try:
             src = json.load(open(ri)).get("source")
         except (OSError, ValueError):
@@ -89,6 +491,18 @@ def results_owner(out):
         if src:
             return os.path.dirname(src.rstrip("/"))
     return None
+
+
+def free_results(inp):
+    """A results folder for these scans in Documents that no other experiment uses."""
+    first = os.path.join(RESULTS_HOME, os.path.basename(inp))
+    n, path = 1, first
+    while os.path.exists(path):
+        owner = results_owner(path)
+        if owner and same_folder(owner, inp) or not owner and os.path.isdir(path) and not os.listdir(path):
+            break
+        n, path = n + 1, f"{first} {n + 1}"
+    return path
 
 
 def same_folder(a, b):
@@ -99,8 +513,10 @@ def claim_results():
     """Note in the results folder which scan folder it is for."""
     if config["input"] and config["output"]:
         os.makedirs(config["output"], exist_ok=True)
-        with open(os.path.join(config["output"], SOURCE), "w") as fh:
-            json.dump({"input": config["input"], "name": os.path.basename(config["input"])}, fh, indent=2)
+        write_json(os.path.join(config["output"], SOURCE), {"input": config["input"], "name": os.path.basename(config["input"])})
+        if not (known(config["input"], config["output"]) or {}).get("made"):
+            remember()
+            save_config()
 
 
 def trash(path):
@@ -147,8 +563,7 @@ def clean_figure(b):
 
 def save_exp_settings(s):
     os.makedirs(config["output"], exist_ok=True)
-    with open(os.path.join(config["output"], EXP_SETTINGS), "w") as fh:
-        json.dump(pipeline.settings_with_defaults(s), fh, indent=2)
+    write_json(os.path.join(config["output"], EXP_SETTINGS), pipeline.settings_with_defaults(s))
 
 
 def java_available():
@@ -163,8 +578,22 @@ def java_available():
 
 
 def inside(child, parent):
+    """Is child parent or in it? Also if one of them is typed with other capitals, which is the same folder on most disks."""
     child, parent = os.path.realpath(child), os.path.realpath(parent)
-    return child == parent or child.startswith(parent + os.sep)
+    if child == parent or child.startswith(parent + os.sep):
+        return True
+    while os.path.exists(parent):
+        if os.path.exists(child) and os.path.samefile(child, parent):
+            return True
+        if os.path.dirname(child) == child:
+            break
+        child = os.path.dirname(child)
+    return False
+
+
+def scans_in(folder):
+    """A scan in this folder or in the folders in it, or None."""
+    return next((p for p in core.matching(folder, "*.[nN][dD]2") + core.matching(folder, "*", "*.[nN][dD]2")), None)
 
 
 def load_checks():
@@ -184,8 +613,9 @@ def check_token(step, path, info):
     (positions), or the same processing run (images and counts). Without the scans (results
     only) the files are the ones recorded when the folder was processed."""
     if step == "positions":
-        sig = pipeline.inputs_signature(path) if path else (info or {}).get("inputs") or []
-        return _hash([list(x[:2]) for x in sig])
+        sig = pipeline.inputs_signature(path, left_out(path)) if path else (info or {}).get("inputs") or []
+        # the layout is part of what was confirmed (left out for tube cuts: older marks don't have it)
+        return _hash([list(x[:2]) for x in sig] + (["spots"] if layout_kind() == "spots" else []))
     return (info or {}).get("finished")
 
 
@@ -197,9 +627,44 @@ def check_ok(step, mark, path, info):
     if mark == check_token(step, path, info):
         return True
     if step == "positions":
-        sig = pipeline.inputs_signature(path) if path else (info or {}).get("inputs") or []
-        return mark == _hash(sig)
+        sig = pipeline.inputs_signature(path, left_out(path)) if path else (info or {}).get("inputs") or []
+        return mark == _hash(sig) and layout_kind() == "tube"
     return False
+
+
+def numbers(path):
+    """A results table as text, without the columns that only older or newer versions of the app write."""
+    t = pd.read_csv(path, dtype=str, keep_default_na=False)
+    return t.drop(columns=[c for c in t if c.endswith("_background_top")]).to_csv(index=False)
+
+
+def what_was_checked(folder):
+    """What "images and counts" were checked on step 3: the numbers, how the images are shown, and the z-stack
+    sums. None if it can't be read."""
+    info = read_info(folder)
+    try:
+        tables = [numbers(os.path.join(folder, f)) for f in ("summary.csv", "area_profile.csv")]
+    except (OSError, ValueError):
+        return None
+    if not info:
+        return None
+    return tables, (info.get("settings") or {}).get("display"), [
+        {k: v for k, v in z.items() if k != "colonies"} for z in info.get("zstacks") or []]
+
+
+def keep_checks(name, before, was, now):
+    """After processing a folder again with the same result, what was checked and looked at on step 3 stays so."""
+    if not before or not was or before != what_was_checked(work_dir(name)):
+        return
+    with lock:
+        c = load_checks()
+        m = c.get(name) or {}
+        if m.get("images") == was:
+            m["images"] = now
+        if (m.get("seen") or {}).get("token") == was:
+            m["seen"]["token"] = now
+        if name in c:
+            write_json(os.path.join(config["output"], CHECKS), c)
 
 
 # ---------- scan folders
@@ -215,10 +680,8 @@ def result_names():
     """Folders the results folder has results for (saved, or a working copy)."""
     if not config["output"] or not os.path.isdir(config["output"]):
         return []
-    import glob
     names = {os.path.basename(os.path.dirname(r)) for r in
-             glob.glob(os.path.join(config["output"], "*", "run_info.json")) +
-             glob.glob(os.path.join(config["output"], WORK, "*", "run_info.json"))}
+             core.matching(config["output"], "*", "run_info.json") + core.matching(config["output"], WORK, "*", "run_info.json")}
     return sorted(names, key=core.natural_key)
 
 
@@ -226,6 +689,17 @@ def results_only():
     """No scans to read (not chosen, not connected, or none found) but results to look at: the
     app shows the results read-only and can't process, adjust, check or save."""
     return not scans() and bool(result_names())
+
+
+def shown_settings():
+    """The settings, and without the scans those that the results were made with, if they all have the same."""
+    S = exp_settings()
+    if results_only():
+        made = [pipeline.settings_with_defaults((read_info(review_dir(n)) or {}).get("settings")) for n in result_names()]
+        for k in ("threshold", "count_from", "threshold_on", "display", "min_size"):
+            if made and all(m[k] == made[0][k] for m in made):
+                S[k] = made[0][k]
+    return S
 
 
 def scan_folders():
@@ -252,19 +726,18 @@ def results_layout(name):
 def layout(path, name=None):
     if path is None:
         return results_layout(name)
-    sig = json.dumps(pipeline.inputs_signature(path))
-    key = (path, sig)
+    out, kind = left_out(path), layout_kind()
+    key = (path, kind, json.dumps(pipeline.inputs_signature(path, out)))
     if key not in layout_cache:
-        layout_cache[key] = pipeline.check_layout(path)
+        layout_cache[key] = pipeline.check_layout(path, kind, out)
     return layout_cache[key]
 
 
 def parse_name(name):
-    """A3_P1 -> condition A, sample 3, position P1 (best effort)."""
-    head, _, pos = name.partition("_")
-    cond = "".join(c for c in head if c.isalpha()) or head
-    sample = head[len(cond):]
-    return cond, sample, pos
+    """Condition, sample (or replicate), day and position, read from all folder names together."""
+    S = exp_settings()
+    read = lambda: survey.read_names(list(scan_folders()), S["names"])[0]
+    return recent("names", read).get(name) or read()[name]      # read again for a folder that was just added
 
 
 def out_dir(name):
@@ -291,10 +764,7 @@ def load_adjustments():
 
 
 def save_adjustments(a):
-    p = os.path.join(config["output"], ADJUST)
-    with open(p + ".tmp", "w") as fh:
-        json.dump(a, fh, indent=2)
-    os.replace(p + ".tmp", p)
+    write_json(os.path.join(config["output"], ADJUST), a)
 
 
 def read_info(d):
@@ -317,34 +787,91 @@ def saved_state(name, path, S, status, info):
     return "unsaved"
 
 
+def unsaved_changes(name, info):
+    """What differs between the working copy and the saved results: "counts" (what the plots are made of),
+    "brightness" (of the images), "stacks" (the z-stack sums) and "colonies" (found in them)."""
+    work, final, saved = review_dir(name), out_dir(name), read_info(out_dir(name)) or {}
+
+    def table(d, f):
+        try:
+            return numbers(os.path.join(d, f))
+        except (OSError, ValueError):
+            return None
+
+    def stacks(i):
+        return [{k: v for k, v in z.items() if k != "colonies"} for z in i.get("zstacks") or []]
+
+    def found(i):
+        return [{k: v for k, v in (z.get("colonies") or {}).items() if k != "made"} for z in i.get("zstacks") or []]
+    shown = lambda i: ((i.get("settings") or {}).get("display"), i.get("adjusted") or {})
+    return [what for what, differs in (
+        ("counts", any(table(work, f) != table(final, f) for f in ("summary.csv", "area_profile.csv"))),
+        ("brightness", shown(info) != shown(saved)), ("stacks", stacks(info) != stacks(saved)),
+        ("colonies", found(info) != found(saved))) if differs]
+
+
 def folder_row(name, path):
     ori, warnings, n = layout(path, name)
     S = exp_settings()
-    status, info = pipeline.folder_status(path, review_dir(name), S) if config["output"] else ("new", None)
-    cond, sample, pos = parse_name(name)
+    status, info = pipeline.folder_status(path, review_dir(name), with_layout(S)) if config["output"] else ("new", None)
+    who = parse_name(name)
     used = [k for k, o in ori.items() if o["use"]]
-    row = dict(name=name, path=path, condition=cond, sample=sample, position=pos, n=n, used=len(used),
+    row = dict(name=name, path=path, **who, group=survey.group_label(who), n=n, used=len(used),
                cuts=len({o["cut"] for o in ori.values()}), retakes=sum(1 for o in ori.values() if not o["use"]),
                layout_warnings=[w for w in warnings if not w.startswith("retakes at one spot")],
-               retake_notes=[w for w in warnings if w.startswith("retakes at one spot")], status=status, qc=0, green=None, red=None,
+               retake_notes=[w for w in warnings if w.startswith("retakes at one spot")], status=status, qc=0, green=None, red=None, stained=None,
                saved=saved_state(name, path, S, status, info) if config["output"] else "none",
-               adjusted=len((info or {}).get("adjusted") or {}))
+               adjusted=len((info or {}).get("adjusted") or {}),
+               why=pipeline.what_changed(path, info, with_layout(S)) if status == "outdated" else [],
+               counted=pipeline.counted_by(info["settings"], "TRITC" in info.get("channels", ["TRITC"])) if info else None)
     marks = load_checks().get(name, {}) if config["output"] else {}
     row["checks"] = {k: check_ok(k, marks.get(k), path, info) for k in ("positions", "images")}
     row["checked_at"] = {k: marks.get(k + "_at") if row["checks"][k] else None for k in ("positions", "images")}
+    # the plots can use what was saved, also when there are changes since
+    row["plots"] = row["saved"] == "saved" or row["saved"] == "unsaved" and \
+        pipeline.folder_status(path, out_dir(name), with_layout(S))[0] == "done"
+    row["changed"] = unsaved_changes(name, info or {}) if row["saved"] == "unsaved" else []
     row["saved_at"] = (read_info(out_dir(name)) or {}).get("saved") if row["saved"] != "none" else None
     seen = marks.get("seen") or {}
     # captures opened on step 3; they belong to one processing run and clear when it's processed again
     row["seen"] = seen.get("files", []) if info and seen.get("token") == check_token("images", path, info) else []
+    row["stacks_missing"] = zstack.missing(zstack.find(path, left_out(path)), info) if status == "done" and path else []
+    row["edges"] = [(z.get("colonies") or {}).get("edge") for z in (info or {}).get("zstacks") or [] if not z.get("error")]
     if info:
         sp = os.path.join(review_dir(name), "summary.csv")
         if os.path.exists(sp):
             s = pd.read_csv(sp)
             u = s[s["use"]]
-            row.update(green=round(float(u["green_count"].mean()), 1), red=round(float(u["red_count"].mean()), 1),
-                       qc=int((s["qc_flags"].fillna("") != "").sum()), finished=info.get("finished"),
+            avg = lambda k: round(float(u[k].mean()), 2) if k in u and u[k].notna().any() else None
+            row.update(green=round(float(u["green_count"].mean()), 1), red=avg("red_count"), stained=avg("stained_density_pct"),
+                       qc=int(s["qc_flags"].notna().sum()), finished=info.get("finished"),
                        version=pipeline.work_token(info))
     return row
+
+
+def stack_source(path, entry):
+    """The scan file of a z-stack sum, or None if it isn't there or is another one now."""
+    if not path or entry.get("error"):
+        return None
+    src = os.path.join(path, os.path.basename(entry["source"][0]))
+    return src if os.path.isfile(src) and zstack.signature(src) == list(entry["source"]) else None
+
+
+def slice_picture(name, q):
+    """One slice of a z-stack, read from the scan: (jpeg, problem)."""
+    path = scan_folders().get(name)
+    e = next((z for z in (read_info(review_dir(name)) or {}).get("zstacks") or [] if z["file"] == q.get("file")), None) if path else None
+    src = e and stack_source(path, e)
+    if not src:
+        return None, "This z-stack isn't among the scans."
+    try:
+        i = int(q["z"])
+        ranges = {c: [int(v) for v in q[c].split(",")] for c in e["channels"] if c in zstack.DISPLAY}
+    except (KeyError, ValueError):
+        return None, "Each channel needs a range."
+    if not 0 <= i < e["slices"] or not all(len(r) == 2 and r[0] < r[1] for r in ranges.values()):
+        return None, "There is no such slice."
+    return zstack.slice_image(src, i, e["rotation_ccw_deg"], ranges, q.get("over") == "1"), None
 
 
 def folder_detail(name, path):
@@ -358,7 +885,14 @@ def folder_detail(name, path):
     d.update(captures=caps)
     rd = review_dir(name)
     sp = os.path.join(rd, "summary.csv")
+    d["zstacks"] = (read_info(rd) or {}).get("zstacks") or [] if d["status"] != "new" else []
+    for z in d["zstacks"]:          # can its slices be shown? Only from the file the sum was made of
+        src = stack_source(path, z)
+        m = src and survey.read(src)
+        z["colonies_file"] = os.path.isfile(os.path.join(rd, "colonies", z["file"] + ".json"))
+        z["depth_factor"] = zstack.depth_factor(m.get("na"), m.get("immersion")) if m else None
     d["rel"] = os.path.relpath(rd, config["output"]) if config["output"] else name
+    d["overviews"] = overviews.find(path, left_out(path)) if path and layout_kind() == "spots" else []
     if d["status"] != "new" and os.path.exists(sp):
         s = pd.read_csv(sp).replace({np.nan: None})
         d["summary"] = s.to_dict("records")
@@ -373,16 +907,16 @@ def preview(path, file, kind):
     """Oriented thumbnail made straight from the raw file (for folders not processed yet)."""
     ori = layout(path)[0]
     rot = ori[file]["rot"]
-    key = (path, file, kind, rot)
+    S = exp_settings()
+    key = (path, file, kind, rot, json.dumps(S["display"]))
     if key not in preview_cache:
         ch = core.load(os.path.join(path, file + ".nd2"))[0]
         ch = {k: core.rotate(v, rot) for k, v in ch.items()}
-        S = exp_settings()
         if kind == "td" and "TD" in ch:
             arr = core.td8(ch["TD"])
         else:
-            arr = core.composite(core.display8(ch["FITC"], "FITC", S["display"]),
-                                 core.display8(ch["TRITC"], "TRITC", S["display"]))
+            black = np.zeros(next(iter(ch.values())).shape, np.uint8)
+            arr = core.composite(*(core.display8(ch[c], c, S["display"]) if c in ch else black for c in ("FITC", "TRITC")))
         im = Image.fromarray(arr)
         im.thumbnail((pipeline.THUMB, pipeline.THUMB))
         b = io.BytesIO()
@@ -391,10 +925,53 @@ def preview(path, file, kind):
     return preview_cache[key]
 
 
+def map_picture(path, file, kind):
+    """The overview of a folder as a picture ('plain', or 'color' with the stains over it). Both are kept
+    beside the working copies, so the large scan is read only once."""
+    src = os.path.join(path, file + ".nd2")
+    if file not in survey.files(path) or survey.read(src)["kind"] != "large":
+        return None
+    st = os.stat(src)
+    colors = ("FITC", "TRITC") if has_red() else ("FITC",)
+    key = _hash([overviews.VERSION, os.path.basename(path.rstrip("/")), file, st.st_size, st.st_mtime_ns, colors])
+    home = os.path.join(config["output"] or "", WORK)
+    kept = lambda k: os.path.join(home, ".overviews", f"{key}_{k}.jpg")
+    with map_lock:
+        if key not in map_cache:
+            pics = {}
+            if config["output"]:
+                for k in ("plain", "color"):
+                    if os.path.isfile(kept(k)):
+                        pics[k] = open(kept(k), "rb").read()
+            if not pics:
+                pics = overviews.pictures(src, colors)
+                if config["output"] and os.path.isdir(home):      # nothing is put in a results folder that isn't used yet
+                    try:
+                        os.makedirs(os.path.dirname(kept("plain")), exist_ok=True)
+                        for k, b in pics.items():
+                            with open(kept(k) + ".part", "wb") as f:
+                                f.write(b)
+                        for k in pics:
+                            os.replace(kept(k) + ".part", kept(k))
+                    except OSError:
+                        pass        # only slower the next time
+            while len(map_cache) >= 40:
+                map_cache.pop(next(iter(map_cache)))
+            map_cache[key] = pics
+        return map_cache[key].get(kind)
+
+
 # ---------- processing job
 
+class ResultsProblem(Exception):
+    """Nothing can be written to the results folder."""
+
+    def __str__(self):
+        return str(self.args[0])
+
+
 def run_job():
-    S = exp_settings()
+    S = with_layout(exp_settings())
     ij = None
     while True:
         with lock:
@@ -405,6 +982,14 @@ def run_job():
             job.update(current=name, step=0, steps=0, message="starting")
         path = scan_folders().get(name)
         try:
+            if results_gone():
+                raise ResultsProblem(GONE)
+            try:
+                os.makedirs(os.path.join(config["output"], WORK), exist_ok=True)
+                if not os.access(os.path.join(config["output"], WORK), os.W_OK):
+                    raise PermissionError(errno.EACCES, "", config["output"])
+            except OSError as e:
+                raise ResultsProblem(plain(e))
             if path is None:
                 raise ValueError("folder not found in the input folder")
             if S["engine"] == "imagej" and ij is None:
@@ -416,17 +1001,51 @@ def run_job():
             def progress(d, t, m):
                 with lock:
                     job.update(step=d, steps=t, message=m)
+            with lock:
+                only = name in stacks_only
+                stacks_only.discard(name)
+                edges = colony_jobs.pop(name, None)
+            if edges:
+                with adjust_lock:
+                    w = ensure_work(name)
+                done = colonies.add_to_folder(path, w, edges, lambda n, d, t: progress(
+                    d, t, f"finding colonies in {n}, slice {d} of {t}"))
+                with adjust_lock:
+                    adj = load_adjustments()
+                    adj.setdefault(name, {}).update({colonies.KEY + f: {"edge": e} for f, e in done.items()})
+                    save_adjustments(adj)
+                with lock:
+                    job["done"].append(name)
+                    job["errors"].pop(name, None)
+                continue
+            if only:
+                with adjust_lock:
+                    w = ensure_work(name)
+                zstack.add_to_folder(path, w, load_adjustments().get(name, {}), lambda i, n, d, t: progress(
+                    d, t, f"adding up {n}, slice {d} of {t}"), left_out(path))
+                with lock:
+                    job["done"].append(name)
+                    job["errors"].pop(name, None)
+                continue
             # a fresh working copy: its TIFFs may be hard-linked into the saved folder, so they are
             # never rewritten in place
+            before, was = what_was_checked(review_dir(name)), (read_info(review_dir(name)) or {}).get("finished")
             shutil.rmtree(work_dir(name), ignore_errors=True)
             pipeline.process_folder(path, work_dir(name), S, progress, ij, load_adjustments().get(name, {}))
+            keep_checks(name, before, was, (read_info(work_dir(name)) or {}).get("finished"))
             with lock:
                 job["done"].append(name)
                 job["errors"].pop(name, None)
         except Exception as e:
             traceback.print_exc()
-            with lock:
-                job["errors"][name] = f"{type(e).__name__}: {e}"
+            with lock:      # what is wrong with the results folder or the drive would stop every folder: say it once
+                if isinstance(e, ResultsProblem) or isinstance(e, OSError) and (
+                        e.errno in (errno.ENOSPC, errno.EROFS) or not os.path.isdir(config["input"]) or results_gone()):
+                    job.update(problem=plain(e), queue=[])
+                    stacks_only.clear()
+                    colony_jobs.clear()
+                else:
+                    job["errors"][name] = plain(e)
 
 
 def engine(S):
@@ -456,12 +1075,75 @@ def ensure_work(name):
 
 # ---------- folder picking
 
-def pick_folder(prompt):
+# The system's folder window takes most of a second to create, so one is made in advance (when the
+# page is about to need it) and waits on its input for the question to ask.
+PICKER = """ObjC.import('Cocoa');
+const app = $.NSApplication.sharedApplication; app.setActivationPolicy(1);
+const p = $.NSOpenPanel.openPanel; p.canChooseDirectories = true; p.canChooseFiles = false; p.canCreateDirectories = true;
+const d = $.NSFileHandle.fileHandleWithStandardInput.availableData;
+if (d.length > 0) {
+  const q = JSON.parse($.NSString.alloc.initWithDataEncoding(d, $.NSUTF8StringEncoding).js);
+  p.message = q.prompt; p.prompt = 'Choose';
+  if (q.start) p.directoryURL = $.NSURL.fileURLWithPath(q.start);
+  app.activateIgnoringOtherApps(true);
+  p.runModal == 1 ? p.URL.path.js : '';
+} else '';"""
+picker = None
+picker_lock = threading.Lock()
+
+
+def warm_picker():
+    global picker
+    with picker_lock:
+        if platform.system() == "Darwin" and (picker is None or picker.poll() is not None):
+            picker = subprocess.Popen(["osascript", "-l", "JavaScript", "-e", PICKER], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                      stderr=subprocess.DEVNULL, text=True)
+
+
+def pick_folder(prompt, start=""):
+    """The chosen folder, "" if cancelled, None where there is no system folder window."""
+    global picker
     if platform.system() != "Darwin":
         return None
-    r = subprocess.run(["osascript", "-e", f'POSIX path of (choose folder with prompt "{prompt}")'],
-                       capture_output=True, text=True)
-    return r.stdout.strip().rstrip("/") or None if r.returncode == 0 else ""
+    warm_picker()
+    with picker_lock:
+        p, picker = picker, None
+    path, _ = p.communicate(json.dumps({"prompt": prompt, "start": start if os.path.isdir(start) else ""}))
+    return path.strip().rstrip("/")
+
+
+def _there(r):
+    """Where a remembered experiment is now: ready, results (the scans aren't here), or why it can't be opened."""
+    inp, out = r["input"], r["output"]
+    drive = lambda p: (m := re.match(r"(/Volumes/[^/]+|/media/[^/]+/[^/]+|[A-Za-z]:|//[^/]+/[^/]+)", p.replace("\\", "/"))) and m[1]
+    scans_, res = bool(inp) and os.path.isdir(inp), bool(out) and os.path.isdir(out)
+    if scans_ and out and r.get("made") and not res:
+        return dict(state="gone", note="results folder not found")
+    if scans_ or res:
+        saved = len(core.matching(out, "*", "run_info.json")) if res else 0
+        return dict(state="ready" if scans_ else "results", note="" if scans_ or not inp else "scans not connected", saved=saved)
+    d = drive(inp or out)
+    return dict(state="away", note=f"drive {d.split('/')[-1]} not connected" if d and not os.path.isdir(d + "/") else "folders not found")
+
+
+def recent_experiments(limit=0):
+    """The other experiments used here, newest first, and where they are now. The folders are looked up
+    per drive at the same time, for 2 seconds at most: a network drive that is away can take minutes."""
+    others = [r for r in config["recent"] if not r.get("removed") and (r["input"], r["output"]) != (config["input"], config["output"])]
+    out, by = [dict(r, state="away", note="no answer from its drive") for r in others[:limit or None]], {}
+    for r in out:
+        by.setdefault("/".join((r["input"] or r["output"]).split("/")[:3]), []).append(r)
+
+    def look(rs):
+        for r in rs:
+            r.update(_there(r))
+    threads = [threading.Thread(target=look, args=(rs,), daemon=True) for rs in by.values()]
+    for t in threads:
+        t.start()
+    end = time.monotonic() + 2
+    for t in threads:
+        t.join(max(0, end - time.monotonic()))
+    return dict(total=len(others), list=[dict(r, connected=r["state"] != "away") for r in out])
 
 
 def list_dirs(path):
@@ -473,6 +1155,8 @@ def list_dirs(path):
     except OSError:
         subs = []
     roots = ["/Volumes/" + v for v in sorted(os.listdir("/Volumes"))] if os.path.isdir("/Volumes") else []
+    if hasattr(os, "listdrives"):       # Windows
+        roots = os.listdrives()
     return dict(path=path, parent=os.path.dirname(path), dirs=subs, roots=[os.path.expanduser("~")] + roots,
                 nd2=len(core.find_captures(path)))
 
@@ -513,10 +1197,20 @@ class Handler(BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length") or 0)
         return json.loads(self.rfile.read(n) or b"{}")
 
+    def elsewhere(self):
+        """True (and answered) if the page asking still shows another experiment than the one open now."""
+        mine = self.headers.get("X-Experiment")
+        if not mine or mine == experiment():
+            return False
+        self.send(409, {"error": "Another experiment was opened in another window.", "moved": True})
+        return True
+
     def do_GET(self):
         u = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         p = unquote(u.path)
+        if self.elsewhere():
+            return
         try:
             if p == "/" or p.startswith("/web/"):
                 f = os.path.join(WEB, "index.html" if p == "/" else p[5:])
@@ -528,15 +1222,41 @@ class Handler(BaseHTTPRequestHandler):
             if p == "/api/state":
                 with lock:
                     j = dict(job)
-                return self.send(200, dict(config=config, settings=exp_settings(), defaults=pipeline.DEFAULTS,
-                                           results_only=results_only(),
-                                           output_missing=bool(config["output"]) and not os.path.isdir(config["output"]),
+                return self.send(200, dict(config=config, settings=shown_settings(), defaults=pipeline.DEFAULTS,
+                                           results_only=results_only(), layout=layout_kind(), red=has_red(), colony_edge=colonies.EDGE,
+                                           output_missing=results_gone(), experiment=experiment(),
                                            input_missing=bool(config["input"]) and not os.path.isdir(config["input"]),
                                            figure=load_figure() if config["output"] else {},
-                                           results_home=os.path.join(os.path.expanduser("~"), "Documents", "THB Confocal Process results"),
+                                           results_home=RESULTS_HOME,
                                            java=java_available(), job=j, platform=platform.system()))
+            if p == "/api/recent":
+                return self.send(200, recent_experiments(0 if q.get("all") else 4))
+            if p == "/api/here":        # asked every few seconds by an open page: is everything still as it shows?
+                return self.send(200, dict(experiment=experiment(), running=job["running"], results=os.path.isdir(config["output"]),
+                                           scans=os.path.isdir(config["input"]), gone=results_gone()))
+            if p == "/api/overview":
+                return self.send(200, {"overview": overview()})
+            if p == "/api/range":
+                try:
+                    return self.send(200, brightness_range(q))
+                except ValueError as e:
+                    return self.fail(400, str(e))
+            if p == "/api/range/progress":
+                return self.send(200, reading)
+            if p == "/api/range/image":
+                if (q.get("folder"), q.get("file")) not in green_files():
+                    return self.fail(404, "not found")
+                return self.send(200, range_example(q), "image/png", cache=True)
             if p == "/api/folders":
+                if results_gone():
+                    return self.send(200, [])
                 rows = [folder_row(n, path) for n, path in scan_folders().items()]
+                now = dict(saved=sum(r["saved"] != "none" for r in rows), total=len(rows))
+                with lock:
+                    e = known(config["input"], config["output"])
+                    if rows and e and any(e.get(k) != v for k, v in now.items()):
+                        e.update(now)
+                        save_config()
                 return self.send(200, rows)
             if p.startswith("/api/folder/"):
                 name = p[len("/api/folder/"):]
@@ -549,6 +1269,13 @@ class Handler(BaseHTTPRequestHandler):
                 if not path:
                     return self.fail(404, "no such folder")
                 return self.send(200, preview(path, q["file"], q.get("kind", "td")), "image/jpeg", cache=True)
+            if p == "/api/slice":
+                pic, problem = slice_picture(q.get("folder", ""), q)
+                return self.send(200, pic, "image/jpeg", cache=True) if pic else self.fail(404, problem)
+            if p == "/api/map":
+                path = scan_folders().get(q.get("folder", ""))
+                pic = path and map_picture(path, q.get("file", ""), q.get("kind", "plain"))
+                return self.send(200, pic, "image/jpeg", cache=True) if pic else self.fail(404, "no such overview")
             if p == "/api/plot":
                 if not config["output"]:
                     return self.fail(400, "Choose a results folder first.")
@@ -556,13 +1283,13 @@ class Handler(BaseHTTPRequestHandler):
                 opts = json.loads(q.get("p", "{}"))
                 S = exp_settings()
                 saved = [n for n, path in scan_folders().items()
-                         if pipeline.folder_status(path, out_dir(n), S)[0] == "done"]
+                         if pipeline.folder_status(path, out_dir(n), with_layout(S))[0] == "done"]
                 try:
                     svg, table, info = plots.render(config["output"], opts, saved, load_figure())
                 except ValueError as e:
                     return self.fail(400, str(e))
                 missing = [n for n in scan_folders() if n not in info["folders"] and n not in info["hidden"]]
-                saved = plots.saved_state(plots.saved_list(config["output"]), opts, load_figure(), info["data"])
+                saved = plots.saved_state(config["output"], opts, load_figure(), table, info["drawing"])
                 return self.send(200, dict(svg=svg, table=table.replace({np.nan: None}).to_dict("records"),
                                            stem=plots.file_stem(opts), missing=missing, saved_as=saved, **info))
             if p == "/api/methods":
@@ -571,7 +1298,7 @@ class Handler(BaseHTTPRequestHandler):
                 from cellpipe import methods
                 S = exp_settings()
                 names = [n for n, path in scan_folders().items()
-                         if pipeline.folder_status(path, out_dir(n), S)[0] == "done"]
+                         if pipeline.folder_status(path, out_dir(n), with_layout(S))[0] == "done"]
                 try:
                     return self.send(200, methods.write(config["output"], names))
                 except ValueError as e:
@@ -590,6 +1317,14 @@ class Handler(BaseHTTPRequestHandler):
                 if not base or not inside(f, base) or not os.path.isfile(f):
                     return self.fail(404, "not found")
                 return self.send(200, open(f, "rb").read(), mimetypes.guess_type(f)[0] or "application/octet-stream")
+            if p == "/api/counted":
+                name, file = q.get("folder", ""), q.get("file", "")
+                try:
+                    if name not in scan_folders():
+                        raise KeyError(name)
+                    return self.send(200, counted_image(name, file), "image/png", cache=True)
+                except (KeyError, OSError, ValueError):
+                    return self.fail(404, "not found")
             if p == "/api/raw":
                 # the turned 12-bit green and red channels of one capture, for previewing display ranges
                 name, file = q.get("folder", ""), q.get("file", "")
@@ -597,8 +1332,16 @@ class Handler(BaseHTTPRequestHandler):
                 if not f or not inside(f, review_dir(name)) or not os.path.isfile(f):
                     return self.fail(404, "not found")
                 import tifffile
-                a = tifffile.imread(f)
-                body = np.ascontiguousarray(a[:2].astype("<u2")).tobytes()
+                entry = next((z for z in (read_info(review_dir(name)) or {}).get("zstacks") or [] if z["file"] == file), None)
+                if entry:   # a z-stack sum: 32-bit, the channels it has, and brightfield already scaled to 0-255
+                    sums = zstack.load_sums(review_dir(name), entry)
+                    if "TD" in sums:
+                        sums["TD"] = zstack.brightfield(sums["TD"])
+                    a = np.stack(list(sums.values())).astype("<f4")
+                else:
+                    a = tifffile.imread(f)          # green, red if there is one, brightfield
+                    a = a[:2 if os.path.isfile(os.path.join(review_dir(name), "images", file + "_C2.png")) else 1].astype("<u2")
+                body = np.ascontiguousarray(a).tobytes()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/octet-stream")
                 self.send_header("X-Shape", f"{a.shape[1]},{a.shape[2]}")
@@ -614,12 +1357,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.fail(404, "not found")
         except Exception as e:
             traceback.print_exc()
-            return self.fail(500, f"{type(e).__name__}: {e}")
+            return self.fail(500, plain(e))
 
     def do_POST(self):
         p = urlparse(self.path).path
         try:
             b = self.body()
+            if self.elsewhere():
+                return
+            if results_gone() and p not in ("/api/config", "/api/update", "/api/recent", "/api/cancel", "/api/pick"):
+                return self.fail(409, GONE)
             if p == "/api/update":
                 # JSON only: a page from another site can't send that to this app
                 if "application/json" not in (self.headers.get("Content-Type") or ""):
@@ -640,52 +1387,130 @@ class Handler(BaseHTTPRequestHandler):
                 threading.Timer(0.4, self.server.shutdown).start()   # start.py installs it and starts again
                 return self.send(200, {"to": v})
             if p == "/api/config":
-                inp = os.path.expanduser(b.get("input", config["input"]) or "").rstrip("/")
-                out = os.path.expanduser(b.get("output", config["output"]) or "").rstrip("/")
+                inp = tidy(b.get("input", config["input"]))
+                how = ""
+                if b.get("output", "") is None:     # where it was last time, else a new one that is free
+                    last = next((r["output"] for r in config["recent"] if r["input"] == inp and r["output"] and not r.get("removed")
+                                 and (os.path.isdir(r["output"]) or not r.get("made"))), "")
+                    out, how = last or free_results(inp), "last" if last else "new"
+                else:
+                    out = tidy(b.get("output", config["output"]))
                 if inp and not os.path.isdir(inp):
                     return self.fail(400, f"Input folder not found: {inp}")
                 if inp and out and inside(out, inp):
                     return self.fail(400, "The output folder can't be inside the input folder. Choose a separate folder.")
                 if inp and out and inside(inp, out):
                     return self.fail(400, "The input folder can't be inside the output folder.")
+                if out and out != config["output"] and scans_in(out):
+                    return self.fail(400, "There are scans in this folder, so it can't be used for results: saving could replace them. "
+                                          f"Choose another folder. ({os.path.relpath(scans_in(out), out)})")
                 owner = results_owner(out) if inp and out and os.path.isdir(out) else None
                 if owner and not same_folder(owner, inp) and not b.get("force"):
                     return self.send(409, {"error": f"This results folder has results from another scan folder: {owner}",
-                                           "owner": owner})
+                                           "owner": owner, "free": free_results(inp)})
+                if b.get("fresh"):      # the results folder is gone, and the person wants to start again there
+                    try:
+                        os.makedirs(out, exist_ok=True)
+                    except OSError as e:
+                        return self.fail(400, plain(e))
                 with lock:
                     if job["running"]:
                         return self.fail(409, "Wait for processing to finish before changing folders.")
+                    if (inp, out) != (config["input"], config["output"]):
+                        remember()
+                        job.update(done=[], errors={}, problem="")      # those were about the other experiment
                     config.update(input=inp, output=out)
-                    if inp:
-                        config["recent"] = ([dict(input=inp, output=out)] +
-                                            [r for r in config["recent"] if r["input"] != inp])[:6]
+                    remember(opened=time.strftime("%Y-%m-%dT%H:%M:%S"), removed=False)
                     save_config()
                     if inp and out and os.path.isdir(out):
                         claim_results()
-                return self.send(200, config)
+                return self.send(200, dict(config, how=how, experiment=experiment()))
+            if p == "/api/recent":      # take one off the list of past scans, or put it back. No files change
+                with lock:
+                    r = known(b.get("input"), b.get("output"))
+                    if r:
+                        r["removed"] = bool(b.get("removed"))
+                        save_config()
+                return self.send(200, recent_experiments())
             if p == "/api/settings":
                 if not config["output"]:
                     return self.fail(400, "Choose an output folder first.")
-                s = pipeline.settings_with_defaults(b)
+                now = exp_settings()    # what was chosen on step 1 isn't on the settings page: keep it
+                s = pipeline.settings_with_defaults({**now, **b, **{k: now[k] for k in pipeline.SETUP}})
                 if s["engine"] == "imagej" and not java_available():
                     return self.fail(400, "Fiji needs Java 21 for Apple Silicon (brew install openjdk@21).")
                 s["min_size"] = max(0, int(s["min_size"]))
+                check_shares(s["count_from"])
+                if s["threshold"] not in ("auto", "image", "fixed"):
+                    return self.fail(400, "threshold must be auto, image or fixed")
+                if s["display"]["FITC"] != now["display"]["FITC"]:      # changed here, not on step 1
+                    s["range_set"] = s["display"]["FITC"] != pipeline.DEFAULTS["display"]["FITC"]
                 for c, (lo, hi) in s["display"].items():
                     if not 0 <= lo < hi:
                         return self.fail(400, f"{c} display range must be low < high")
                 save_exp_settings(s)
                 return self.send(200, exp_settings())
+            if p == "/api/setup":
+                if not config["output"]:
+                    return self.fail(400, "Choose a results folder first. These choices are kept with the results.")
+                if results_only():
+                    return self.fail(400, "Results only: this needs the scans.")
+                with lock:
+                    if job["running"] and set(b) - {"fine"}:
+                        return self.fail(409, "Wait until processing has finished.")
+                    try:
+                        change_setup(b)
+                    except (ValueError, AttributeError) as e:
+                        return self.fail(400, str(e))
+                return self.send(200, dict(overview=overview(), settings=exp_settings(), layout=layout_kind()))
             if p == "/api/process":
                 if not config["output"]:
                     return self.fail(400, "Choose an output folder first.")
                 if results_only():
                     return self.fail(400, "The scans aren't here, so nothing can be processed. Connect them, or choose them on step 1.")
                 names = [n for n in b.get("folders", []) if n in scan_folders()]
+                only = bool(b.get("stacks_only"))
+                edges = None
+                if "colonies" in b:     # {edge, file (else every stack of the folders)}
+                    try:
+                        edge = float((b["colonies"] or {}).get("edge") or colonies.EDGE)
+                    except (AttributeError, TypeError, ValueError):
+                        edge = 0
+                    if not colonies.EDGES[0] <= edge <= colonies.EDGES[1]:
+                        return self.fail(400, f"The edge has to be from {colonies.EDGES[0]:.0%} to {colonies.EDGES[1]:.0%}.")
+                    S = exp_settings()
+                    names = [n for n in names if pipeline.folder_status(scan_folders()[n], review_dir(n), with_layout(S))[0] == "done"]
+                    edges = {n: {z["file"]: round(edge, 2) for z in (read_info(review_dir(n)) or {}).get("zstacks") or []
+                                 if not z.get("error") and b["colonies"].get("file") in (None, z["file"])} for n in names}
+                    names = [n for n in names if edges[n]]
+                    if not names:
+                        return self.fail(400, "There is no processed z-stack to look in.")
+                if not has_red() and not exp_settings()["range_set"]:
+                    return self.fail(400, "Choose the brightness range on step 1 first. It is used for every image.")
+                if only:    # for folders processed already; the others get their z-stacks when processed
+                    S = exp_settings()
+                    names = [n for n in names if pipeline.folder_status(scan_folders()[n], review_dir(n), with_layout(S))[0] == "done"]
                 claim_results()
                 with lock:
-                    job["queue"] += [n for n in names if n not in job["queue"] and n != job["current"]]
-                    if not job["running"] and job["queue"]:
-                        job.update(running=True, done=[], started=time.time())
+                    free = [n for n in names if n not in job["queue"] and n != job["current"]]
+                    if edges is not None:
+                        colony_jobs.update({n: edges[n] for n in free})
+                    elif only:
+                        stacks_only.update(n for n in names if n not in job["queue"] and n != job["current"])
+                    else:
+                        stacks_only.difference_update(names)
+                        for n in names:     # found again while processing, if they were before
+                            if n in job["queue"]:
+                                colony_jobs.pop(n, None)
+                    new = free
+                    job["queue"] += new
+                    for n in new:
+                        job["errors"].pop(n, None)
+                    if job["running"]:
+                        job["total"] += len(new)
+                    elif job["queue"]:
+                        job.update(running=True, done=[], started=time.time(), total=0, problem="")
+                        job["total"] = len(new)
                         threading.Thread(target=run_job, daemon=True).start()
                 return self.send(200, job)
             if p == "/api/seen":
@@ -693,7 +1518,7 @@ class Handler(BaseHTTPRequestHandler):
                 path = scan_folders().get(name)
                 if not config["output"] or not path or not isinstance(file, str):
                     return self.fail(400, "bad capture")
-                info = pipeline.folder_status(path, review_dir(name), exp_settings())[1]
+                info = pipeline.folder_status(path, review_dir(name), with_layout(exp_settings()))[1]
                 if not info:
                     return self.fail(400, "Process this folder first.")
                 tok = check_token("images", path, info)
@@ -705,15 +1530,14 @@ class Handler(BaseHTTPRequestHandler):
                         files.append(file)
                     c[name]["seen"] = {"token": tok, "files": files}
                     os.makedirs(config["output"], exist_ok=True)
-                    with open(os.path.join(config["output"], CHECKS), "w") as fh:
-                        json.dump(c, fh, indent=2)
+                    write_json(os.path.join(config["output"], CHECKS), c)
                 return self.send(200, {"seen": files})
             if p == "/api/check":
                 name, step = b.get("folder"), b.get("step")
                 path = scan_folders().get(name)
                 if not config["output"] or not path or step not in ("positions", "images"):
                     return self.fail(400, "bad check")
-                info = pipeline.folder_status(path, review_dir(name), exp_settings())[1]
+                info = pipeline.folder_status(path, review_dir(name), with_layout(exp_settings()))[1]
                 if step != "positions" and not info:
                     return self.fail(400, "Process this folder first.")
                 with lock:
@@ -722,8 +1546,7 @@ class Handler(BaseHTTPRequestHandler):
                     c.setdefault(name, {})[step] = check_token(step, path, info) if on else None
                     c[name][step + "_at"] = time.strftime("%Y-%m-%dT%H:%M:%S") if on else None
                     os.makedirs(config["output"], exist_ok=True)
-                    with open(os.path.join(config["output"], CHECKS), "w") as fh:
-                        json.dump(c, fh, indent=2)
+                    write_json(os.path.join(config["output"], CHECKS), c)
                 return self.send(200, folder_row(name, path))
             if p == "/api/adjust":
                 name, file, ranges = b.get("folder"), b.get("file"), b.get("ranges")
@@ -736,12 +1559,12 @@ class Handler(BaseHTTPRequestHandler):
                 S = exp_settings()
                 if ranges is not None:
                     try:
-                        ranges = {c: [int(ranges[c][0]), int(ranges[c][1])] for c in ("FITC", "TRITC")}
+                        ranges = {c: [int(ranges[c][0]), int(ranges[c][1])] for c in (("FITC", "TRITC") if has_red() else ("FITC",))}
                     except (KeyError, TypeError, ValueError, IndexError):
                         return self.fail(400, "ranges must be {FITC: [lo, hi], TRITC: [lo, hi]}")
                     if not all(-65535 <= lo < hi <= 131071 for lo, hi in ranges.values()):
                         return self.fail(400, "Each range needs low < high.")
-                    if ranges == {c: list(S["display"][c]) for c in ("FITC", "TRITC")}:
+                    if ranges == {c: list(S["display"][c]) for c in ranges}:
                         ranges = None   # same as the experiment's: not an adjustment
                 with adjust_lock:
                     try:
@@ -760,11 +1583,41 @@ class Handler(BaseHTTPRequestHandler):
                         adj.pop(name, None)
                     save_adjustments(adj)
                 return self.send(200, folder_detail(name, path))
+            if p == "/api/zstack":
+                # brightness and contrast of one z-stack sum; ranges null = standard
+                name, file, ranges = b.get("folder"), b.get("file"), b.get("ranges")
+                path = scan_folders().get(name)
+                if not config["output"] or not path:
+                    return self.fail(400, "bad folder")
+                with lock:
+                    if job["current"] == name or name in job["queue"]:
+                        return self.fail(409, "This folder is being processed. Wait for it to finish.")
+                if ranges is not None:
+                    try:
+                        ranges = {c: [int(ranges[c][0]), int(ranges[c][1])] for c in zstack.DISPLAY if c in ranges}
+                    except (KeyError, TypeError, ValueError, IndexError):
+                        return self.fail(400, "ranges must be {FITC: [lo, hi], TRITC: [lo, hi]}")
+                    if not ranges or not all(lo < hi for lo, hi in ranges.values()):
+                        return self.fail(400, "Each range needs low < high.")
+                with adjust_lock:
+                    try:
+                        e = zstack.adjust(ensure_work(name), file, ranges)
+                    except ValueError as err:
+                        return self.fail(400, str(err))
+                    adj = load_adjustments()
+                    if e["adjusted"]:
+                        adj.setdefault(name, {})[file] = e["display"]
+                    else:
+                        adj.get(name, {}).pop(file, None)
+                        if not adj.get(name):
+                            adj.pop(name, None)
+                    save_adjustments(adj)
+                return self.send(200, folder_detail(name, path))
             if p == "/api/save":
                 if not config["output"]:
                     return self.fail(400, "Choose a results folder first.")
                 S = exp_settings()
-                saved, skipped = [], []
+                saved, skipped, failed = [], [], {}
                 with adjust_lock:
                     for name in b.get("folders", []):
                         path = scan_folders().get(name)
@@ -772,16 +1625,20 @@ class Handler(BaseHTTPRequestHandler):
                             continue
                         with lock:
                             busy = job["current"] == name or name in job["queue"]
-                        status, info = pipeline.folder_status(path, work_dir(name), S)
+                        status, info = pipeline.folder_status(path, work_dir(name), with_layout(S))
                         if busy or status != "done":
                             skipped.append(name)
                             continue
-                        pipeline.save_folder(work_dir(name), out_dir(name), pipeline.work_token(info))
+                        try:
+                            pipeline.save_folder(work_dir(name), out_dir(name), pipeline.work_token(info))
+                        except (OSError, ValueError) as e:      # the others are saved all the same
+                            failed[name] = plain(e)
+                            continue
                         saved.append(name)
                     if saved:
                         pipeline.write_experiment_summary(config["output"])
                 rows = [folder_row(n, path) for n, path in scan_folders().items()]
-                return self.send(200, dict(saved=saved, skipped=skipped, folders=rows))
+                return self.send(200, dict(saved=saved, skipped=skipped, failed=failed, folders=rows))
             if p == "/api/plot/save":
                 if not config["output"]:
                     return self.fail(400, "Choose a results folder first.")
@@ -789,7 +1646,7 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     S = exp_settings()
                     saved = [n for n, path in scan_folders().items()
-                             if pipeline.folder_status(path, out_dir(n), S)[0] == "done"]
+                             if pipeline.folder_status(path, out_dir(n), with_layout(S))[0] == "done"]
                     opts = b.get("opts", b)
                     files = plots.save(config["output"], opts, saved, load_figure(), name=b.get("name"),
                                        formats=["." + f for f in b.get("formats", ["png"])], panels=bool(b.get("panels")))
@@ -811,15 +1668,20 @@ class Handler(BaseHTTPRequestHandler):
                 f = clean_figure(b if isinstance(b, dict) else {})
                 with lock:
                     os.makedirs(config["output"], exist_ok=True)
-                    with open(os.path.join(config["output"], FIGURE), "w") as fh:
-                        json.dump(f, fh, indent=2)
+                    write_json(os.path.join(config["output"], FIGURE), f)
                 return self.send(200, f)
             if p == "/api/cancel":
                 with lock:
+                    job["total"] -= len(job["queue"])
                     job["queue"] = []
+                    stacks_only.clear()
+                    colony_jobs.clear()
                 return self.send(200, job)
             if p == "/api/pick":
-                return self.send(200, {"path": pick_folder(b.get("prompt", "Choose a folder"))})
+                if b.get("warm"):
+                    warm_picker()
+                    return self.send(200, {})
+                return self.send(200, {"path": pick_folder(b.get("prompt", "Choose a folder"), b.get("start") or "")})
             if p == "/api/reveal":
                 f = os.path.join(config["output"], b.get("path", ""))
                 if not config["output"] or not inside(f, config["output"]) or not os.path.exists(f):
@@ -834,7 +1696,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.fail(404, "not found")
         except Exception as e:
             traceback.print_exc()
-            return self.fail(500, f"{type(e).__name__}: {e}")
+            return self.fail(500, plain(e))
 
 
 def main():

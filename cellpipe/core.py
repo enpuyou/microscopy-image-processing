@@ -16,17 +16,24 @@ DISPLAY = {"FITC": (500, 3600), "TRITC": (1000, 3100)}
 CHANNELS = {"C1": "FITC", "C2": "TRITC"}
 
 
-def find_captures(folder):
-    """Captured*.nd2 files (same filter as old script 1: name contains 'captur')."""
-    return sorted((p for p in glob.glob(os.path.join(folder, "*.nd2"))
-                   if "captur" in os.path.basename(p).lower()), key=natural_key)
+def matching(folder, *pattern):
+    """glob in a folder whose own name may have [ ] or * in it."""
+    return glob.glob(os.path.join(glob.escape(folder), *pattern))
+
+
+def find_captures(folder, ignore=()):
+    """The single images in a folder, recognised by their contents, so a misnamed one isn't missed.
+    Z-stacks and stitched images aren't captures. ignore: names the user left out."""
+    from . import survey
+    return sorted((p for p in matching(folder, "*.nd2")
+                   if os.path.splitext(os.path.basename(p))[0] not in ignore and survey.is_capture(p)), key=natural_key)
 
 
 def natural_key(path):
     """'Captured 2' before 'Captured 10'; plain 'Captured' first."""
     import re
     name = os.path.splitext(os.path.basename(path))[0]
-    return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", name)]
+    return [int(t) if i % 2 else t.lower() for i, t in enumerate(re.split(r"(\d+)", name))]
 
 
 def _when(f):
@@ -104,26 +111,8 @@ def orientations(positions, times=None):
        - scan distances to the cut center are similar (within RADIUS_SPREAD of the median)
     Returns ({name: info}, [folder warnings]).
     """
-    times = times or {}
     names = list(positions)
-    P = np.array([positions[n] for n in names], dtype=float)
-    out = {n: dict(cut=-1, dx=np.nan, dy=np.nan, angle=np.nan, exact=np.nan, rot=0,
-                   use=True, retake_of="", flags=[]) for n in names}
-    warnings = []
-
-    # 1. retakes
-    keep = []
-    for grp in _retake_groups(names, P):
-        if len(grp) > 1:
-            newest = max(grp, key=lambda n: (times.get(n) or datetime.min, n))
-            for n in grp:
-                if n != newest:
-                    out[n].update(use=False, retake_of=newest)
-                    out[n]["flags"].append(f"retake of {newest} (older, not used)")
-            warnings.append(f"retakes at one spot: {', '.join(sorted(grp))} -> using {newest}")
-            keep.append(newest)
-        else:
-            keep.append(grp[0])
+    out, keep, warnings = _retakes(positions, times)
 
     # 2. cuts
     K = np.array([positions[n] for n in keep], dtype=float)
@@ -181,6 +170,38 @@ def orientations(positions, times=None):
                 out[n]["flags"].append(f"cut {cut} {p}")
     for n in names:
         out[n]["flags"] = "; ".join(out[n]["flags"])
+    return out, warnings
+
+
+def _retakes(positions, times):
+    """({name: info}, names to use, warnings): the newest capture of each spot is used."""
+    times = times or {}
+    names = list(positions)
+    P = np.array([positions[n] for n in names], dtype=float)
+    out = {n: dict(cut=-1, dx=np.nan, dy=np.nan, angle=np.nan, exact=np.nan, rot=0,
+                   use=True, retake_of="", flags=[]) for n in names}
+    warnings, keep = [], []
+    for grp in _retake_groups(names, P):
+        if len(grp) > 1:
+            newest = max(grp, key=lambda n: (times.get(n) or datetime.min, n))
+            for n in grp:
+                if n != newest:
+                    out[n].update(use=False, retake_of=newest)
+                    out[n]["flags"].append(f"retake of {newest} (older, not used)")
+            warnings.append(f"retakes at one spot: {', '.join(sorted(grp))} -> using {newest}")
+            keep.append(newest)
+        else:
+            keep.append(grp[0])
+    return out, keep, warnings
+
+
+def spots(positions, times=None):
+    """The same as orientations() for separate places, such as a flat sample scanned here and there:
+    nothing is turned and there are no cuts, but retakes are still recognised."""
+    out, keep, warnings = _retakes(positions, times)
+    cx, cy = np.mean([positions[n] for n in keep], axis=0)
+    for n, (x, y) in positions.items():
+        out[n].update(cut=0, dx=x - cx, dy=y - cy, angle=0.0, exact=0.0, flags="; ".join(out[n]["flags"]))
     return out, warnings
 
 

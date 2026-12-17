@@ -27,3 +27,9 @@ def test_threshold_finds_bright_spots():
     mask, level = particles_py.threshold_mask(img)
     assert mask[40:60, 40:60].all() and mask.sum() == 400
     assert 19 < level <= 200
+
+
+def test_image_without_signal_has_no_particles():
+    """ImageJ's threshold would select every pixel of a black image."""
+    df, level = particles_py.run(np.zeros((50, 50), np.uint8), "x", min_size=1)
+    assert len(df) == 0 and np.isnan(level)

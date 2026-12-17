@@ -4,6 +4,8 @@ import json
 import os
 import re
 import shutil
+import urllib.parse
+import urllib.request
 
 import pandas as pd
 import pytest
@@ -150,6 +152,47 @@ def test_save_plot_in_chosen_formats(app):
     assert [p["name"] for p in app.get("/api/plots/saved")] == ["Fig 1"]
 
 
+@pytest.mark.parametrize("noted", [True, False], ids=["drawing", "numbers"])     # False: saved by an earlier version
+def test_a_saved_plot_counts_as_changed_only_if_it_looks_different(app, noted):
+    opts, state = dict(kind="compare"), lambda: app.plot(kind="compare")["saved_as"]["state"]
+    app.post("/api/plot/save", opts=opts, name="Fig 1", formats=["png"], panels=False)
+    note = os.path.join(app.out, "plots", ".cellpipe", "Fig 1.json")
+    e = json.load(open(note))
+    if not noted:
+        e.pop("drawing")
+        json.dump(e, open(note, "w"))
+    app.post("/api/process", folders=["A3_P1"])                  # the same counts again
+    app.wait()
+    app.post("/api/save", folders=["A3_P1"])
+    assert state() == "saved"
+    if noted:
+        app.post("/api/figure", titles={"another plot": "Title"})       # a setting of another plot
+        assert state() == "saved"
+        app.post("/api/figure", colors={"A": {"live": "#123abc"}})      # the same numbers in another color
+        assert state() == "changed"
+        app.post("/api/figure")
+    app.post("/api/adjust", folder="A3_P1", file="Captured", ranges={"FITC": [900, 3000], "TRITC": [1000, 3100]})
+    app.post("/api/save", folders=["A3_P1"])
+    assert state() == "changed"
+
+
+def test_the_counted_view_shows_what_the_summary_counts(app):
+    import io
+
+    import numpy as np
+    from PIL import Image
+
+    def pixels(file):
+        with urllib.request.urlopen(f"http://127.0.0.1:{app.port}/api/counted?" + urllib.parse.urlencode(dict(folder="A3_P1", file=file))) as r:
+            a = np.array(Image.open(io.BytesIO(r.read())))
+        return int((a == 255).all(2).sum()), int(((a[..., 0] == 255) & (a[..., 1] == 0)).sum())
+    app.post("/api/adjust", folder="A3_P1", file="Captured", ranges={"FITC": [900, 3000], "TRITC": [1000, 3100]})
+    for r in app.get("/api/folder/A3_P1")["summary"]:
+        assert pixels(r["file"]) == (r["live_px"], r["dead_px"]), r["file"]
+    assert app.call("/api/counted?folder=A3_P1&file=x")[0] == 404
+    assert app.call("/api/counted?folder=..&file=x")[0] == 404
+
+
 # ---------- results folders
 
 def test_results_of_another_experiment_are_protected(app):
@@ -198,3 +241,15 @@ def test_methods_text_flags_mixed_settings(app):
     json.dump(info, open(p, "w"))
     r = methods.write(app.out, ["A3_P1", "A3_P2"])
     assert any("smallest particle sizes" in n for n in r["notes"])
+
+
+def test_recent_experiments_are_the_other_ones(app):
+    assert app.get("/api/recent") == {"total": 0, "list": []}
+    other = os.path.join(os.path.dirname(app.scans), "other")
+    os.makedirs(other)
+    was = app.get("/api/state")["config"]
+    app.post("/api/config", input=other, output="")
+    r = app.get("/api/recent")["list"]
+    assert [(x["input"], x["output"], x["connected"]) for x in r] == [(was["input"], was["output"], True)]
+    app.post("/api/config", input=was["input"], output=was["output"], force=True)       # back, with everything as it was
+    assert [x["input"] for x in app.get("/api/recent")["list"]] == [other] and app.folder()["status"] == "done"

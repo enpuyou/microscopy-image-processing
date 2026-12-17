@@ -75,16 +75,18 @@ def threshold_mask(img):
     16-bit images are first converted to 8-bit over their min..max
     (TypeConverter.convertShortToByte), thresholded there, and the level is
     scaled back (ImageProcessor.scaleAndSetThreshold).
-    Returns (mask, lower threshold in the image's own units).
+    Returns (mask, lower threshold in the image's own units). An image with one value everywhere,
+    such as a dim channel that is black at the chosen display range, has no threshold: the mask is
+    empty and the threshold is NaN.
     """
     img = np.asarray(img)
+    if img.min() == img.max():   # nothing to tell apart (ImageJ would select every pixel)
+        return np.zeros(img.shape, bool), float("nan")
     if img.dtype == np.uint8:
         level = ij_default_level(np.bincount(img.ravel(), minlength=256))
         lower = min(level + 1, 255)
         return img >= lower, float(lower)
     vmin, vmax = int(img.min()), int(img.max())
-    if vmax <= vmin:
-        return np.zeros(img.shape, bool), float(vmin)
     scale = 256.0 / (vmax - vmin + 1)
     b8 = np.minimum(np.floor((img.astype(float) - vmin) * scale + 0.5), 255).astype(int)
     level = ij_default_level(np.bincount(b8.ravel(), minlength=256))

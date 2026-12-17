@@ -4,12 +4,17 @@
 <title>THB Confocal Process</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&display=swap">
 <link rel="stylesheet" href="/web/style.css">
+<link rel="stylesheet" href="/web/topbar.css">
 </head><body>
-<div class="wrap"><header><b>THB Confocal Process</b><nav id="nav" aria-label="Main"><a href="#folders">Folders</a><a href="#settings">Settings</a></nav><button class="text" id="upd" hidden>Update available</button><span id="exp" class="small soft"></span><button class="icon" id="mode" aria-label="Switch between light and dark" data-tip="Switch between light and dark"><svg width="17" height="17" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4z" fill="currentColor"/></svg></button></header></div>
+<div class="wrap"><header><b>THB Confocal Process</b><nav id="nav" aria-label="Main"><a href="#folders">Folders</a><a href="#settings">Settings</a></nav><button class="text" id="upd" hidden>Update available</button><span id="exp" class="small soft"></span><button class="icon" id="keysbtn" aria-label="Keyboard shortcuts" aria-controls="keyline" aria-expanded="false" data-tip="Keyboard shortcuts" data-key="?"><svg width="19" height="17" viewBox="0 0 18 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.2" y="2.7" width="15.6" height="10.6" rx="2"/><path d="M4.2 6h1.4M7 6h1.4M9.8 6h1.4M12.6 6h1.4M5.5 10h7"/></svg></button><button class="icon" id="mode" aria-label="Switch between light and dark" data-tip="Switch between light and dark"><svg width="17" height="17" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4z" fill="currentColor"/></svg></button></header></div>
+<div id="down" role="alert" hidden><div class="wrap"><b>The app isn't running.</b> Start it again with Start.command (or Start.bat). This page continues by itself.</div></div>
 <nav id="track" aria-label="All steps"></nav>
 <div class="wrap"><main id="main"><p class="say">Loading…</p></main><footer id="foot"></footer></div>
 <dialog id="browse"></dialog>
+<dialog id="past" aria-label="Past scans"></dialog>
 <dialog id="update" aria-labelledby="update-t"></dialog>
-<div id="say" role="status"></div><div id="tip" hidden></div>
+<div id="keyline" role="region" aria-label="Keyboard shortcuts" hidden></div>
+<div id="say" role="status"></div><div id="tip" role="tooltip" hidden></div>
 <script src="/web/app.js"></script>
+<script src="/web/topbar.js"></script>
 </body></html>

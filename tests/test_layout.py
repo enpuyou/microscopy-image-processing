@@ -3,7 +3,6 @@ import os
 from datetime import datetime
 
 import numpy as np
-import pytest
 from PIL import Image
 
 from cellpipe import core, pipeline

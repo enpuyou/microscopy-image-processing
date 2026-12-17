@@ -1,6 +1,6 @@
 # THB Confocal Process
 
-A local web app that turns Nikon confocal scans (`Captured*.nd2`) of BactoView-stained bacterial colonies in tubes
+A local web app that turns Nikon confocal scans (`.nd2`) of BactoView-stained bacterial colonies in tubes
 into turned images, live and dead areas, colony counts and plots. It replaces the manual Fiji steps: turn each
 scan so the tube center is on the left, set brightness/contrast, split the channels, make a composite, and run
 Analyze Particles.
@@ -43,46 +43,140 @@ the folders you chose, copy `app_config.json` from the old app folder to the new
 
 | Step | What you do |
 |---|---|
-| 1 Choose folders | Pick the experiment folder with the scan folders (for example `JZ2_017`, holding `A3_P1`, `A3_P2`, …), and a **separate, empty** results folder. Check the list of scan folders and captures, then **Process all**. |
-| 2 Check positions | For each cut of the tube: where the scans were taken and each one after turning. The tube center should be on the left in every image. |
-| 3 Check images and counts | Each capture large, with the counted colonies outlined. Switch layers with the buttons (outlines, composite, green, red, brightfield, as scanned). On the right: live and dead area, colonies, thresholds and quality flags. Adjust **Brightness** and **Contrast** for green or red if a capture needs it; the counts update when you let go of the slider. |
-| 4 Save | Nothing is written to the results folder until you save here. **Save** copies every checked folder into the results folder and updates `experiment_summary.csv`. |
-| 5 Plots | Compare conditions, see live and dead area from the tube center to the outer layer, or each colony's position and size. **Save…** asks for a name and the formats (PNG at 500 dpi, SVG, PDF; each panel on its own if you like) and writes them, with a CSV of the numbers, to `<results>/plots/`. The list at the bottom shows every saved plot. |
+| 1 Choose folders | Pick the experiment folder with the scan folders (for example `JZ2_017`, holding `A3_P1`, `A3_P2`, …), and a **separate, empty** results folder. The top of the page says what to do next. Below it are the folders, laid out by condition and day (or sample), and what looks unusual. Then **Process all**. |
+| 2 Check positions | For each cut of the tube: where the scans were taken and each one after turning. The tube center should be on the left in every image. Folders of separate places with nothing odd about them can be marked as right together. If such a folder has a stitched overview (`Large Image`), it is shown with a box where each scan was taken; a click on a box or image opens it on step 3. |
+| 3 Check images and counts | Each capture large, with the counted colonies outlined. Switch layers with the buttons (outlines, what is counted, composite, green, red, brightfield, as scanned). On the right: live and dead area, colonies, thresholds and quality flags. Adjust **Brightness** and **Contrast** for green or red if a capture needs it; the counts update when you let go of the slider. |
+| 4 Save | Nothing is written to the results folder until you save here. **Save** copies every checked folder into the results folder and updates `experiment_summary.csv`. Only an earlier save is replaced: files you added to a saved folder stay, and a folder with scans, or one the app didn't make, is never replaced. |
+| 5 Plots | Compare conditions, follow them over the days, see live and dead area from the tube center to the outer layer, or each colony's position and size. **Save…** asks for a name and the formats (PNG at 500 dpi, SVG, PDF; each panel on its own if you like) and writes them, with a CSV of the numbers, to `<results>/plots/`. The list at the bottom shows every saved plot. |
 
 Tips:
-- The bar at the top has one mark per scan folder: black = done, blue = to look at, orange = a problem, grey = not yet.
+- The bar at the top has one mark per scan folder: black = done, blue = to look at, orange = a problem or a flag, grey = not yet.
 - "I checked …" only records that someone looked; it never changes a result.
-- On step 3 the dots under the capture name show which captures you've looked at (filled = looked at, ringed = open
-  now, dashed = a retake that isn't used) and how many are left. A capture counts once it has been on screen for a
-  second; click a dot to jump to it. The marks clear when the folder is processed again.
-- Keys: ← → folders, Enter mark checked and go to the next folder, U undo. On step 3: ↑ ↓ captures, 1–6 layers,
+- On step 3 every image of the folder has a mark under its name: a circle per capture, a square per z-stack (filled =
+  looked at, ringed = open now, dashed = a retake that isn't used). ↑ ↓ go through them in this order, and a click
+  opens one. An image counts as looked at after a moment on screen. The marks clear when
+  processing the folder again changes its images or counts.
+- A z-stack on step 3 shows its sum, or one slice at a time with *Slices*: move the *Depth* slider under the image, or use
+  the keys [ and ]. Slices are read from the scans, so these must be connected; nothing is saved for them.
+- *Find colonies* (step 3, with *Slices* chosen) traces the colonies of a z-stack through its slices and outlines them.
+  Click one, or go through them by size, to see it from above and from the side, with its size, depth and dead share.
+  See [Colonies in a z-stack](#colonies-in-a-z-stack).
+- Keys: ← → folders, Enter mark checked and go to the next folder, U undo. On step 3: ↑ ↓ images, 1–7 layers, [ ] slices of a z-stack, C colony outlines,
   two-finger scroll over the image to zoom, drag to move, click or Space for a large view, 0 resets the zoom.
 - Settings (smallest particle size, standard brightness/contrast) are saved in the results folder, so everyone who
   opens that results folder uses the same ones. Leave the engine on **Python**.
-- If you change a setting, folders processed before show "Settings changed": process them again, check, and save.
+- If you change a setting, folders processed before show "Process again" on step 1, and steps 3 to 5 have a button for it. Then check and save.
+- The row of steps hides after 3 seconds without use; its colored lines stay. Scroll up a little, or rest the
+  pointer at the top edge or where it was, to get it back. Keys don't bring it back.
+- *Past scans* on step 1 shows the three last experiments, and *All* the whole list with where each one is now and a search. A
+  click opens the scans together with their results. *Remove* takes one off the list only; no files are deleted.
+- A word with a dotted line explains itself when you point at it. Press **?** for all keys.
+- An image the app flags has an orange mark, and its number on the right is orange: point at it for the reason.
+- The options stand left of the plot. *This plot*: what it shows, axes, legend, size and text, kept per kind of plot. *All plots*:
+  colors, names, labels and what is left out. *Saved*: the saved plots. A wide plot is shown smaller to fit; *Print size* shows it as printed.
+  *Hide options* (or the key O) gives the plot the whole width.
 - **One results folder per experiment.** Everything the app knows (what's processed, saved, checked, settings,
   plot choices) lives in the results folder, so choosing an old one picks up where you left off. When you choose
   another scan folder and leave the results folder as it was, the app switches to that scan folder's own results
-  folder: the one it used last time (from *Recent*), or a new one in Documents. If you point a scan folder at a
-  results folder that holds another experiment's results, a note under the folder fields asks first (use a new
+  folder: the one it used last time (see *Past scans*), or a new one in Documents. If you point a scan folder at a
+  results folder that holds another experiment's results, a note on step 1 asks first (use a new
   folder, use it anyway, or cancel), because the two would be mixed and folders
   with the same names would be replaced. The results folder records its scan folder in `cellpipe_source.json`.
 
 ### Folder names and layout it expects
 
-- One folder per sample and position, named `<condition letter><sample number>_P<position>`, for example `A3_P1`
-  (condition A, sample 3, position 1). The plots group by these names.
-- In each folder, the scans are the files whose names contain `Captured` (`Captured.nd2`, `Captured 1.nd2`, …).
-  Other `.nd2` files (z-stacks) are ignored.
-- Each cut of the tube has 4 scans, one per side. Two scans less than 1 mm apart are treated as a retake: the
+- One folder per sample, or per sample and position. Two ways of naming are read:
+  - `<condition letter><sample number>_P<position>`, for example `A3_P1` (condition A, sample 3, position 1).
+  - Parts with `_` between them, for example `FI_D3_r1` (condition FI, day 3, replicate 1) or `D0_r1` (no condition).
+    A number right after a name is the sample: `WT3` is condition WT, sample 3.
+    If a part is read wrongly, correct it once on step 1; it then counts for every folder.
+
+  The plots group by these names. Days are kept apart as their own groups (`FI day 3`), and have
+  their own plot, *Over the days*.
+- In each folder, the scans are the `.nd2` files with a single image, whatever their name.
+  Z-stacks (`.nd2` files with more than one slice, whatever their name) are added up into one image each, turned
+  like the capture taken at the same spot. They are for looking at and are never counted. Other files are ignored.
+  Folders processed by an earlier version show *Add up z-stacks* on step 1; their counts and checks stay as they are.
+- Two layouts, recognised from the stage positions (step 1 shows which, and you can change it): *4 around each tube cut*, turned
+  so the tube center is on the left, and *separate spots* on a sample, which aren't turned.
+- Each cut of the tube has 4 scans, one per side. In both layouts, two scans less than 1 mm apart are treated as a retake: the
   newer one is used. Anything that doesn't fit is flagged on step 1 and 2 instead of guessed.
-- Channels: FITC = green (all stained), TRITC = red (dead), TD = brightfield.
+- Channels: FITC = green (all stained), TRITC = red (dead), TD = brightfield. Scans without red are
+  processed too, see below.
+
+### Scans without red
+
+Without red there is no live and dead, so the app gives the stained area (% of the image) and the colonies.
+
+- Step 1 suggests one brightness range and shows what it does to four images: the dimmest, a typical one, the brightest and
+  the one with the most background. Choose it, or change the numbers first. It is used for every image.
+  Click one of the four to see it large while you change the numbers, scroll over it to zoom and drag to move.
+- What counts as stained works the same as for scans with red, see [What counts](#what-counts).
+- Pieces smaller than 10 px are left out (you can change it in the same place). The dim edge of a colony breaks up into
+  specks, which make the number of colonies many times too high (in JZ2_019 leaving them out lowers the area by 5 to 17%).
+- The suggestion (`cellpipe/brightness.py`) puts black just above the background of 90% of the images. Background is the
+  99.9th percentile of the darker half of an image.
+- The same brightness range doesn't make images taken at another detector gain comparable. Step 1 shows the gain of each group, and the
+  methods text gives the range.
+
+### What counts
+
+*Brightness and counting* on step 1 sets, for every image of the experiment, how the images look and what counts. Open it with
+*Change*. Each color has three numbers: black, full, and where counting starts between them.
+
+- **Fiji's method** (the standard): the "Default" threshold of the lab's old Fiji script picks the level for each image, on the image as
+  shown. The bar shows where it lands: in JZ2_017 mostly from 29 to 38% of full green and 16 to 46% of full red. So the same shade can
+  count in one image and not in the next.
+- **A set level**: drag on the bar or type a number, and the same share of full counts in every image. It starts at 20%; 0 counts
+  everything above black. Choose it by looking at the images, not at the plots.
+- In *Counted*, white is live (or stained), magenta is dead, and grey-blue can be seen in the image but doesn't count.
+- On step 3, brightness and contrast change one image, and what counts follows: the level stays at the same share of that image's
+  range, or Fiji's method picks it again on the image as shown. *Reset* goes back to the numbers of step 1.
+- Changing any of this means processing the folders again. Areas counted in different ways can't be compared: the plots say so if the
+  folders differ, and the methods text says which way was used.
+- Colonies in z-stacks (*Find colonies*) always use Fiji's method.
+
+### What step 1 checks
+
+Step 1 says what the scans are (folders, layout, channels, objective, laser power, detector gain, dates) and lists
+what looks unusual, one row per kind. It reads only what the microscope stored in the files and compares the files with each
+other by fixed rules (`cellpipe/survey.py`); what is usual is worked out from the experiment itself:
+the number of places, z-stacks or slices that at least 60% of its folders have.
+
+| It reports | When |
+|---|---|
+| Names | a file isn't named like the others, with the number it probably should have, going by when it was taken; or a condition is written in two ways (`FI` and `fi`) |
+| Missing or extra | a folder has another number of places or z-stacks than most folders, or a replicate or position has no folder |
+| Time | an image was taken after higher-numbered ones, a folder was scanned on several days, or two files are the same scan |
+| Settings | objective, pixel size, zoom, averaging or channels differ from the rest (an image that differs in several is listed once) |
+| Laser and gain | laser power or detector gain is more than 1.5 times above or below the median of the experiment. Smaller differences are expected; the strips under the groups show the gain |
+| Files | a file is damaged, or a z-stack has another number of slices or isn't at the place of any image |
+
+Nothing is changed by itself. For each one, choose *It's fine* or, if it is about one file, *Leave this scan out* (the file
+stays where it is; *Use it again* undoes it). Something marked as fine stays so until what was found changes. These choices are kept in `cellpipe_settings.json` with the results.
+
+### Colonies in a z-stack
+
+In a single image or a sum, colonies above each other look like one, and a dead middle can be missed. *Find colonies*
+follows them through the slices instead. It takes about 10 seconds for a stack, or one click for all folders.
+
+- **Stained** is what is brighter than a share (*Edge at*, 33%) of the brightest part nearby, so that dim, deep colonies end at
+  the same place as bright ones. Stained parts that overlap from slice to slice are one colony. A dead or dark middle belongs to it.
+- **Dead** is the part with red above the red threshold of the single image taken at the same spot.
+- **Left out:** anything under 18 µm across, single cells, and gel that glows.
+- **Reported, not left out:** colonies *cut off* by the first or last slice or the side of the image (their real size isn't known,
+  so they aren't in the typical values), and *long* ones, which are often stain in a fold or along the edge of the gel.
+
+Check the outlines before using the numbers. Colonies that touch are found as one, a dim colony beside a much brighter one can come out too small,
+and depth is blurrier than width, so colonies look taller than they are. The rule was set by eye on JZ2_017 and JZ2_019, not
+against colonies marked by hand. Use the same *Edge at* for everything you compare. Nothing here changes the counts of the single images.
 
 ### Methods text for a paper
 
 On step 4, *Write methods text* gives a paragraph built from the settings and software versions recorded with the
-saved folders. Fill in the parts in [brackets] (microscope, objective, stain), which the results don't record. It
-warns when folders were processed with different settings or had brightness and contrast adjusted by hand.
+saved folders. Fill in the parts in [brackets], which the results don't record (such as the stain; also the microscope
+for folders processed by version 1.1.0 or earlier). It warns when folders were recorded or processed with different
+settings or had brightness and contrast adjusted by hand.
 
 ### Sharing results with a colleague
 
@@ -103,7 +197,9 @@ Send the whole results folder; it holds the results, settings, checks, adjustmen
 - **A folder shows a problem (orange):** open it on step 1 or 2; the message says what didn't fit (for example a
   missing scan). Its other results are still made.
 - **It says it needs uv:** see Install above.
-- **"Results folder not found":** it was moved or renamed. Choose it again on step 1.
+- **"The results folder isn't there":** it was moved, renamed, or its drive isn't connected. Connect the drive, or choose the
+  folder again on step 1. Nothing is written until then.
+- **"The app isn't running":** the window that Start opened was closed. Start the app again; the page continues by itself.
 - **"Scans not found":** the drive with the scans isn't connected. Connect it, or choose the scan folder again.
 
 ## Command line
@@ -115,7 +211,9 @@ uv run process.py "/path/to/JZ2_017" --out "/path/to/JZ2_017_results"
 ```
 
 The argument can be an experiment folder (all scan folders in it) or one scan folder. Options:
-`--engine python|imagej` (default `python`), `--min-size N` (default 1, every particle, same as the old script),
+`--engine python|imagej` (default `python`), `--min-size N` (default 1, every particle, same as the old script; 10 for scans without red),
+`--green BLACK FULL` (brightness range for scans without red; suggested if left out),
+`--count-from GREEN RED` (a set level in % of full, in place of Fiji's method),
 `--threshold-on raw|display` (default `display`: threshold the 8-bit image after the display range, as the old Fiji macro did; `raw` thresholds the full 12-bit range and picks up much dimmer signal).
 
 The Python engine is the default and needs nothing else. The Fiji engine is optional, for checking against real
@@ -138,16 +236,22 @@ Each saved scan folder has its own complete set in `<results>/<folder>/`:
 |---|---|
 | `summary.csv` | one row per capture: `use` (False = older capture replaced by a retake), cut, rotation, `layout_flags`, `qc_flags`, green/red counts, areas, thresholds, particle size counts (1, 2–4, 5–9, 10+ px), saturation, background, sharpness (`focus`), `live_px`, `dead_px`, `live_density_pct`, `dead_density_pct`, `dead_fraction_pct` (live/dead by area), and `composite_*` (old notebook formula, for comparison) |
 | `area_profile.csv` | live and dead pixels in 16 vertical bands per capture, from the tube-center side (left) to the outer side |
+| | *Without red:* `stained_px` and `stained_density_pct` instead of the live, dead, red and composite columns, and no `_C2` files |
 | `particles/<name>_C1.csv`, `_C2.csv` | one row per particle: Area, X, Y, Circ., AR, Round, Solidity (pixel units), as Fiji's Results table |
 | `images/<name>.png` | green + red composite, oriented, fixed brightness/contrast |
 | `images/<name>_C1.png`, `_C2.png` | green (FITC, live) and red (TRITC, dead) channels |
 | `images/<name>_TD.png` | brightfield, oriented |
 | `images/<name>_outlines.png` | composite with counted particles outlined (white = green channel, magenta = red) |
+| `images/SUM_<stack>.png` | z-stack: all slices added up (Fiji's *Sum Slices*), green + red |
+| `images/SUM_<stack>_composite.png` | the same over brightfield |
+| `colonies/SUM_<stack>.csv` | after *Find colonies*: one row per colony with its place, depth, size across, volume, dead share, whether it is complete, and `length_to_width` |
+| `colonies/SUM_<stack>.jpg`, `.json` | every colony from above and from the side (8 per row, in the order of the table), and the outlines the app draws |
 | `raw_oriented/<name>.tif` | oriented raw 16-bit channels, to reopen in Fiji |
+| `raw_oriented/SUM_<stack>.tif` | the turned z-stack sums, 32-bit (a sum can exceed 16 bits) |
 | `warnings.txt` | layout and quality problems, and retakes (empty if none) |
 | `run_info.json` | settings, versions, input files; written last, so a folder without it is unfinished |
 
-In the results folder itself: `experiment_summary.csv` (all saved folders' summaries in one table),
+In the results folder itself: `experiment_summary.csv` (all saved folders' summaries in one table; `counted` and `smallest_px` say how each folder was counted), `experiment_colonies.csv` (the same for colonies in z-stacks),
 `cellpipe_settings.json`, `cellpipe_checks.json`, `cellpipe_adjustments.json`, and `plots/`.
 
 ## Code
@@ -158,6 +262,9 @@ In the results folder itself: `experiment_summary.csv` (all saved folders' summa
 | `process.py` | command line |
 | `cellpipe/pipeline.py` | processes one scan folder; writes everything above |
 | `cellpipe/core.py` | reading nd2, orientation and retakes, brightness/contrast, old pixel counter |
+| `cellpipe/survey.py` | what the scans are and what looks unusual: file metadata, folder names, layout, checks |
+| `cellpipe/brightness.py` | suggests the brightness range for scans without red |
+| `cellpipe/zstack.py` | z-stack sums |
 | `cellpipe/particles_py.py` | Python port of Fiji's threshold and Analyze Particles |
 | `cellpipe/particles_ij.py` | the same through real Fiji (pyimagej) |
 | `cellpipe/plots.py` | the plots (matplotlib) |
@@ -175,7 +282,7 @@ In the results folder itself: `experiment_summary.csv` (all saved folders' summa
 uv run --group dev pytest
 ```
 
-They cover orientation and retakes, counting, processing and saving, recognising scans, plots, results-only mode and
+They cover the checks on step 1, scans without red, orientation and retakes, counting, z-stack sums, processing and saving, recognising scans, plots, the plot over days, results-only mode and
 the methods text. They run on copies in a temporary folder, never on your results. Tests that need real scans use
 `sample_image/`, which isn't in the repository, and are skipped without it. The tests are only in a `git clone`, not in
 the ZIP download, which leaves out what the app doesn't need to run (see `.gitattributes`).
@@ -196,7 +303,7 @@ The first sets the version, runs the tests and builds the files in `dist/`; the 
 
 - **Data layout** (e.g. `JZ2_017`): one folder per sample and position, `<condition letter><sample>_P<position>`
   (`A3_P1` = condition A, sample 3, position 1). Each folder has 2 cuts × 4 scans (top/bottom/left/right of the cut)
-  = 8 `Captured*.nd2`, plus `ND Acquisition*.nd2` z-stacks that are not used.
+  = 8 `Captured*.nd2`, plus `ND Acquisition*.nd2` z-stacks. `JZ2_019` is the other layout: `FI_D3_r1`, about 5 places in a row.
 - **Orientation**: captures are grouped into cuts by stage position (k-means, 4 scans per cut). The direction
   from each cut's center to a scan gives the rotation (multiples of 90°) that puts the center on the left
   and the outer wall on the right. Check it in the app's step 2.
@@ -204,8 +311,13 @@ The first sets the version, runs the tests and builds the files in `dist/`; the 
   newest is used and the older ones get `use=False`. Each folder is then checked: a multiple of 4 spots, exactly
   4 scans per cut, one scan per side, each scan within 30° of a side, similar distances to the cut center.
   Problems are shown in the app, written to `warnings.txt`, and marked in the `layout_flags` column.
-- **Brightness/contrast**: fixed display ranges (default green 500–3600, red 1000–3100 of 4095). They set the saved images and, by default, the threshold too: it is picked on the image as displayed, like the old Fiji macro. Changeable per experiment in the app's settings.
-- **Image quality**: flags a channel with more than 0.5% saturated pixels, a channel with no particles, and a
+- **Brightness/contrast**: fixed display ranges (default green 500–3600, red 1000–3100 of 4095). They set the saved images and, by default, the threshold too: it is picked on the image as displayed, like the old Fiji macro. Changeable per experiment on step 1 (*Brightness*).
+- **Z-stack sums** (`cellpipe/zstack.py`): the standard range is the one of the lab's hand-made A2_P1
+  `SUM_ND Acquisition.png` (green 12982–111962, red 18921–64569 for 60 slices), scaled to the number of slices and
+  adjustable per stack on step 3 (scans without red: the experiment's own range, scaled). The sums are calculated in Python and are
+  the same as Fiji's *Z Project, Sum Slices*: checked with ImageJ 1.54p on a 60- and a 235-slice stack, no pixel differed. Brightfield is scaled by its own median. A stack more than 1 mm from every capture
+  isn't turned, and step 3 says so.
+- **Image quality**: flags a channel with no signal above the display range (nothing is counted then), a channel with more than 0.5% saturated pixels, a channel with no particles, and a
   brightfield less than half as sharp (variance of the Laplacian) as the folder's median.
 - **Particle analysis**: `setAutoThreshold("Default dark")` → Convert to Mask → Analyze Particles, on the 8-bit
   image after the display range (as the old Fiji macro did; `--threshold-on raw` uses the raw 12-bit channel). Two engines:
@@ -228,6 +340,12 @@ The first sets the version, runs the tests and builds the files in `dist/`; the 
   comparison only: it labels a pixel by its colour in the composite, so dead areas with bright green read as live.
 - **Center to outer** splits every capture into vertical bands (left = tube-center side) and shows live and dead
   area as % of each band, from `area_profile.csv`.
+- **Over the days** (when the folder names have at least two days): one line per condition through the mean of each day, one
+  dot per sample, error bars SD between samples. Days are drawn to scale. Samples aren't joined from day to day, because each day
+  has its own samples. Folders with a day but no condition (`D0_r1`) from before a condition's first day are the shared start of its line.
+  *Bars* draws the same numbers as bars side by side for each day. A sample is the mean or the median of its images; the bars,
+  error bars and test always compare samples. With exactly two conditions, each day gets a p-value: Welch's t-test between their
+  samples (at least two each), not corrected for testing several days.
 - **On the plots page** you can point at a dot, bar or line point to see its numbers; clicking a dot opens that
   folder on step 3. *What's in the plots* turns conditions and single folders on or off, renames conditions for the
   figures (A → Control) and sets their order. To leave out one capture, open it on step 3 and choose *Leave this

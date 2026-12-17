@@ -9,6 +9,8 @@ import os
 
 import pandas as pd
 
+from . import brightness, pipeline
+
 IMAGEJ = "1.54p"   # the ImageJ version the Python engine was ported from
 
 
@@ -61,35 +63,81 @@ def write(out_root, folders):
     adjusted = int(used["display_adjusted"].astype(bool).sum())
     g, r = display["FITC"], display["TRITC"]
 
-    s = [f"Confocal images of stained colonies were acquired on a [Nikon confocal microscope, objective] as "
-         f"[12-bit] images of {size}{scale}, with green fluorescence (FITC; [counterstain, all bacteria]), red "
-         f"fluorescence (TRITC; [dead-cell stain]) and brightfield channels. "
+    def recorded(key, show=str):
+        """Each value of a microscope setting in the images, or None if a folder doesn't record it."""
+        if not all((i.get("microscope") or {}).get(key) for i in infos):
+            return None
+        vals = {json.dumps(v, sort_keys=True): v for i in infos for v, _ in i["microscope"][key]}
+        return None if None in vals.values() else [show(v) for _, v in sorted(vals.items())]
+
+    camera, objective, na = recorded("camera"), recorded("objective"), recorded("na", lambda v: f"{v:g}")
+    scope = ((f"a {_join(camera)} confocal microscope" if camera else "a [Nikon confocal microscope]")
+             + (f" with a {_join(objective)} objective" + (f" (NA {_join(na)})" if na else "") if objective else " with a [objective]"))
+    light = lambda v: _join(f"{c} {x:g}" for c, x in sorted(v.items())) if v else ""
+    laser, gain = recorded("laser", light), recorded("gain", light)
+    if laser and gain and len(laser) == len(gain) == 1 and laser[0] and gain[0]:
+        scope += f" at the same laser power setting ({laser[0]}) and detector gain ({gain[0]}) for every image"
+    differ = []
+    for key, what, vals in (("laser", "laser power", laser), ("gain", "detector gain", gain)):
+        if vals and len(vals) > 1:
+            seen = {}
+            for v, _ in (x for i in infos for x in i["microscope"][key]):
+                for color, x in (v or {}).items():
+                    seen.setdefault(color, set()).add(x)
+            differ += [f"{what} ({color}) ranged from {min(x):g} to {max(x):g}" for color, x in sorted(seen.items()) if len(x) > 1]
+            notes.append(f"The images were recorded with different {what} ({'; '.join(vals)}), so brightness and area "
+                         "aren't directly comparable between all of them.")
+    red = "red_count" in used and used["red_count"].notna().any()
+    cut = same("ways of setting the threshold", lambda i: i["settings"].get("threshold", "image"))
+    share = same("levels from which pixels count", lambda i: pipeline.settings_with_defaults(i["settings"])["count_from"]
+                 if i["settings"].get("threshold") == "fixed" else None)
+    layouts = {i["settings"].get("layout", "tube") for i in infos}
+    s = [f"Confocal images of stained colonies were acquired on {scope} as "
+         f"[12-bit] images of {size}{scale}, with "
+         + ("green fluorescence (FITC; [counterstain, all bacteria]), red fluorescence (TRITC; [dead-cell stain]) and "
+            "brightfield channels. " if red else "green fluorescence (FITC; [stain or fluorescent protein]) and brightfield channels. ") +
          f"In total, {_n(len(used), 'image')} from {_n(len(infos), 'scan folder')} were analyzed"
          + (f"; {_n(retakes, 'image')} retaken at the same stage position {'was' if retakes == 1 else 'were'} "
             "replaced by the newer image." if retakes else ".")]
     s.append("Images were processed with a custom Python pipeline (THB Confocal Process, "
-             f"version {versions.get('pipeline', '?')}; https://github.com/enpuyou/thb-confocal-process). "
-             "Scans were grouped into tube cross-sections by stage position and rotated in steps of 90° so that the "
-             "tube center was on the left of every image.")
-    ranges = (f"Fixed display ranges were applied to all images (green {g[0]}–{g[1]}, red {r[0]}–{r[1]})"
+             f"version {versions.get('pipeline', '?')}; https://github.com/enpuyou/thb-confocal-process)."
+             + (" Scans were grouped into tube cross-sections by stage position and rotated in steps of 90° so that the "
+                "tube center was on the left of every image." if layouts == {"tube"} else ""))
+    ranges = ((f"Fixed display ranges were applied to all images (green {g[0]}–{g[1]}, red {r[0]}–{r[1]})" if red
+               else f"One display range was applied to all images (green {g[0]}–{g[1]})")
               + (f", except {_n(adjusted, 'image')} whose ranges were adjusted individually" if adjusted else ""))
     tool = (f"ImageJ {versions.get('imagej', '')}".strip() if engine == "imagej"
             else f"a Python implementation of the ImageJ {IMAGEJ} algorithms")
     where = ("the resulting 8-bit image of each channel" if on == "display"
              else "the unscaled raw image of each channel")
-    s.append(f"{ranges}. Each channel was segmented with the ImageJ \"Default\" automatic threshold (dark background), "
-             f"picked separately for every image on {where}, and particles were measured with Analyze Particles "
+    if cut == "fixed":
+        raw = {c: brightness.cutoff(display[c], share[c]) for c in share}
+        if red:
+            level = (f"{share['FITC']:g}% of the way" if share["FITC"] == share["TRITC"] else
+                     f"{share['FITC']:g}% (green) and {share['TRITC']:g}% (red) of the way") + " from the lower to the upper end of the range"
+            level += f" (green {raw['FITC']:g}, red {raw['TRITC']:g})"
+        else:
+            level = (f"{share['FITC']:g}% of the way from the lower to the upper end of this range" if share["FITC"]
+                     else "the lower end of this range") + f" ({raw['FITC']:g})"
+    seg = (f"Pixels brighter than {level} were counted as stained, the same cutoff for every image"
+           + (f" except the {_n(adjusted, 'image')} adjusted individually, where it was the same share of their own range"
+              if adjusted else "") if cut == "fixed" else
+           "Each channel was segmented with the ImageJ \"Default\" automatic threshold (dark background), "
+           f"picked separately for every image on {where}")
+    s.append(f"{ranges}. {seg}, and particles were measured with Analyze Particles "
              f"(8-connected, {'no minimum size' if min_size <= 1 else f'minimum size {min_size} pixels'}), using {tool}.")
-    s.append("Pixels above the red threshold were classed as dead, whether or not they were also green, and pixels "
+    s.append("Stained area is given as a percentage of the image area." if not red else "Pixels above the red threshold were classed as dead, whether or not they were also green, and pixels "
              "above the green threshold only as live. Live and dead area are given as a percentage of the image area, "
              "and the dead share as dead area / (live + dead area).")
+    if differ:
+        s.append(f"{_join(differ).capitalize()} between images and were not corrected for.")
     libs = [f"{label} {versions[k]}" for k, label in (("python", "Python"), ("nd2", "nd2"), ("numpy", "NumPy"),
             ("scipy", "SciPy"), ("pandas", "pandas")) if versions.get(k)]
     if libs:
         s.append(f"Software versions: {_join(libs)}.")
     if adjusted:
-        notes.append(f"{_n(adjusted, 'image')} had brightness and contrast adjusted by hand. This also moves the "
-                     "threshold, so say why they were adjusted.")
+        notes.append(f"{_n(adjusted, 'image')} had brightness and contrast adjusted by hand. "
+                     + "This also moves the threshold, so say why they were adjusted.")
     if len(px) > 1:
         notes.append("The images have different pixel sizes, so areas in pixels aren't comparable between them.")
     return {"text": "\n\n".join([s[0], " ".join(s[1:])]), "notes": notes}

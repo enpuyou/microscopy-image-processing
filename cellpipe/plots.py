@@ -9,11 +9,15 @@ ticks on the left and bottom, bars with a black outline, black capped error bars
 Plots:
     compare   conditions side by side (e.g. all A against all B), one panel per measure.
               Dots are replicates (samples, or folders), with mean and SD.
+    days      change over the days in the folder names: one line per condition through the daily
+              means, or bars side by side, with p-values between two conditions. Dots are replicates; they aren't joined, as each day has its own samples.
+              Scans without a condition (D0_r1) are the shared start of every line.
     profile   cells per capture across the image, from the tube center (left) to the outer
               layer (right), one line per condition.
     scatter   each colony's horizontal position against its area.
 """
 import glob
+import hashlib
 import io
 import json
 import os
@@ -25,6 +29,12 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
+from matplotlib.lines import Line2D  # noqa: E402
+from matplotlib.patches import Patch  # noqa: E402
+from matplotlib.transforms import ScaledTranslation  # noqa: E402
+from scipy.stats import ttest_ind  # noqa: E402
+
+from . import core, pipeline, survey  # noqa: E402
 
 # Olive for live, rose for dead; dark for the first condition, light for the second (the lab's
 # palette), then an in-between and a lighter step for a third and fourth condition.
@@ -35,8 +45,11 @@ CONDITION_COLORS = LIVE_SHADES
 INK, SOFT = "#000000", "#555555"
 FRAME = 2.0          # box and tick width (pt)
 ERR = 1.5            # error bars, thinner than the box
+SMALLEST = 6.0       # pt: matplotlib can't draw Helvetica of the Mac below 5.6 ("failed to load glyph")
 PANEL = (4.6, 4.8)   # inches per panel: a little taller than wide
 LINESTYLES = ["-", "--", ":", "-."]
+SHARED = "#A6A6A6"   # bar of the shared start
+MARKERS = ["o", "s", "^", "D"]       # the plot over days, where conditions share a panel
 
 
 # What one drawing knows besides its options: the experiment's figure settings (condition names and
@@ -73,8 +86,12 @@ def _panel(i, n, axis):
 
 
 def corder(conds):
-    order = CTX.get("order") or []
-    return sorted(conds, key=lambda c: (order.index(c) if c in order else len(order), c))
+    """The chosen order, else the shared start, then by condition and day."""
+    order, parts = CTX.get("order") or [], CTX.get("parts") or {}
+    def key(c):
+        cond, day = parts.get(c, (c, ""))
+        return (order.index(c) if c in order else len(order), cond if day else c, core.natural_key(day or ""), c)
+    return sorted(conds, key=key)
 
 
 def cidx(c):
@@ -86,7 +103,7 @@ def cidx(c):
 
 def sample_label(c, sm, sep=""):
     n = nm(c)
-    return f"{n}{sep}{sm}" if n == c else f"{n} {sm}"
+    return f"{n}{sep}{sm}" if n == c and len(c) == 1 else f"{n} {sm}"
 
 
 def mark(artist, kind, tip, folder=None):
@@ -111,6 +128,42 @@ def panel_w(auto):
     return w if w else auto
 
 
+def _fit_labels(fig, axes):
+    """Condition names under the axis that would touch each other: in lines if their words fit, else
+    slanted. Nothing changes if they fit as they are. Call after the limits and tight_layout are set."""
+    import textwrap
+    r, changed = fig.canvas.get_renderer(), False
+    for ax in axes:
+        ticks = [t for t in ax.get_xticklabels() if t.get_text()]
+        if len(ticks) < 2:
+            continue
+        xs = ax.transData.transform([(v, ax.get_ylim()[1]) for v in ax.get_xticks()])[:, 0]
+        room = float(np.diff(xs).min())
+        wide = max(t.get_window_extent(r).width for t in ticks)
+        if wide <= 0.97 * room:
+            continue
+        changed = True
+        names = [t.get_text() for t in ticks]
+        letter = wide / max(len(line) for n in names for line in n.split("\n"))
+        fit = int(0.95 * room / letter)
+        wrapped = ["\n".join(textwrap.fill(p, fit, break_long_words=False) for p in n.split("\n")) for n in names] if fit > 3 else names
+        if max(len(line) for n in wrapped for line in n.split("\n")) <= fit and max(n.count("\n") for n in wrapped) < 4:
+            ax.set_xticks(ax.get_xticks(), wrapped)
+            continue
+        size_ = min(ticks[0].get_fontsize(), max(SMALLEST, 0.8 * room * 72 / fig.dpi))
+        ax.set_xticks(ax.get_xticks(), [textwrap.fill(n.replace("\n", " "), 30) if room > 2.6 * size_ * fig.dpi / 72 else n.replace("\n", " ") for n in names],
+                      rotation=40 if room > 1.6 * size_ * fig.dpi / 72 else 90, ha="right" if room > 1.6 * size_ * fig.dpi / 72 else "center",
+                      rotation_mode="anchor" if room > 1.6 * size_ * fig.dpi / 72 else "default", fontsize=size_)
+    if changed:
+        fig.tight_layout()
+
+
+def _grid(n, w):
+    """n panels of width w beside each other, or below each other when they are very wide."""
+    down = w > 9 and n > 1
+    return plt.subplots(n if down else 1, 1 if down else n, figsize=(w * (1 if down else n), size()[1] * (n if down else 1)), squeeze=False)
+
+
 def _yaxis(ax):
     p = CTX.get("p") or {}
     mode = p.get("ymode", "zero")
@@ -118,9 +171,12 @@ def _yaxis(ax):
         ax.set_yscale("log", nonpositive="mask")
     elif mode == "fixed":
         try:
-            lo, hi = float(p.get("ymin")), float(p.get("ymax"))
+            lo, hi = float(p.get("ymin") or 0), float(p.get("ymax") or 0)
             if hi > lo:
                 ax.set_ylim(lo, hi)
+                return
+            if not hi and lo < ax.get_ylim()[1]:   # only the lower end was typed: the plot picks the upper one
+                ax.set_ylim(bottom=lo)
                 return
         except (TypeError, ValueError):
             pass
@@ -132,11 +188,13 @@ def _yaxis(ax):
         ax.set_ylim(bottom=0)
 
 
-def legend_at():
+def legend_at(entries=0):
     """Where the legend goes: 'top' (in a row above the panel), 'side' (a column to its right), or
-    '' for the plot's standard place."""
+    '' for the plot's standard place, which is the side when there are many entries."""
     v = (CTX.get("p") or {}).get("legend")
-    return v if v in ("top", "side") else ""
+    v = v if v in ("top", "side") else "side" if entries > 4 else ""
+    CTX["legend"] = v
+    return v
 
 
 def _legend_top(fig, ax, h, lab, **kw):
@@ -157,25 +215,35 @@ def _legend_side(fig, ax, h, lab, **kw):
     fig.set_figwidth(fig.get_figwidth() + w)
 
 
-def _note(fig, text, y):
-    """A grey note under the figure, wrapped to the figure's width so it never widens the image."""
+def _note(fig, text):
+    """A grey note under everything else in the figure, wrapped to its width so it never widens the image."""
     import textwrap
     width = max(40, int(fig.get_figwidth() * 13))
     if CTX.get("left_out"):
-        text += " Left out of the plots: " + "; ".join(f"{k} ({r})" if r else k for k, r in CTX["left_out"]) + "."
+        out = CTX["left_out"]
+        text += (" Left out of the plots: " + "; ".join(f"{k} ({r})" if r else k for k, r in out) + "." if len(out) <= 12 else
+                 f" {len(out)} captures were left out of the plots (listed in the file of left-out captures).")
+    text += "".join(" " + c for c in CTX.get("short_cautions") or [])
     if (CTX.get("p") or {}).get("ymode") == "log":
         text += " Log axis: values of 0 aren't shown."
-    lines = textwrap.wrap(text, width)
-    fig.text(0, y - 0.045 * (len(lines) - 1), "\n".join(lines), fontsize=10, color=SOFT,
-             transform=fig.transFigure, va="top")
+    bottom = fig.get_tightbbox(fig.canvas.get_renderer()).y0       # in inches, as the text below the axes needs
+    fig.text(0, (bottom - 0.25) / fig.get_figheight(), "\n".join(textwrap.wrap(text, width)), fontsize=10, color=SOFT,
+             transform=fig.transFigure, va="top", linespacing=1.35)
 
 
 def cond_color(c, chan="live"):
     """Condition c's colour for live or dead: the one chosen for it, else the standard olive or
-    rose shade for its place (past four conditions the shades repeat)."""
-    own = ((CTX.get("colors") or {}).get(c) or {}).get(chan)
+    rose shade for its place (past four conditions the shades repeat). A condition keeps its colour
+    on every day, and the shared start is grey."""
+    colors, lines = CTX.get("colors") or {}, CTX.get("lines") or []
+    base, day = (CTX.get("parts") or {}).get(c, (c, ""))
+    own = (colors.get(c) or {}).get(chan) or (colors.get(base) or {}).get(chan)
+    if own:
+        return own
     shades = DEAD_SHADES if chan == "dead" else LIVE_SHADES
-    return own or shades[cidx(c) % len(shades)]
+    if day and lines and not base:
+        return SHARED
+    return shades[(lines.index(base) if base in lines else cidx(c)) % len(shades)]
 
 
 def chan_of(measure):
@@ -186,10 +254,22 @@ MEASURES = {
     "live_density_pct": ("Live area, % of image", LIVE, "o"),
     "dead_density_pct": ("Dead area, % of image", DEAD, "^"),
     "dead_fraction_pct": ("Dead, % of stained area", DEAD, "^"),
+    "stained_density_pct": ("Stained area, % of image", LIVE, "o"),
     "green_count": ("Green colonies per capture", LIVE, "o"),
     "red_count": ("Red colonies per capture", DEAD, "^"),
 }
 SETS = {"area": ["live_density_pct", "dead_density_pct", "dead_fraction_pct"], "cells": ["green_count", "red_count"]}
+GREEN_SETS = {"area": ["stained_density_pct"], "cells": ["green_count"]}      # scans without red
+
+
+def green_only(rows):
+    """Most captures in the plot have no red channel: stained area instead of live and dead. (Most, as
+    in survey.has_red: one misplaced file doesn't change every plot.)"""
+    return "red_count" not in rows or 2 * rows["red_count"].notna().sum() < len(rows)
+
+
+def sets(rows):
+    return GREEN_SETS if green_only(rows) else SETS
 
 plt.rcParams.update({
     "font.family": "sans-serif", "font.sans-serif": ["Helvetica", "Arial", "DejaVu Sans"],
@@ -207,19 +287,24 @@ plt.rcParams.update({
 })
 
 
-def parse_name(name):
-    head, _, pos = name.partition("_")
-    cond = "".join(c for c in head if c.isalpha()) or head
-    return cond, head[len(cond):], pos
+def _roles(out_root):
+    """Corrections to how the folder names are read, made on step 1."""
+    try:
+        with open(os.path.join(out_root, "cellpipe_settings.json")) as fh:
+            return json.load(fh).get("names") or {}
+    except (OSError, ValueError, AttributeError):
+        return {}
 
 
 def load(out_root, only=None):
     """Used captures of every finished folder (or only the named ones), with condition, sample
     and position columns. Returns (rows, finished folder names)."""
-    parts, done, hidden, conds = [], [], [], set()
+    parts, done, hidden, conds, ways, lines, groups, counted, fixed, raw = [], [], [], set(), set(), set(), {}, {}, set(), set()
     hide, hide_c, leave = set(CTX.get("hide") or []), set(CTX.get("hide_conditions") or []), CTX.get("leave_out") or {}
     CTX["left_out"] = []
-    for ri in sorted(glob.glob(os.path.join(out_root, "*", "run_info.json"))):
+    infos = sorted(core.matching(out_root, "*", "run_info.json"))
+    names = survey.read_names([os.path.basename(os.path.dirname(p)) for p in infos], _roles(out_root))[0]
+    for ri in infos:
         d = os.path.dirname(ri)
         if only is not None and os.path.basename(d) not in only:
             continue
@@ -227,8 +312,12 @@ def load(out_root, only=None):
         if not os.path.exists(sp) or not os.path.exists(os.path.join(d, "area_profile.csv")):
             continue  # not processed yet, or processed before live/dead by area
         name = os.path.basename(d)
-        conds.add(parse_name(name)[0])
-        if name in hide or parse_name(name)[0] in hide_c:
+        cond = survey.group_label(names[name])
+        conds.add(cond)
+        groups[cond] = (names[name]["condition"], names[name]["day"])
+        if names[name]["day"] and names[name]["condition"]:
+            lines.add(names[name]["condition"])
+        if name in hide or cond in hide_c:
             hidden.append(name)
             continue
         s = pd.read_csv(sp)
@@ -239,25 +328,61 @@ def load(out_root, only=None):
         if s.empty:
             hidden.append(name)
             continue
-        s["condition"], s["sample"], s["position"] = parse_name(name)
+        s["condition"], s["sample"], s["position"] = cond, names[name]["sample"], names[name]["position"]
+        s["line"], s["day"] = names[name]["condition"], names[name]["day"]
         parts.append(s)
         done.append(name)
+        with open(ri) as fh:
+            info = json.load(fh)
+        ways.add(info["settings"].get("layout", "tube"))
+        if info["settings"].get("threshold") == "fixed":
+            fixed.add(name)
+        elif info["settings"].get("threshold_on") == "raw":     # how it looks doesn't matter there
+            raw.add(name)
+        counted.setdefault(pipeline.counted_by(info["settings"], "red_count" in s), []).append(name)
     CTX["all"], CTX["hidden"] = sorted(conds), hidden
+    CTX["lines"], CTX["parts"] = sorted(lines - conds), groups
+    CTX["spots"] = ways == {"spots"}       # not turned: left and right mean nothing
+    CTX["cautions"], CTX["short_cautions"] = [], []     # the short ones are in the note, so a saved plot keeps them
+    hazy = [[r["folder"], r["file"]] for p in parts for _, r in p.iterrows()
+            if any(pd.notna(r.get(f"{c}_background_top")) and pd.notna(r.get(f"{c}_threshold"))
+                   and r[f"{c}_background_top"] > r[f"{c}_threshold"] for c in ("green", "red"))]
+    if hazy:
+        many = len(hazy) > 1
+        CTX["cautions"].append(dict(rule="background", text=f"Bright background in {len(hazy)} image{'s' if many else ''}",
+                                    why="The background is brighter than the cutoff, so noise counts too.", images=hazy))
+        CTX["short_cautions"].append(f"{len(hazy)} image{'s have' if many else ' has'} background brighter than the cutoff.")
+    adjusted = [(p, [[r.folder, r.file] for r in p[p["display_adjusted"].astype(str) == "True"].itertuples()])
+                for p in parts if "display_adjusted" in p]
+    own = [x for p, a in adjusted if p["folder"].iloc[0] not in raw for x in a]
+    level = [x for x in own if x[0] in fixed]
+    if len(counted) > 1:
+        CTX["cautions"].append(dict(rule="counting", text="Folders counted in different ways", images=[],
+                                    why=". ".join(f"{how}: {', '.join(n)}" for how, n in counted.items())
+                                    + ". Process them again with the same settings before comparing them."))
+        CTX["short_cautions"].append("Folders were counted in different ways, so they can't be compared.")
+    if own:
+        many = len(own) > 1
+        CTX["cautions"].append(dict(rule="cutoff", text=f"Own cutoff in {len(own)} image{'s' if many else ''}", images=own,
+                                    why="Brightness or contrast was changed on step 3, so what counts as stained differs from the other images."))
+        if level:       # with Fiji's method every image has its own, so a saved plot doesn't need to say it
+            CTX["short_cautions"].append(f"{len(level)} image{'s have their' if len(level) > 1 else ' has its'} own cutoff.")
     return (pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()), done
 
 
-def replicates(rows, measures, unit, split):
-    """Mean per replicate. unit 'sample': a sample's captures from all its positions together
+def replicates(rows, measures, unit, split, how="mean"):
+    """Mean (or median) per replicate. unit 'sample': a sample's captures from all its positions together
     (or per position when split by position); unit 'folder': one value per scan folder.
     split 'sample' (one bar per sample): one value per scan folder, i.e. per position."""
     by_pos = split is True or split == "sample" or unit == "folder"
     keys = ["condition", "sample"] + (["position"] if by_pos else [])
     g = rows.groupby(keys)
-    r = g[measures].mean().reset_index()
+    r = g[measures].agg(how).reset_index()
     r["folder"] = g["folder"].first().to_numpy()
     r["n_pos"] = g["folder"].nunique().to_numpy()
     r["n_caps"] = g["file"].count().to_numpy()
-    r["replicate"] = r["condition"] + r["sample"] + (("_" + r["position"]) if "position" in r else "")
+    r["replicate"] = [sample_label(c, sm) if len(c) > 1 else c + sm for c, sm in zip(r["condition"], r["sample"])]
+    r["replicate"] = r["replicate"] + (("_" + r["position"]) if "position" in r else "")
     return r
 
 
@@ -294,10 +419,10 @@ def _gname(k, split):
     return sample_label(*k) if split == "sample" else f"{nm(k[0])} {k[1]}"
 
 
-def _dot(ax, x, y, r, m, **kw):
+def _dot(ax, x, y, r, m, where=None, **kw):
     """One replicate dot, with hover text and a link to its folder on step 3."""
     sc = ax.scatter([x], [y], **kw)
-    where = f"{sample_label(r['condition'], r['sample'])}{' ' + r['position'] if 'position' in r and r['position'] else ''}"
+    where = where or f"{sample_label(r['condition'], r['sample'])}{' ' + r['position'] if 'position' in r and r['position'] else ''}"
     many = f"{r['n_pos']} positions, " if r["n_pos"] > 1 else ""
     mark(sc, "dot", f"{where}\n{L(MEASURES[m][0])}: {y:.3g}\n{many}{r['n_caps']} captures", r["folder"])
 
@@ -310,6 +435,18 @@ def _stats(v):
     return (v.mean(), v.std(ddof=1) if len(v) > 1 else 0.0) if len(v) else (np.nan, np.nan)
 
 
+def _n_text(table, per, what):
+    """"n = 3 samples per group", with the groups that have another number."""
+    ns = {}
+    for t in table:
+        ns.setdefault(t["n"], {})[per(t)] = None
+    if not ns:
+        return ""
+    usual = max(ns, key=lambda n: len(ns[n]))
+    odd = [f"{n} for {', '.join(g)}" if len(g) <= 8 else f"{n} for {len(g)} groups" for n, g in sorted(ns.items()) if n != usual]
+    return f"n = {usual} {what}" + (f" ({'; '.join(odd)})" if odd else "") + "."
+
+
 def _what(unit, split):
     if split == "sample":
         return "scan folder (one position of the sample)", "positions"
@@ -319,17 +456,18 @@ def _what(unit, split):
 def compare(rows, measures="area", unit="sample", split=False, style="dots", panels=None):
     """Conditions side by side. style 'dots' or 'bars': one panel per measure, coloured by
     condition. style 'paired': one panel, live and dead bars next to each other per group."""
-    if style == "paired":
+    if style == "paired" and not green_only(rows):
         return paired(rows, measures, unit, split)
-    ms = [m for m in SETS[measures] if panels is None or m in panels]
+    style = "bars" if style == "paired" else style
+    ms = [m for m in sets(rows)[measures] if panels is None or m in panels]
     rep = replicates(rows, ms, unit, split)
     groups, labels, pick = _groups(rep, split)
     x = _x(groups, split)
-    w = panel_w(max(PANEL[0], 0.55 * len(groups) + 1.8))
-    fig, axes = plt.subplots(1, len(ms), figsize=(w * len(ms), size()[1]), squeeze=False)
+    w = panel_w(min(14, max(PANEL[0], 0.55 * len(groups) + 1.8)))
+    fig, axes = _grid(len(ms), w)
     table = []
     rng = np.random.default_rng(0)
-    for pi, (ax, m) in enumerate(zip(axes[0], ms)):
+    for pi, (ax, m) in enumerate(zip(axes.flat, ms)):
         title, _, _ = MEASURES[m]
         for xi, k in zip(x, groups):
             color = cond_color(k if isinstance(k, str) else k[0], chan_of(m))
@@ -358,9 +496,138 @@ def compare(rows, measures="area", unit="sample", split=False, style="dots", pan
         ax.set_xlim(x[0] - 0.6, x[-1] + 0.6)
     one, many = _what(unit, split)
     note = (f"Each dot is one {one}. {'Bar' if style == 'bars' else 'Line'}: mean; error bars: SD between {many}. "
-            f"n per {'bar' if style == 'bars' else 'group'} is in the table.")
-    _note(fig, note, -0.06)
+            + _n_text(table, lambda t: t["group"], f"{many} per group"))
     fig.tight_layout()
+    _fit_labels(fig, axes.flat)
+    _note(fig, note)
+    return fig, pd.DataFrame(table)
+
+
+def _day_places(days):
+    """{day: place on the x axis}: to scale if every day is a number, else evenly spaced in order."""
+    try:
+        return {d: float(d) for d in days}
+    except ValueError:
+        return {d: float(i) for i, d in enumerate(sorted(days, key=core.natural_key))}
+
+
+def _p_text(p):
+    stars = "***" if p < 0.001 else "**" if p < 0.01 else "*" if p < 0.05 else "ns"
+    return ("p < 0.0001" if p < 0.0001 else f"p = {p:.4f}") + f"\n{stars}"
+
+
+def _bracket(ax, x0, x1, top, text):
+    """A bracket over two groups, a fixed distance above top, whatever the y axis."""
+    up = ax.transData + ScaledTranslation(0, 8 / 72, ax.figure.dpi_scale_trans)
+    ax.plot([x0, x1], [top, top], color=INK, lw=1.2, transform=up, zorder=5)
+    ax.annotate(text, ((x0 + x1) / 2, top), xytext=(0, 11), textcoords="offset points", ha="center", va="bottom",
+                fontsize=max(SMALLEST, plt.rcParams["font.size"] - 4), linespacing=1.1, annotation_clip=True)
+
+
+def over_days(rows, measures="area", panels=None, style="lines", value="mean", pvalues=True):
+    """Conditions over the days, with a dot per sample and SD error bars. style 'lines': a line per
+    condition through the mean of each day, days to scale; 'bars': bars side by side for each day.
+    value: a sample is the 'mean' or the 'median' of its captures. pvalues: Welch's t-test between
+    the conditions on each day, if there are exactly two.
+    Scans without a condition from before a condition's first day are the shared start."""
+    rows = rows[rows["day"] != ""]
+    place = dict(sorted(_day_places(rows["day"].unique()).items(), key=lambda kv: kv[1]))
+    if len(place) < 2:
+        raise ValueError("This plot needs saved folders from at least two days.")
+    bars = style == "bars"
+    if bars:
+        place = {d: float(i) for i, d in enumerate(place)}
+    ms = [m for m in sets(rows)[measures] if panels is None or m in panels]
+    rep = replicates(rows, ms, "sample", False, "median" if value == "median" else "mean")
+    of = {g: (c, d) for g, c, d in zip(rows["condition"], rows["line"], rows["day"])}
+    rep["line"], rep["day"] = [of[g][0] for g in rep["condition"]], [of[g][1] for g in rep["condition"]]
+    rep["x"] = rep["day"].map(place)
+    lines = list(dict.fromkeys(of[g][0] for g in corder(of) if of[g][0]))
+    first = {c: rep.loc[rep["line"] == c, "x"].min() for c in lines}
+    start = {x for x in rep.loc[rep["line"] == "", "x"] if any(x < f for f in first.values())}
+    xs = sorted(place.values())
+    gap = min(b - a for a, b in zip(xs, xs[1:]))
+    step = gap * (0.8 / max(len(lines), 2) if bars else min(0.12, 0.5 / max(len(lines), 1)))
+    offset = {c: (i - (len(lines) - 1) / 2) * step for i, c in enumerate(lines)} | {"": 0}
+    shape = {c: "o" if bars else MARKERS[(i + i // 4) % 4] for i, c in enumerate(lines)} | {"": "o"}      # past four conditions
+    dash = {c: LINESTYLES[i // 4 % 4] for i, c in enumerate(lines)} | {"": "-"}                              # the colors repeat
+    hatch = {c: (None, "//", "..", "xx")[i // 4 % 4] for i, c in enumerate(lines)} | {"": None}
+    half = 0.5 * step if bars else 0.05 * gap
+    w = panel_w(min(14, max(PANEL[0], 1.1 * len(xs) + 1.2, 0.16 * len(xs) * len(lines) if len(lines) > 4 else 0)))
+    fig, axes = _grid(len(ms), w)
+    rng = np.random.default_rng(0)
+    table, tested, untested = [], False, {}
+    for pi, (ax, m) in enumerate(zip(axes.flat, ms)):
+        title, chan = MEASURES[m][0], chan_of(m)
+        ok = rep.dropna(subset=[m])
+        vals = {k: v.to_numpy() for k, v in ok.groupby(["line", "x"])[m]}
+        stat = {k: (*_stats(v), len(v)) for k, v in vals.items()}
+        ps = {}
+        if pvalues and len(lines) == 2:
+            for x in xs:
+                a, b = (vals.get((c, x), []) for c in lines)
+                if len(a) > 1 and len(b) > 1 and (np.ptp(a) or np.ptp(b)):
+                    ps[x] = float(ttest_ind(a, b, equal_var=False).pvalue)
+                elif (len(a) or len(b)) and min(len(a), len(b)) < 2:
+                    untested[next(d for d, v in place.items() if v == x)] = None
+        if not bars:
+            for i, c in enumerate(lines or [""]):      # side by side, so dots and error bars don't cover each other
+                pts = [(x + offset[ln], v[0]) for (ln, x), v in sorted(stat.items(), key=lambda kv: kv[0][1])
+                       if ln == c or (ln == "" and x < first[c])]
+                ax.plot(*zip(*pts), color=cond_color(c, chan), ls=dash[c], zorder=2, label=nm(c))
+        for i, c in enumerate(lines):
+            L(nm(c), f"Legend, {'color' if bars else 'line'} {i + 1}")
+        for (ln, x), (mean, sd, n) in sorted(stat.items(), key=lambda kv: (kv[0][1], kv[0][0])):
+            at = x + offset[ln]
+            color = cond_color(ln, chan) if ln or not lines else SHARED if bars else "white"
+            day = next(d for d, v in place.items() if v == x)
+            name = f"{L(nm(ln))}, day {day}" if ln else f"Day {day}" + (", shared start" if x in start else "")
+            if bars:
+                top = ax.bar(at, mean, width=2 * half, color=color, edgecolor=INK, linewidth=1.5, zorder=1, hatch=hatch[ln]).patches[0]
+            else:
+                top, = ax.plot([at - half, at + half], [mean, mean], color=INK, lw=2.5, solid_capstyle="butt", zorder=3)
+            mark(top, "bar", _bar_tip(name, L(title), mean, sd, n))
+            ax.errorbar(at, mean, yerr=sd, color=INK, capsize=5, elinewidth=ERR, capthick=ERR, zorder=3, fmt="none")
+            sub = ok[(ok["line"] == ln) & (ok["x"] == x)]
+            for j, (_, r) in zip(rng.uniform(-0.03, 0.03, len(sub)) * gap, sub.iterrows()):
+                _dot(ax, at + j, r[m], r, m, where=f"{name}, sample {r['sample']}", s=36 if bars else 42,
+                     color="white" if bars else color, edgecolor=INK, linewidth=1, marker=shape[ln], zorder=4)
+            table.append({"measure": L(title), "condition": L(nm(ln)) if ln else "shared start" if x in start else "none",
+                          "day": day, "n": n, "mean": round(mean, 3), "sd": round(sd, 3),
+                          "values": ", ".join(f"{a:.3g}" for a in sub[m]),
+                          **({"p_between_conditions": round(ps[x], 4) if ln and x in ps else None} if pvalues and len(lines) == 2 else {})})
+        ax.set_ylabel(L(title, _panel(pi, len(ms), "Y")))
+        ax.set_xlabel(L("Day", "X axis"))
+        ax.set_xticks(list(place.values()), list(place))
+        ax.set_xlim(xs[0] - (0.6 if bars else 0.3) * gap, xs[-1] + (0.6 if bars else 0.3) * gap)
+        _yaxis(ax)
+        if ps:
+            tested = True
+            tops = {x: max(max(vals[c, x].max(), stat[c, x][0] + stat[c, x][1]) for c in lines) for x in ps}
+            mode, (lo, hi) = (CTX.get("p") or {}).get("ymode", "zero"), ax.get_ylim()
+            room = min(0.6, 50 / (size()[1] * 72 * 0.75))      # 50 pt for the highest bracket and its text
+            if mode == "log":
+                ax.set_ylim(top=max(hi, lo * (max(tops.values()) / lo) ** (1 / (1 - room))))
+            elif mode != "fixed":
+                ax.set_ylim(top=max(hi, lo + (max(tops.values()) - lo) / (1 - room)))
+            for x, p in ps.items():
+                _bracket(ax, x + offset[lines[0]], x + offset[lines[1]], tops[x], _p_text(p))
+        key = lambda c, color, label: (Patch(facecolor=color, edgecolor=INK, label=label, hatch=hatch[c]) if bars else
+                                       Line2D([], [], color=color, ls=dash[c] if c else "", marker=shape[c], markeredgecolor=INK, label=label))
+        h = [key(c, cond_color(c, chan), L(nm(c))) for c in lines]
+        if start:
+            h.append(key("", SHARED if bars else "white", L("Shared start", "Legend, start")))
+        if h:
+            (_legend_side if legend_at(len(h)) == "side" else _legend_top)(fig, ax, h, [x.get_label() for x in h],
+                                                                    handlelength=1.2 if bars else 2.2)
+    fig.tight_layout()
+    _note(fig, f"Each dot is one sample ({'median' if value == 'median' else 'mean'} of its captures). "
+          + ("Bar: mean of the samples. " if bars else "Line: through the mean of each day; samples aren't followed from day to day. ")
+          + "Error bars: SD between samples. "
+          + _n_text(table, lambda t: f"{'' if t['condition'] in ('none', 'shared start') else t['condition'] + ' '}day {t['day']}", "samples per group and day")
+          + (f" p: Welch's t-test between {' and '.join(L(nm(c)) for c in lines)} on that day, not corrected for testing several days; "
+             "* p < 0.05, ** p < 0.01, *** p < 0.001, ns not significant." if tested else "")
+          + (f" No p-value for day {' and '.join(untested)}: that needs at least 2 samples in each group." if untested else ""))
     return fig, pd.DataFrame(table)
 
 
@@ -372,7 +639,7 @@ def paired(rows, measures="area", unit="sample", split=False):
     groups, labels, pick = _groups(rep, split)
     x = _x(groups, split)
     bw = 0.38
-    fig, ax = plt.subplots(figsize=(panel_w(max(PANEL[0], 0.8 * len(groups) + 1.8)), size()[1]))
+    fig, ax = plt.subplots(figsize=(panel_w(min(20, max(PANEL[0], 0.8 * len(groups) + 1.8))), size()[1]))
     rng = np.random.default_rng(0)
     table = []
     names = {"area": ("live", "dead"), "cells": ("green", "red")}[measures]
@@ -402,14 +669,19 @@ def paired(rows, measures="area", unit="sample", split=False):
     ax.set_xlim(x[0] - 0.6, x[-1] + 0.6)
     keys = sorted(leg, key=lambda cj: (corder(list({c for c, _ in leg})).index(cj[0]), cj[1]))
     h, lab = [leg[k] for k in keys], [f"{nm(c)} {names[j]}" for c, j in keys]
-    if legend_at() == "side":
+    where = legend_at(len(keys) // 2)
+    if where == "side":
         _legend_side(fig, ax, h, lab, handlelength=1.2)
+    elif len(keys) > 4:
+        _legend_top(fig, ax, h, lab, handlelength=1.2)
     else:
         ax.legend(h, lab, loc="lower left", bbox_to_anchor=(0, 1.01), ncol=min(4, len(keys)), borderaxespad=0,
                   handlelength=1.2, columnspacing=1.2)
     one, many = _what(unit, split)
-    _note(fig, f"Each dot is one {one}. Bar: mean; error bars: SD between {many}. n per bar is in the table.", -0.06)
     fig.tight_layout()
+    _fit_labels(fig, [ax])
+    _note(fig, f"Each dot is one {one}. Bar: mean; error bars: SD between {many}. "
+          + _n_text(table, lambda t: t["group"], f"{many} per group"))
     return fig, pd.DataFrame(table)
 
 
@@ -417,7 +689,7 @@ def _particles(out_root, rows):
     """All cells from the used captures: folder, file, condition, channel, X, Area, width, um_per_px."""
     parts = []
     for r in rows.itertuples():
-        for ch, chan in (("C1", "live"), ("C2", "dead")):
+        for ch, chan in (("C1", "live"), ("C2", "dead")):     # without red there is no C2 file
             p = os.path.join(out_root, r.folder, "particles", f"{r.file}_{ch}.csv")
             if os.path.exists(p):
                 d = pd.read_csv(p, usecols=["Area", "X", "Y"])
@@ -430,6 +702,9 @@ def _particles(out_root, rows):
 def profile(out_root, rows, bands=8, units="um", unit="sample", panels=None):
     """Live and dead area in vertical bands, from the tube-center side (left) to the outer side,
     as % of each band's pixels. Built from area_profile.csv (16 bands per capture)."""
+    if CTX.get("spots"):
+        raise ValueError("These scans are separate places and weren't turned, so they have no center and outer side.")
+    green = green_only(rows)
     parts = []
     for r in rows[["condition", "sample", "position", "folder", "file"]].itertuples(index=False):
         p = os.path.join(out_root, r.folder, "area_profile.csv")
@@ -441,6 +716,8 @@ def profile(out_root, rows, bands=8, units="um", unit="sample", panels=None):
     if not parts:
         raise ValueError("No captures found in the finished folders.")
     b16 = pd.concat(parts, ignore_index=True)
+    if green:       # drawn as the first of the two channels
+        b16 = b16.assign(live_px=b16["stained_px"], dead_px=0)
     fine = int(b16["band"].max()) + 1
     b16["band"] = b16["band"] * bands // fine
     per_cap = b16.groupby(["condition", "sample", "position", "folder", "file", "band"], as_index=False)[
@@ -453,7 +730,8 @@ def profile(out_root, rows, bands=8, units="um", unit="sample", panels=None):
     scale = float(rows["um_per_px"].median()) if units == "um" else 1.0
     centers = (np.arange(bands) + 0.5) / bands * width * scale
     conds = corder(rep["condition"].unique())
-    chans = [c for c in ("live", "dead") if panels is None or c in panels]
+    chans = [c for c in (("live",) if green else ("live", "dead")) if panels is None or c in panels]
+    word = {"live": "stained" if green else "live", "dead": "dead"}
     fig, axes = plt.subplots(1, len(chans), figsize=(panel_w(PANEL[0]) * len(chans), size()[1]), squeeze=False)
     table = []
     ux = "µm" if units == "um" else "px"
@@ -463,30 +741,31 @@ def profile(out_root, rows, bands=8, units="um", unit="sample", panels=None):
             g = rep[rep["condition"] == c].groupby("band")[chan]
             mean, sd, n = g.mean().to_numpy(), g.std(ddof=1).fillna(0).to_numpy(), int(g.size().iloc[0])
             col = cond_color(c, chan)
-            ls = LINESTYLES[(i // len(CONDITION_COLORS)) % len(LINESTYLES)]  # only past 4 conditions
+            same = [g for g in conds if (CTX.get("parts") or {}).get(g, (g,))[0] == (CTX.get("parts") or {}).get(c, (c,))[0]]
+            ls = LINESTYLES[(same.index(c) if len(same) > 1 else i // len(CONDITION_COLORS)) % len(LINESTYLES)]  # days, or past 4 conditions
             ax.fill_between(centers, np.maximum(mean - sd, 0), mean + sd, color=col, alpha=0.15, lw=0)
             ax.plot(centers, mean, ls=ls, color=col, label=f"{nm(c)} (n={n})", zorder=2)
             for b in range(bands):
                 pt = ax.scatter([centers[b]], [mean[b]], s=49, color=col, edgecolor=INK, linewidth=1, zorder=3)
-                mark(pt, "dot", f"{nm(c)}, {centers[b]:.0f} {ux}\n{chan} area {mean[b]:.3g} % of band\nSD {sd[b]:.3g}, n {n}")
-                table.append({"area": chan, "condition": nm(c), "band_center": round(centers[b], 1),
+                mark(pt, "dot", f"{nm(c)}, {centers[b]:.0f} {ux}\n{word[chan]} area {mean[b]:.3g} % of band\nSD {sd[b]:.3g}, n {n}")
+                table.append({"area": word[chan], "condition": nm(c), "band_center": round(centers[b], 1),
                               "n": n, "mean_pct_of_band": round(mean[b], 4), "sd": round(sd[b], 4)})
-        ax.set_ylabel(L(f"{'Live' if chan == 'live' else 'Dead'} area (% of band)", _panel(pi, len(chans), "Y")))
+        ax.set_ylabel(L(f"{word[chan].capitalize()} area (% of band)", _panel(pi, len(chans), "Y")))
         ax.set_xlabel(L(f"Distance from center side ({ux})", "X axis"))
         ax.set_xlim(0, width * scale)
         _yaxis(ax)
         h, lab = ax.get_legend_handles_labels()
         for hh in h:  # the key shows the line with its point marker
             hh.set_marker("o"); hh.set_markeredgecolor(INK); hh.set_markeredgewidth(1)
-        if legend_at() == "top":
+        if legend_at(len(h)) == "top":
             _legend_top(fig, ax, h, lab, handlelength=2.4)
-        elif legend_at() == "side":
+        elif legend_at(len(h)) == "side":
             _legend_side(fig, ax, h, lab, handlelength=2.4)   # each panel has its own, and widens the figure
         else:
             ax.legend(h, lab, loc="upper right", handlelength=2.4)
-    _note(fig, f"Each capture split into {bands} bands from the tube center side (left) to the outer "
-          f"side (right). Dead = red pixels; live = green pixels with no red. Line: mean of {unit}s; band: SD.", -0.07)
     fig.tight_layout()
+    _note(fig, f"Each capture split into {bands} bands from the tube center side (left) to the outer "
+          f"side (right). {'' if green else 'Dead = red pixels; live = green pixels with no red. '}Line: mean of {unit}s; band: SD.")
     return fig, pd.DataFrame(table)
 
 
@@ -506,35 +785,38 @@ def scatter(out_root, rows, by="condition", folder=None, units="px", fixed=True,
     cells["a"] = cells["Area"] * (s ** 2)
     keys = corder(cells["condition"].unique()) if by == "condition" else list(rows["file"])
     keys = [k for k in keys if panels is None or k in panels]
-    ncol = min(4, len(keys))
+    n = len(keys)                                     # 3 or 4 beside each other, whichever leaves fewer empty places
+    ncol = n if n <= 4 else 3 if -n % 3 <= -n % 4 else 4
     nrow = int(np.ceil(len(keys) / ncol))
     fig, axes = plt.subplots(nrow, ncol, figsize=(panel_w(PANEL[0]) * ncol, size()[1] * nrow), squeeze=False,
                              sharex=True, sharey=True)
     width = float(rows["width_px"].median()) * (float(rows["um_per_px"].median()) if units == "um" else 1)
     table = []
+    green = green_only(rows)
+    count = lambda a, b: f"{a:,} colonies" if green else f"{a:,} green, {b:,} red"
     side = {}   # legend beside the panels: one for the whole figure
     for ax, k in zip(axes.flat, keys):
         d = cells[cells["condition" if by == "condition" else "file"] == k]
         cond = k if by == "condition" else rows["condition"].iloc[0]
-        for chan in ("live", "dead"):
+        for chan in ("live",) if green else ("live", "dead"):
             col = cond_color(cond, chan)
             e = d[d["channel"] == chan]
             ax.scatter(e["x"], e["a"], s=14, marker="o", color=col, alpha=1, linewidth=0,
                        label="Green (all stained)" if chan == "live" else "Red (dead)",
                        rasterized=True)  # points as a picture: small SVG
-            table.append({"panel": nm(k) if by == "condition" else k, "cells": chan, "n": len(e), "median_area": round(e["a"].median(), 2)
+            table.append({"panel": nm(k) if by == "condition" else k, "cells": "stained" if green else chan, "n": len(e), "median_area": round(e["a"].median(), 2)
                           if len(e) else None})
         nl, nd = (d["channel"] == "live").sum(), (d["channel"] == "dead").sum()
         if by == "condition":   # each condition has its own shades, so each panel has its own key, above the box
-            ax.set_title(f"{nm(k)}: {nl:,} green, {nd:,} red", fontsize=12, loc="left")
+            ax.set_title(f"{nm(k)}:{chr(10) if len(nm(k)) > 18 else ' '}{count(nl, nd)}", fontsize=12, loc="left")
             h1, _ = ax.get_legend_handles_labels()
             if legend_at() == "side":
                 side.update({(f"{nm(k)} {c}" if len(keys) > 1 else c.capitalize()): hh for c, hh in zip(("green", "red"), h1)})
             else:
-                ax.legend(h1, ["Green", "Red"], loc="lower right", bbox_to_anchor=(1, 1.0), ncol=2, fontsize=10,
+                ax.legend(h1, ["Green", "Red"][:len(h1)], loc="lower right", bbox_to_anchor=(1, 1.0), ncol=2, fontsize=10,
                           markerscale=1.8, handletextpad=0.1, columnspacing=0.8, borderaxespad=0.2)
         else:
-            ax.set_title(f"{k}: {nl:,} green, {nd:,} red", fontsize=12)
+            ax.set_title(f"{k}: {count(nl, nd)}", fontsize=12)
     for ax in axes.flat[len(keys):]:
         ax.set_visible(False)
     unit_x, unit_a = ("µm", "µm²") if units == "um" else ("px", "px")
@@ -546,6 +828,10 @@ def scatter(out_root, rows, by="condition", folder=None, units="px", fixed=True,
         over = int((cells["a"] > top).sum())
         if over:
             note = f"Area axis fixed at 0–{top:.0f} {'µm²' if units == 'um' else 'px'}: {over:,} larger colonies are off the top. "
+    elif green:     # a few large colonies hold most of the area, so on a plain axis the rest would be a flat line
+        axes[0, 0].set_xlim(0, width)
+        axes[0, 0].set_yscale("log")
+        note = "Log area axis. "
     h, lab = axes[0, 0].get_legend_handles_labels()
     if legend_at() == "side":
         side = side or dict(zip(lab, h))
@@ -553,12 +839,13 @@ def scatter(out_root, rows, by="condition", folder=None, units="px", fixed=True,
     elif by != "condition":
         fig.legend(h, lab, loc="upper left", ncol=2, markerscale=1.8, bbox_to_anchor=(0, 1.07),
                handletextpad=0.2)
-    _note(fig, note + "Each mark is one colony from the captures used.", -0.04)
-    for ax in axes[-1]:
-        ax.set_xlabel(L(f"X position, center side to outer ({unit_x})", "X axis"))
+    for ax in axes.flat[max(0, len(keys) - ncol):len(keys)]:      # the lowest panel of each column
+        ax.tick_params(labelbottom=True)
+        ax.set_xlabel(L(f"X position{'' if CTX.get('spots') else ', center side to outer'} ({unit_x})", "X axis"))
     for ax in axes[:, 0]:
         ax.set_ylabel(L(f"Area ({unit_a})", "Y axis"))
     fig.tight_layout()
+    _note(fig, note + "Each mark is one colony from the captures used.")
     return fig, pd.DataFrame(table)
 
 
@@ -568,8 +855,8 @@ def rc(p):
         f = min(28.0, max(6.0, float(p.get("font", 14))))
     except (TypeError, ValueError):
         f = 14.0
-    return plt.rc_context({"font.size": f, "axes.labelsize": f, "axes.titlesize": f, "xtick.labelsize": f - 2,
-                           "ytick.labelsize": f - 2, "legend.fontsize": f - 3})
+    return plt.rc_context({"font.size": f, "axes.labelsize": f, "axes.titlesize": f, "xtick.labelsize": max(SMALLEST, f - 2),
+                           "ytick.labelsize": max(SMALLEST, f - 2), "legend.fontsize": max(SMALLEST, f - 3)})
 
 
 def _title(fig):
@@ -590,7 +877,7 @@ def make(out_root, p, only=None, panels=None, fig_settings=None):
     rows, done = load(out_root, only)
     if rows.empty:
         if CTX.get("hidden"):
-            raise ValueError("Every saved folder is left out of the plots. Turn some back on above.")
+            raise ValueError("Every saved folder is left out of the plots. Turn some back on under All plots.")
         raise ValueError("No folder is saved yet. Save some on step 4 first.")
     kind = p.get("kind", "compare")
     if kind == "compare":
@@ -598,6 +885,9 @@ def make(out_root, p, only=None, panels=None, fig_settings=None):
         fig, t = compare(rows, p.get("measures", "area"), p.get("unit", "sample"),
                          "sample" if split == "sample" else bool(split),
                          p.get("style", "dots"), panels)
+    elif kind == "days":
+        fig, t = over_days(rows, p.get("measures", "area"), panels, p.get("dstyle", "lines"), p.get("value", "mean"),
+                           p.get("pvalues", True) not in (False, "0", "false"))
     elif kind == "profile":
         fig, t = profile(out_root, rows, int(p.get("bands", 8)), p.get("units", "um"), p.get("unit", "sample"), panels)
     elif kind == "scatter":
@@ -606,15 +896,16 @@ def make(out_root, p, only=None, panels=None, fig_settings=None):
     else:
         raise ValueError(f"unknown plot {kind}")
     _title(fig)
-    return fig, t, {"folders": done, "data": _data_sig(out_root, done), "n_captures": len(rows), "hidden": CTX.get("hidden", []),
-                    "labels": list(CTX["used_labels"]), "marks": list(CTX["marks"]),
-                    "colors": {c: {ch: cond_color(c, ch) for ch in ("live", "dead")} for c in CTX["all"]},
+    return fig, t, {"folders": done, "n_captures": len(rows), "hidden": CTX.get("hidden", []),
+                    "cautions": CTX.get("cautions", []), "legend": CTX.get("legend", ""), "labels": list(CTX["used_labels"]), "marks": list(CTX["marks"]),
+                    "colors": {c: {ch: cond_color(c, ch) for ch in ("live", "dead")} for c in CTX["all"] + CTX["lines"]},
                     "left_out": [list(x) for x in CTX["left_out"]]}
 
 
 def to_svg(fig):
     b = io.StringIO()
-    fig.savefig(b, format="svg", dpi=200)
+    with plt.rc_context({"svg.hashsalt": "plot"}):          # no date and no random ids: the same plot is the same text
+        fig.savefig(b, format="svg", dpi=200, metadata={"Date": None})
     plt.close(fig)
     return b.getvalue()
 
@@ -623,6 +914,7 @@ def file_stem(p):
     kind = p.get("kind", "compare")
     parts = {"compare": [p.get("measures", "area"), "by_" + p.get("unit", "sample"),
                          {"sample": "per_sample", True: "by_position"}.get(p.get("split"), ""), p.get("style", "dots")],
+             "days": [p.get("measures", "area"), p.get("dstyle", "lines"), "median" if p.get("value") == "median" else ""],
              "profile": [f"{p.get('bands', 8)}_bands", p.get("units", "um"), "by_" + p.get("unit", "sample")],
              "scatter": [p.get("by", "condition"), p.get("folder", "") if p.get("by") == "capture" else "",
                          p.get("units", "px")]}[kind]
@@ -632,36 +924,28 @@ def file_stem(p):
 _cache = {}
 
 
-def _data_sig(out_root, folders):
-    """Changes when any folder in the plot is processed or saved again."""
-    import hashlib
-    parts = []
-    for f in sorted(folders):
-        ri = os.path.join(out_root, f, "run_info.json")
-        parts.append([f, os.path.getmtime(ri) if os.path.exists(ri) else 0])
-    return hashlib.sha1(json.dumps(parts).encode()).hexdigest()[:12]
-
-
 def signature(out_root):
     """Changes whenever a folder finishes processing again."""
-    return tuple(sorted((ri, os.path.getmtime(ri)) for ri in glob.glob(os.path.join(out_root, "*", "run_info.json"))))
+    return tuple(sorted((ri, os.path.getmtime(ri)) for ri in core.matching(out_root, "*", "run_info.json")))
 
 
 def render(out_root, p, only=None, fig_settings=None):
     """SVG, table and info for the plot, cached until the options, figure settings or the finished
     folders change."""
     key = (out_root, json.dumps(p, sort_keys=True), json.dumps(fig_settings or {}, sort_keys=True),
-           signature(out_root), tuple(sorted(only)) if only is not None else None)
+           signature(out_root), json.dumps(_roles(out_root), sort_keys=True), tuple(sorted(only)) if only is not None else None)
     if key not in _cache:
         with _lock, rc(p):
             fig, t, info = make(out_root, p, only, fig_settings=fig_settings)
-            _cache[key] = (to_svg(fig), t, info)
+            svg = to_svg(fig)
+            # the same numbers, options and figure settings give the same drawing
+            _cache[key] = (svg, t, {**info, "drawing": hashlib.sha1(svg.encode()).hexdigest()[:12]})
         while len(_cache) > 40:
             _cache.pop(next(iter(_cache)))
     return _cache[key]
 
 
-PANEL_NAMES = {"live_density_pct": "Live area", "dead_density_pct": "Dead area", "dead_fraction_pct": "Dead share",
+PANEL_NAMES = {"stained_density_pct": "Stained area", "live_density_pct": "Live area", "dead_density_pct": "Dead area", "dead_fraction_pct": "Dead share",
                "green_count": "Green colonies", "red_count": "Red colonies", "live": "Live", "dead": "Dead"}
 
 
@@ -675,14 +959,14 @@ def clean_name(name):
 def panel_ids(out_root, p, only=None, fig_settings=None):
     """The panels of a plot, each of which can be saved on its own: [(name for the file, panel key)]."""
     kind = p.get("kind", "compare")
-    if kind == "compare":
-        if p.get("style") == "paired":
-            return []
-        return [(PANEL_NAMES[m], m) for m in SETS[p.get("measures", "area")]]
-    if kind == "profile":
-        return [("Live", "live"), ("Dead", "dead")]
     _start(p, fig_settings, file_stem(p))
     rows, _ = load(out_root, only)
+    if kind in ("compare", "days"):
+        if kind == "compare" and p.get("style") == "paired":
+            return []
+        return [(PANEL_NAMES[m], m) for m in sets(rows)[p.get("measures", "area")]]
+    if kind == "profile":
+        return [("Stained", "live")] if green_only(rows) else [("Live", "live"), ("Dead", "dead")]
     if p.get("by", "condition") == "capture":
         keys = list(rows[rows["folder"] == p.get("folder")]["file"])
     else:
@@ -691,7 +975,7 @@ def panel_ids(out_root, p, only=None, fig_settings=None):
 
 
 EXPORTS = (".png", ".svg", ".pdf")
-META = ".cellpipe"   # in plots/: what each saved plot is (options, figure settings, data), so the app knows it
+META = ".cellpipe"   # in plots/: what each saved plot is (options, figure settings, drawing), so the app knows it
 
 
 def save(out_root, p, only=None, fig_settings=None, name=None, formats=(".png",), panels=False):
@@ -728,7 +1012,7 @@ def save(out_root, p, only=None, fig_settings=None, name=None, formats=(".png",)
         out.append(stem + " - left out.csv")
     import datetime
     meta = {"name": name, "saved": datetime.datetime.now().isoformat(timespec="seconds"), "options": p,
-            "figure": fig_settings or {}, "data": info["data"], "formats": [e[1:] for e in formats],
+            "figure": fig_settings or {}, "drawing": render(out_root, p, only, fig_settings)[2]["drawing"], "formats": [e[1:] for e in formats],
             "panels": len(ids) > 1, "files": [os.path.relpath(x, d) for x in out],
             **{k: v for k, v in info.items() if k in ("folders", "n_captures", "hidden", "left_out")}}
     with open(os.path.join(d, META, name + ".json"), "w") as fh:
@@ -741,7 +1025,7 @@ def saved_list(out_root):
     options next to the images) are listed too, marked old."""
     d = os.path.join(out_root, "plots")
     out = []
-    for m in glob.glob(os.path.join(d, META, "*.json")):
+    for m in core.matching(d, META, "*.json"):
         try:
             e = json.load(open(m))
         except (OSError, ValueError):
@@ -749,7 +1033,7 @@ def saved_list(out_root):
         e["files"] = [f for f in e.get("files", []) if os.path.exists(os.path.join(d, f))]
         if e["files"]:
             out.append(e)
-    for m in glob.glob(os.path.join(d, "*.json")):
+    for m in core.matching(d, "*.json"):
         try:
             e = json.load(open(m))
         except (OSError, ValueError):
@@ -757,7 +1041,7 @@ def saved_list(out_root):
         if "options" not in e:
             continue
         stem = os.path.splitext(os.path.basename(m))[0]
-        files = sorted(f for f in (os.path.basename(x) for x in glob.glob(os.path.join(d, glob.escape(stem) + "*")))
+        files = sorted(f for f in (os.path.basename(x) for x in core.matching(d, glob.escape(stem) + "*"))
                        if (f.startswith(stem + ".") or f.startswith(stem + "__")) and not f.endswith(".json"))
         import datetime
         out.append({"name": stem, "old": True, "options": e["options"], "figure": e.get("figure"),
@@ -771,7 +1055,9 @@ def saved_list(out_root):
 
 
 def saved_entry(out_root, name):
-    return next((e for e in saved_list(out_root) if e["name"] == name), None)
+    """The saved plot of that name. Capitals don't matter: on most disks "alpha" and "Alpha" are the same file."""
+    found = [e for e in saved_list(out_root) if e["name"].casefold() == str(name).casefold()]
+    return next((e for e in found if e["name"] == name), found[0] if found else None)
 
 
 def remove_files(out_root, e, trash=None):
@@ -786,13 +1072,23 @@ def remove_files(out_root, e, trash=None):
             (trash or os.remove)(f)
 
 
-def saved_state(entries, p, fig_settings, data):
-    """Is the plot on screen saved? The newest saved plot with the same options: 'saved' if its
-    figure settings and data are the same too, else 'changed'."""
+def saved_state(out_root, p, fig_settings, table, drawing):
+    """Is the plot on screen saved? The newest saved plot with the same options: 'saved' if it looks
+    the same, else 'changed'. Processing or saving folders again doesn't matter as long as the plot
+    stays the same. Plots saved before the drawing was noted are compared by their numbers."""
+    def same_numbers(e):
+        try:
+            with open(os.path.join(out_root, "plots", e["name"] + ".csv"), encoding="utf-8", newline="") as fh:
+                return fh.read().replace("\r\n", "\n") == table.to_csv(index=False, lineterminator="\n")
+        except (OSError, UnicodeDecodeError):
+            return False
+
+    def settings(f):
+        return json.dumps(f or {}, sort_keys=True)
     key = json.dumps(p, sort_keys=True)
-    for e in entries:
+    for e in saved_list(out_root):
         if json.dumps(e.get("options"), sort_keys=True) == key:
-            same = (e.get("old") or json.dumps(e.get("figure") or {}, sort_keys=True) == json.dumps(fig_settings or {}, sort_keys=True)) \
-                and (e.get("old") or e.get("data") == data)
+            same = e.get("old") or (e["drawing"] == drawing if e.get("drawing") else
+                                    settings(e.get("figure")) == settings(fig_settings) and same_numbers(e))
             return {"name": e["name"], "saved": e["saved"], "state": "saved" if same else "changed", "old": bool(e.get("old"))}
     return None
