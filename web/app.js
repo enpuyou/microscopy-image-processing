@@ -80,8 +80,8 @@ const state=(step,f)=>{
 // What changed in a folder since it was saved. Only the counts go into the plots
 const CHANGED={brightness:'brightness',stacks:'z-stack sums',colonies:'colonies in z-stacks'};
 const changedText=f=>{const c=f.changed||[],x=c.filter(k=>CHANGED[k]).map(k=>CHANGED[k]),a=[...(c.includes('counts')?['counts']:[]),...x];
-  return a.length?`New: ${a.join(', ')}${c.includes('counts')?'':'. Same counts'}`:'Processed again, same counts'};
-const savedText=f=>f.status!=='done'?(f.saved==='saved'||f.saved==='outdated'?'<span class="st soft">Saved earlier, process again</span>':'<span class="st soft">–</span>'):
+  return a.length?`Changed: ${a.join(', ')}${c.includes('counts')?'':'. Counts the same'}`:'Processed again. Counts the same'};
+const savedText=f=>f.status!=='done'?(f.saved==='saved'||f.saved==='outdated'?'<span class="st soft">Saved with earlier settings</span>':'<span class="st soft">–</span>'):
   {saved:`<span class="st">${icon('done')}Saved</span>${f.saved_at?`<small>${esc(day(f.saved_at))}</small>`:''}`,unsaved:`<span class="st live">${icon('live')}Changes not saved</span><small>${changedText(f)}</small>`,none:`<span class="st live">${icon('live')}Not saved yet</span>`,outdated:`<span class="st live">${icon('live')}Not saved yet</span>`}[f.saved];
 const statusText=f=>{
   if(job.current===f.name)return `<span class="st live">${SPIN}Processing ${job.steps?`${job.step} of ${job.steps}`:''}</span>`;
@@ -108,11 +108,13 @@ function track(){
 function point(){const on=$('.stop[aria-current]'),p=$('#pos');if(!p)return;if(!on){p.style.opacity=0;return}const r=on.getBoundingClientRect(),q=p.parentNode.getBoundingClientRect();if(p.style.opacity!=='1')p.style.transition='none';p.style.width=r.width+'px';p.style.transform=`translateX(${r.left-q.left}px)`;p.offsetWidth;p.style.transition='';p.style.opacity=1}
 
 // ---------- images
-const thumb=(f,file,kind)=>{const r=row(f);return r&&r.status==='done'&&!D[f]?.left_out?.includes(file)&&!D[f]?.turning?`/rev/${enc(f)}/images/thumbs/${enc(file+(kind==='td'?'_TD':kind==='outlines'?'_outlines':''))}.jpg?v=${encodeURIComponent(r.version||'')}`:`/api/preview?folder=${encodeURIComponent(f)}&file=${encodeURIComponent(file)}&kind=${kind}&r=${D[f]?.captures?.find(c=>c.file===file)?.rot??0}&v=${S.settings.display.FITC}-${S.settings.display.TRITC}`};
+// small copies, from the app's cache; saved: of the saved version
+const thumbUrl=(f,file,v,saved)=>`/api/thumb?folder=${encodeURIComponent(f)}&file=${encodeURIComponent(file)}${saved?'&saved=1':''}&v=${encodeURIComponent(v||'')}`;
+const thumb=(f,file,kind)=>{const r=row(f);return r&&r.status==='done'&&!D[f]?.left_out?.includes(file)&&!D[f]?.turning?thumbUrl(f,file+(kind==='td'?'_brightfield':kind==='outlines'?'_outlines':'_composite'),r.version):`/api/preview?folder=${encodeURIComponent(f)}&file=${encodeURIComponent(file)}&kind=${kind}&r=${D[f]?.captures?.find(c=>c.file===file)?.rot??0}&v=${S.settings.display.FITC}-${S.settings.display.TRITC}`};
 // Scans without a red channel: stained area and colonies, no live and dead, one brightness range for all images
 const green=()=>S?.red===false,fixedCut=()=>S.settings.threshold==='fixed',   // what counts: from a level the user set, or Fiji's method
   cutAt=([lo,hi],p)=>Math.max(0,Math.round((lo+p/100*(hi-lo))*10)/10);
-const LAYERS={outlines:['Outlines','_outlines'],counted:['Counted',''],comp:['Composite',''],C1:['Green (all stained)','_C1'],C2:['Red (dead)','_C2'],TD:['Brightfield','_TD'],orig:['As scanned',''],zcomp:['Sum + brightfield','_composite'],zsum:['Sum',''],slover:['Slices + brightfield',''],slice:['Slices','']};
+const LAYERS={outlines:['Outlines','_outlines'],counted:['Counted',''],comp:['Composite','_composite'],C1:['Green (all stained)','_green'],C2:['Red (dead)','_red'],TD:['Brightfield','_brightfield'],orig:['As scanned','_composite'],zcomp:['Sum + brightfield','_composite_brightfield'],zsum:['Sum','_composite'],slover:['Slices + brightfield',''],slice:['Slices','']};
 const layerSrc=(name,file,f)=>layer==='counted'?`/api/counted?folder=${encodeURIComponent(name)}&file=${encodeURIComponent(file)}&v=${encodeURIComponent(f.version||'')}`:`/rev/${enc(name)}/images/${enc(file+LAYERS[layer][1])}.png?v=${encodeURIComponent(f.version||'')}`;
 // Image viewer. Two-finger scroll (or pinch) over the image zooms at the cursor, drag moves,
 // a click opens a large view. The zoom is kept per page, so the next capture shows the same spot.
@@ -281,6 +283,88 @@ function markBar(step,f,what){
 }
 function nextTodo(step,name,on){const i=F.findIndex(f=>f.name===name),n=[...F.slice(i+1),...F.slice(0,i)].find(f=>['live','fix'].includes(state(step,f)));return n?`<span class="small nextf"><a class="text" href="#${to(step,n.name)}">Next to look at: ${esc(n.name)}</a>${on?` <span class="kh">${kbd('Enter')}</span>`:''}</span>`:on?`<span class="small nextf"><a class="text" href="#${nextStep(step)[0]}">Next: ${nextStep(step)[1]}</a> <span class="kh">${kbd('Enter')}</span></span>`:''}
 // When every folder of a step is checked: where the work goes on
+// Step 4, one folder: what saving it would change, image by image, and what is in it
+const NUMS={green_count:['Green colonies',0],red_count:['Red colonies',0],stained_density_pct:['Stained area',2,'%'],live_density_pct:['Live area',2,'%'],dead_density_pct:['Dead area',2,'%'],dead_fraction_pct:['Dead share',1,'%'],green_threshold:['Green threshold',0],red_threshold:['Red threshold',0]};
+const numText=(k,v)=>v==null?'–':(+v).toFixed(NUMS[k][1])+(NUMS[k][2]||'');
+const spanText=r=>r?`${r[0]}–${r[1]}`:'–';
+let undoing=null;const LASTSAVE={};      // what the last save of a folder wrote, said on its page
+const wroteText=w=>`${plural(w.written,'image')} written, ${w.kept} kept as ${w.kept===1?'it was':'they were'}`;      // the image being put back as it was saved
+function folderSave(name,f,d){
+  const ri=d.run_info,diffs=d.differences||[],caps=(d.summary||[]).length,stk=(d.zstacks||[]).filter(z=>!z.error).length,
+    total=caps+stk,finder=`Show in ${S.platform==='Darwin'?'Finder':'folder'}`,
+    what=`${plural(caps,'image')}${stk?` and ${plural(stk,'z-stack sum')}`:''}`,
+    saveBtn=RO()||f.status==='outdated'||f.saved==='saved'?'':`<button class="btn" data-store="${esc(name)}">Save ${esc(name)}</button>`,
+    show=f.saved==='none'?'':`<button class="btn quiet" data-reveal="${esc(name)}"${f.saved==='saved'?'':' data-tip="The saved version"'}>${finder}</button>`;
+  let head,lede,body='';
+  if(f.status==='outdated'){
+    head=`Process again before saving.${f.saved==='none'||!f.saved_at?'':` The plots still show the version saved ${esc(day(f.saved_at))}.`}`;lede='';
+  }else if(f.saved==='saved'){
+    head=`Saved ${esc(day(f.saved_at))}. The plots use it.`;
+    const w=LASTSAVE[name];
+    lede=`${w?`Just saved: ${wroteText(w)}. `:''}To change it, adjust on step 2 or 3, then save again.`;
+  }else if(f.saved==='unsaved'){
+    const counts=diffs.some(x=>x.numbers.length||x.change!=='changed'||x.use),same=Math.max(0,total-diffs.filter(x=>x.change!=='removed').length);
+    head=diffs.length?`${plural(diffs.length,'image')} changed since you saved on ${esc(day(f.saved_at))}.`:`Processed again. Nothing changed since you saved on ${esc(day(f.saved_at))}.`;
+    const nw=diffs.filter(x=>x.change!=='removed').length,gone=diffs.length-nw;
+    lede=`Plots show the saved version until you save again. ${nw?`Saving updates only ${nw===1?'this image':`these ${nw} images`}${gone?` and removes ${plural(gone,'image')} left out`:''}; the other ${same} stay as saved.`:gone?`Saving removes ${plural(gone,'image')} left out; the others stay as saved.`:'Saving changes no image.'} ${counts?'<b class="live">The counts change, so the plots will too.</b>':'The counts stay the same.'}`;
+  }else{
+    head='Not saved yet. Plots will show it once you save.';
+    lede=`Saving puts ${what}, their counts and tables in <code data-tip="${esc(S.config.output)}/${esc(name)}">${esc(name)}</code> in the results folder.`;
+  }
+  const checks=f.status==='done'&&f.saved!=='saved'?`<p class="small fchecks">${[['positions','Positions'],['images','Images and counts']].map(([k,t])=>`<span class="st">${icon(f.checks[k]?'done':'live')}${t} ${f.checks[k]?`checked${f.checked_at?.[k]?` ${esc(day(f.checked_at[k]))}`:''}`:'<span class="live">not checked yet</span>'}</span>`).join('')}</p>`:'';
+  if(f.saved==='unsaved'&&diffs.length)body=`<section class="part"><h2>Changed since you saved</h2><ul class="fchgs">${diffs.map(x=>changeRow(name,f,x)).join('')}</ul></section>`;
+  return `<h1 class="say"><span>${esc(name)}</span>${head}</h1>${oldNote(f)}${lede?`<p class="lede">${lede}</p>`:''}
+    <div class="actions">${saveBtn}${show}</div>${checks}${body}${folderDetails(name,f,d,ri)}`;
+}
+function changeRow(name,f,x){
+  const saved=thumbUrl(name,x.file+'_composite',f.saved_at,1),
+    now=thumbUrl(name,x.file+'_composite',f.version),
+    pic=(src,t,none)=>`<figure>${src?`<img src="${src}" alt="" loading="lazy" decoding="async">`:`<i>${none}</i>`}<figcaption>${t}</figcaption></figure>`,
+    lines=[],label=x.stack?'z-stack sum':'';
+  if(x.change==='removed')lines.push(`Left out on step 2. Saving removes it from the results${x.stack?'':' and counts'}.`);
+  if(x.change==='added')lines.push('New since you saved.');
+  if(x.turned)lines.push(`Turned ${x.turned[0]}° → ${x.turned[1]}° on step 2.`);
+  if(x.use){const u=v=>v.use?'used':v.retake_of?`replaced by ${esc(v.retake_of)}`:'not used';lines.push(`${cap(u(x.use[0]))} → ${u(x.use[1])}.`)}
+  if(x.display){const ch=Object.keys({...x.display[0],...x.display[1]}).filter(c=>spanText(x.display[0]?.[c])!==spanText(x.display[1]?.[c]));
+    lines.push(`Brightness and contrast: ${ch.map(c=>`${cap(CHN[c]||c)} <span class="num">${spanText(x.display[0]?.[c])} → ${spanText(x.display[1]?.[c])}</span>`).join(', ')}.${x.stack?' Only how the picture looks.':''}`)}
+  if(x.colonies)lines.push(`Colonies found again: <span class="num">${x.colonies[0]??'none'} → ${x.colonies[1]??'none'}</span>.`);
+  if(x.change==='changed'&&!x.stack&&!x.numbers.length&&!x.use)lines.push('Counts the same.');
+  const nums=x.numbers.length?`<dl class="fnums">${x.numbers.filter(([k])=>NUMS[k]).map(([k,a,b])=>`<dt>${NUMS[k][0]}</dt><dd class="num">${numText(k,a)} → <b>${numText(k,b)}</b></dd>`).join('')}</dl>`:'';
+  const busy=undoing===name+'/'+x.file,ro=RO(),
+    act=x.undo&&!ro?`<button class="btn quiet sm" data-undo="${esc(x.file)}" data-tip="Put back the saved brightness and contrast, and the counts made with them" ${undoing?'disabled':''}>${busy?SPIN:''}Undo</button>`:
+      x.turned||x.use||x.change!=='changed'&&!x.stack?`<a class="text" href="#${to('positions',name)}">Undo on step 2</a>`:'';
+  return `<li class="fchg"><div class="pics">${pic(x.change==='added'?'':saved,'Saved','Not saved')}${pic(x.change==='removed'?'':now,'Now','Left out')}</div>
+    <div class="what"><h3>${x.change==='removed'?esc(x.file):`<a href="#${to('images',name,x.file)}">${esc(x.file)}</a>`}${label?` <span class="soft">${label}</span>`:''}</h3>${lines.map(l=>`<p class="small">${l}</p>`).join('')}${nums}</div>
+    <div class="do">${act}</div></li>`;
+}
+// What a results folder holds, each part explained where it is
+const FILEDIRS=old=>{const one=green(),area=one?'stained area':'live and dead areas';return {
+  '':['This folder',{'summary.csv':`one row per image: its colony counts and ${area}`,'area_profile.csv':`the ${area} in 16 bands, ${spots()?'from left to right':'from the tube-center side to the outer side'}`,'run_info.json':'how it was made: settings and scan files','warnings.txt':'the notes from processing'}],
+  'images':['images/',`The pictures of each image: <i>_composite</i> ${one?'green':'green and red together'}, <i>_green</i>${one?'':', <i>_red</i>'}, <i>_brightfield</i>, and <i>_outlines</i> with the counted colonies outlined. <i>SUM_…</i> are z-stack sums, <i>_composite_brightfield</i> over brightfield.${old?' Saved by an earlier version, so named the old way: <i>Captured 1.png</i> green and red, <i>_C1</i> green, <i>_C2</i> red, <i>_TD</i> brightfield, and a sum’s <i>_composite</i> is over brightfield. The next save renames them.':''}`],
+  'particles':['particles/',`One table per image and colour (<i>_green</i>${one?'':', <i>_red</i>'}${old?'; named <i>_C1</i>, <i>_C2</i> by an earlier version':''}): every counted colony with its size and place, in Fiji's columns.`],
+  'raw_oriented':['raw_oriented/','The scans turned like the pictures, as 16-bit TIFFs to reopen in Fiji (z-stack sums 32-bit).'],
+  'colonies':['colonies/','The colonies found in the z-stack sums.']}};
+function folderDetails(name,f,d,ri){
+  // the saved folder's files, each shown in Finder; a folder never saved has only the hidden working copy: plain names
+  const where=d.files_saved?name:'',tip=`Show in ${S.platform==='Darwin'?'Finder':'folder'}`,
+    old=d.files_old_names,
+    g=d.files.reduce((a,p)=>{const i=p.lastIndexOf('/'),k=i<0?'':p.slice(0,i);(a[k]||=[]).push(p);return a},{}),FD=FILEDIRS(old),notes=ri.warnings,st=ri.settings,
+    order=Object.keys(g).sort((x,y)=>((Object.keys(FD).indexOf(x)+1||99)-(Object.keys(FD).indexOf(y)+1||99))||x.localeCompare(y)),
+    link=(k,p)=>{const n=k?p.slice(k.length+1):p;return !where?esc(n):`<button class="text" data-reveal="${esc(where)}/${esc(p)}" data-exact data-tip="${tip}">${esc(n)}</button>`},
+    dir=(k,t)=>!where?t:`<button class="text" data-reveal="${esc(where)}${k?'/'+esc(k):''}" data-tip="${tip}">${t}</button>`;
+  const made=`<dl><dt>Processed</dt><dd>${esc(day(ri.finished))}${ri.edited?`, images adjusted ${esc(day(ri.edited))}`:''}</dd>
+    ${f.counted?`<dt>Counted</dt><dd>${esc(f.counted)}</dd>`:''}<dt>Smallest colony</dt><dd>${st.min_size>1?`${st.min_size} px`:'any size'}</dd>
+    ${st.engine==='imagej'?'<dt>Counted with</dt><dd>Fiji</dd>':''}
+    <dt>Brightness</dt><dd>${f.adjusted?`${plural(f.adjusted,'image')} with ${f.adjusted===1?'its':'their'} own, the others standard`:'standard for all images'}</dd></dl>`;
+  return `<section class="part fmade"><div class="two"><div><h2>How it was made</h2>${made}</div>${notes.length?`<div><h2>Notes from processing</h2><ul class="small">${notes.map(w=>`<li>${esc(human(w))}</li>`).join('')}</ul></div>`:''}</div></section>
+  <section class="part"><h2>Files${where&&f.saved==='unsaved'&&f.saved_at?` <span class="soft" style="font-weight:400">as saved ${esc(day(f.saved_at))}</span>`:''}</h2><div class="fgroups">${order.map(k=>{const [t,x]=FD[k]||[k+'/',''],a=g[k];
+    if(k==='')return `<div class="fg"><div class="fgn">${dir('',t)}</div><dl class="fgl">${[...a].sort((p,q)=>((Object.keys(x).indexOf(p)+1||99)-(Object.keys(x).indexOf(q)+1||99))||p.localeCompare(q)).map(p=>`<dt>${link('',p)}</dt><dd class="soft">${x[p]||''}</dd>`).join('')}</dl></div>`;
+    return `<div class="fg"><div class="fgn">${dir(k,esc(t))} <span class="soft num">${a.length}</span></div><div><p class="small soft">${x}</p><details class="small" data-k="fg-${esc(k)}" ${openP('fg-'+k)?'open':''}><summary>${plural(a.length,'file')}</summary><div class="tree">${a.map(p=>`<div>${link(k,p)}</div>`).join('')}</div></details></div></div>`}).join('')}</div></section>`;
+}
+async function undo(name,file){if(undoing)return;undoing=name+'/'+file;draw();
+  try{const d=await api('/api/undo',{folder:name,file});D[name]=d;const f=row(name);if(f)Object.assign(f,{version:d.version,saved:d.saved,changed:d.changed,adjusted:d.adjusted,qc:d.qc,green:d.green,red:d.red,stained:d.stained,checks:d.checks,checked_at:d.checked_at,seen:d.seen,recheck:d.recheck});say(`${file} is back as it was saved`,4000)}
+  catch(e){say(e.message,6000)}finally{undoing=null;draw()}}
+main.addEventListener('click',e=>{const b=e.target.closest('[data-undo]');if(b)undo(route()[1].split('/')[0],b.dataset.undo)});
 const nextStep=step=>F.some(f=>f.status!=='done')?['folders',`process ${F.every(f=>f.status==='new')?'the folders':'the folders left'}`]:step==='positions'?['images','check images and counts']:['files','save the results'];
 const looked=f=>{const v=new Set(f.seen||[]),a=f.to_see||[];return f.status==='done'&&a.length?`${a.filter(x=>v.has(x)).length} of ${plural(a.length,'image')} looked at`:''}
 const need=(step,f)=>f.status==='new'?`<h1 class="say">${esc(f.name)} isn't processed yet <span>Process it on the first page, then come back.</span></h1><div class="actions"><button class="btn" data-process="${esc(f.name)}">Process ${esc(f.name)}</button><a class="text" href="#folders">Back to folders</a></div>`:'';
@@ -319,7 +403,7 @@ const views={
     const area=one?`<div><h3>Stained area</h3><dl><dt>Stained</dt><dd><b>${pct(cur.stained_density_pct)}</b> of the image</dd></dl></div>`:`<div><h3>${term('Live and dead area','Red counts as dead, also where it is green too. Green without red is live.\nDead share is the dead part of the stained area. A colony can be partly dead, so it goes by area, not by number of colonies.')}</h3>${has?`<dl><dt>Live</dt><dd><b>${pct(cur.live_density_pct)}</b> of the image</dd><dt>Dead</dt><dd><b>${pct(cur.dead_density_pct)}</b> of the image</dd><dt>Dead share</dt><dd><b>${pct(cur.dead_fraction_pct,1)}</b> of stained area</dd></dl>`:'<p class="small warn">Process this folder again to get live and dead area.</p>'}</div>`;
     // Green and red side by side: one row per measure, so the two channels compare across a line.
     // The last tbody holds the black/white point sliders for this capture (same three columns).
-    const rows=[[term('Colonies',`Separate stained spots${S.settings.min_size>1?` of ${S.settings.min_size} px or more`:''}, found as Fiji's Analyze Particles does. A speck counts as much as a large colony.${one?'':' Green includes the dead ones.'}`),c=>`<b>${cur[c+'_count']}</b>`,'none'],...(oneSize()||cur.green_n_10px_plus==null?[]:[[term('10+ px','The colonies of 10 px or more, so without the specks. The smallest size that is counted is set on step 1.'),c=>cur[c+'_n_10px_plus']??'–']]),[term('Threshold',fixedCut()?`Pixels brighter than this count as stained, in the scan's own numbers (0 to 4095). The share of full is set on step 1. Brightness and contrast move the number, not the share.`:`Pixels at or above this count as stained, in the scan's own numbers (0 to 4095), and as a share of full. Picked for each image by Fiji's “Default” method, on the ${S.settings.threshold_on==='raw'?'raw image':'image as shown, so brightness and contrast move it'}.`),c=>{const t=cur[c+'_threshold'],[lo,hi]=rangesOf(cur)[CH[c]];return t==null?'none, no signal':!fixedCut()&&S.settings.threshold_on==='raw'?`${t} of 4095`:`${Math.round(t)}, ${Math.round(100*(t-lo)/(hi-lo))}% of full`}],['Total area',c=>`${cur[c+'_area_px']} px`],...(oneSize()?[]:[[term('Sizes','Colonies of 1, 2–4, 5–9, and 10 px or more, light to dark. Many tiny ones can mean noise.'),c=>mix(cur,c)]]),[term('Saturated',`Pixels at the camera's maximum, so their real brightness is lost. ${fixedCut()?'They count as stained either way.':`Flagged above ${Q.saturated_pct}%.`}`),c=>`${cur[c+'_saturated_pct'].toFixed(2)}% of pixels`,'sat'],fixedCut()&&cur.green_background_top!=null?[term('Background','How bright the darker half of the image gets. Flagged above the threshold, because part of it then counts as stained.'),c=>`up to ${cur[c+'_background_top']} of 4095`,'bg']:[term('Background','The median brightness of the image. Most of an image is empty, so this is near 0.'),c=>`${Math.round(cur[c+'_background'])} of 4095`],['Colony list',c=>`<button class="text" data-reveal="${esc(d.rel)}/particles/${esc(cur.file)}_${c==='green'?'C1':'C2'}.csv">Show CSV</button>`]];
+    const rows=[[term('Colonies',`Separate stained spots${S.settings.min_size>1?` of ${S.settings.min_size} px or more`:''}, found as Fiji's Analyze Particles does. A speck counts as much as a large colony.${one?'':' Green includes the dead ones.'}`),c=>`<b>${cur[c+'_count']}</b>`,'none'],...(oneSize()||cur.green_n_10px_plus==null?[]:[[term('10+ px','The colonies of 10 px or more, so without the specks. The smallest size that is counted is set on step 1.'),c=>cur[c+'_n_10px_plus']??'–']]),[term('Threshold',fixedCut()?`Pixels brighter than this count as stained, in the scan's own numbers (0 to 4095). The share of full is set on step 1. Brightness and contrast move the number, not the share.`:`Pixels at or above this count as stained, in the scan's own numbers (0 to 4095), and as a share of full. Picked for each image by Fiji's “Default” method, on the ${S.settings.threshold_on==='raw'?'raw image':'image as shown, so brightness and contrast move it'}.`),c=>{const t=cur[c+'_threshold'],[lo,hi]=rangesOf(cur)[CH[c]];return t==null?'none, no signal':!fixedCut()&&S.settings.threshold_on==='raw'?`${t} of 4095`:`${Math.round(t)}, ${Math.round(100*(t-lo)/(hi-lo))}% of full`}],['Total area',c=>`${cur[c+'_area_px']} px`],...(oneSize()?[]:[[term('Sizes','Colonies of 1, 2–4, 5–9, and 10 px or more, light to dark. Many tiny ones can mean noise.'),c=>mix(cur,c)]]),[term('Saturated',`Pixels at the camera's maximum, so their real brightness is lost. ${fixedCut()?'They count as stained either way.':`Flagged above ${Q.saturated_pct}%.`}`),c=>`${cur[c+'_saturated_pct'].toFixed(2)}% of pixels`,'sat'],fixedCut()&&cur.green_background_top!=null?[term('Background','How bright the darker half of the image gets. Flagged above the threshold, because part of it then counts as stained.'),c=>`up to ${cur[c+'_background_top']} of 4095`,'bg']:[term('Background','The median brightness of the image. Most of an image is empty, so this is near 0.'),c=>`${Math.round(cur[c+'_background'])} of 4095`],['Colony list',c=>`<button class="text" data-reveal="${esc(d.rel)}/particles/${esc(cur.file)}_${c}.csv">Show CSV</button>`]];
     if(!z)adj=withHeld({name,file:cur.file,...rangesOf(cur)});
     const chans=z?'':`<table class="ch">${CHCOLS}<thead><tr><td></td><th scope="col">Green${one?'':' (all stained)'}</th>${one?'':'<th scope="col">Red (dead)</th>'}</tr></thead><tbody>${rows.map(([t,v,w])=>`<tr><th scope="row">${t}</th>${cols.map(c=>`<td class="${w&&why(w,c)?'warn':''}">${w?val(v(c),w,c):v(c)}</td>`).join('')}</tr>`).join('')}</tbody>${f.status==='done'?adjRows(cur):''}</table>`;
     return `${folderNav('images',name)}<h1 class="say" style="max-width:none"><span>Are the images good, and what was counted?</span>${esc(name)}: ${one?`${mean('stained_density_pct').toFixed(2)}% of the image is stained`:has?`${mean('dead_fraction_pct').toFixed(1)}% of the stained area is dead`:`${mean('green_count').toFixed(0)} green and ${mean('red_count').toFixed(0)} red colonies per capture`}${flagged.length?`, <em class="warn" style="font-style:normal">${plural(flagged.length,'capture')} flagged</em>`:''}.</h1>
@@ -338,23 +422,15 @@ const views={
   },
   files(name){
     if(name&&row(name)){const f=row(name),d=D[name];if(f.status==='new')return folderNav('files',name)+need('files',f);if(!d?.files)return folderNav('files',name)+loadingMsg(name);
-      const ri=d.run_info,g=d.files.reduce((a,p)=>{const k=p.includes('/')?p.split('/')[0]:'';(a[k]||=[]).push(p);return a},{});
-      const saved=f.saved==='saved',where=saved?name:d.rel;
-      return `${folderNav('files',name)}<h1 class="say"><span>${esc(name)}</span>${saved?`Saved: ${plural(d.files.length,'file')}, ready for plotting.`:f.status==='outdated'?`Needs processing again before it can be saved.${f.saved==='none'?'':' An earlier save is there.'}`:f.saved==='unsaved'?`Changes not saved yet. ${changedText(f)}.`:'Not saved yet.'}</h1>
-      ${oldNote(f)}
-      ${saved||f.status==='outdated'?'':`<p class="lede">Saving copies these ${plural(d.files.length,'file')} into <code>${esc(S.config.output)}/${esc(name)}</code>${f.saved==='unsaved'?', replacing the earlier save':''}. Until then they are a working copy that the plots don't use.${f.adjusted?` ${plural(f.adjusted,'capture')} with adjusted brightness and contrast.`:''}</p>`}
-      <div class="actions">${saved||RO()||f.status==='outdated'?'':`<button class="btn" data-store="${esc(name)}">Save ${esc(name)}</button>`}<button class="btn quiet" data-reveal="${esc(where)}">Show in ${S.platform==='Darwin'?'Finder':'folder'}</button><button class="text" data-reveal="${esc(where)}/summary.csv">Show summary.csv</button></div>
-      <div class="two part" style="margin-top:28px"><div class="facts"><div><h3>When</h3><dl><dt>Processed</dt><dd>${esc(day(ri.finished))}${ri.edited?`, adjusted ${esc(day(ri.edited))}`:''}</dd><dt>Positions checked</dt><dd>${f.checks.positions?(f.checked_at?.positions?esc(day(f.checked_at.positions)):'yes, time not recorded'):'not yet'}</dd><dt>Images checked</dt><dd>${f.checks.images?(f.checked_at?.images?esc(day(f.checked_at.images)):'yes, time not recorded'):'not yet'}</dd><dt>Saved</dt><dd>${saved?(ri.saved?esc(day(ri.saved)):'yes'):'not yet'}</dd></dl></div><div><h3>Settings</h3><dl><dt>Engine</dt><dd>${ri.settings.engine==='imagej'?'Fiji':'Python'}</dd><dt>Smallest particle</dt><dd>${ri.settings.min_size||'any'}${ri.settings.min_size?' px':''}</dd><dt>Green display</dt><dd>${ri.settings.display.FITC.join(' to ')}</dd>${(ri.channels||['TRITC']).includes('TRITC')?`<dt>Red display</dt><dd>${ri.settings.display.TRITC.join(' to ')}</dd>`:''}</dl></div><div><h3>Versions</h3><dl>${Object.entries(ri.versions).map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl></div></div>
-      <div class="facts"><div><h3>What's in it</h3><dl><dt>summary.csv</dt><dd>one row per capture: layout, ${green()?'stained':'live and dead'} area, colony counts, quality</dd><dt>area_profile.csv</dt><dd>${green()?'stained':'live and dead'} pixels in 16 bands from ${spots()?'left to right':'the tube-center side to the outer side'}</dd><dt>particles/</dt><dd>one CSV per capture and channel, Fiji's columns</dd><dt>images/</dt><dd>composite, channels, brightfield, outlines, z-stack sums (SUM_…)</dd><dt>raw_oriented/</dt><dd>turned TIFFs to reopen in Fiji: 16-bit captures, 32-bit z-stack sums</dd><dt>run_info.json</dt><dd>settings, versions and input files</dd></dl></div>${ri.warnings.length?`<div><h3>Notes from processing</h3><ul class="small">${ri.warnings.map(w=>`<li>${esc(human(w))}</li>`).join('')}</ul></div>`:''}</div></div>
-      <section class="part"><h2>Files</h2>${Object.entries(g).map(([k,a])=>`<details ${k===''?'open':''}><summary class="small" style="cursor:pointer;padding:6px 0">${k?esc(k)+'/':'This folder'} (${a.length})</summary><div class="tree">${a.map(p=>/\.(png|jpg)$/.test(p)?`<div><a href="/rev/${enc(name)}/${enc(p)}" target="_blank">${esc(k?p.slice(k.length+1):p)}</a></div>`:`<div><button class="text" style="color:inherit" data-reveal="${esc(where)}/${esc(p)}">${esc(k?p.slice(k.length+1):p)}</button></div>`).join('')}</div></details>`).join('')}</section>`;
+      return folderNav('files',name)+folderSave(name,f,d);
     }
     const c=S.config,saved=F.filter(f=>f.saved==='saved'&&f.status==='done'),ready=F.filter(f=>f.status==='done'&&f.saved!=='saved'),unchecked=ready.filter(f=>!f.checks.images).length,newer=ready.filter(f=>f.saved==='unsaved'),only=newer.filter(f=>!f.changed.includes('counts'));
-    return `<div class="bar"><span>Step 4</span></div><h1 class="say"><span>Save the results</span>${newer.length?`${newer.length} of ${plural(F.length,'folder')} ${newer.length===1?'has':'have'} changes since the last save.`:!saved.length&&old().some(f=>f.saved!=='none')?`${plural(old().filter(f=>f.saved!=='none').length,'folder')} saved earlier, with other settings.`:`${saved.length} of ${plural(F.length,'folder')} saved.`}</h1>
-    <p class="lede">Plots use saved folders only. Saving copies them from the working copy to <code>${esc(c.output)}</code>.${only.length?` ${only.length===ready.length?(only.length===1?'The folder':`All ${only.length} folders`)+' to save':`${only.length} of the ${plural(ready.length,'folder')} to save`} ${only.length===1?'has':'have'} the same counts as before, so the plots stay the same.`:''}</p>
+    return `<div class="bar"><span>Step 4</span></div><h1 class="say"><span>Save the results</span>${newer.length?`${newer.length} of ${plural(F.length,'folder')} changed since you saved them.`:!saved.length&&old().some(f=>f.saved!=='none')?`${plural(old().filter(f=>f.saved!=='none').length,'folder')} saved with earlier settings.`:`${saved.length} of ${plural(F.length,'folder')} saved. Plots show only these.`}</h1>
+    <p class="lede">Saving puts each folder's images, counts and tables in the results folder <code data-tip="${esc(c.output)}">${esc(base(c.output))}</code>.${newer.length||(!saved.length&&old().some(f=>f.saved!=='none'))?' Plots show only saved folders.':''}${only.length?` ${only.length===1&&ready.length===1?'This folder has':`${only.length} of these ${only.length===1?'has':'have'}`} the same counts as before. ${only.length===1?'Its':'Their'} plots won't change.`:''}</p>
     <div class="actions">${ready.length&&!RO()?`<button class="btn" data-store="*">Save ${plural(ready.length,'folder')}</button>`:''}${!ready.length&&saved.length&&!RO()?'<a class="btn" href="#plots">Next: plots</a>':''}<button class="btn quiet" data-reveal="">Show in ${S.platform==='Darwin'?'Finder':'folder'}</button>${saved.length?'<button class="text" data-reveal="experiment_summary.csv">Show experiment_summary.csv</button>':''}</div>
-    ${old().length?`<div class="pnote"><p><b>${plural(old().length,'folder')} ${old().length===1?'needs':'need'} processing again before saving.</b> ${whyOld(old())}</p>${againBtn(old())}</div>`:''}
-    ${unchecked?`<p class="small warn" style="margin-top:10px">${plural(unchecked,'folder')} of these ${unchecked===1?'is':'are'} not checked on step 3 yet.</p>`:''}
-    <div class="scroll part" style="margin-top:20px"><table><thead><tr><th>Folder</th><th>Processing</th><th>Positions</th><th>Images and counts</th><th>Adjusted</th><th>Saved</th></tr></thead><tbody>${F.map(f=>`<tr class="go" data-open="${esc(to('files',f.name))}"><td><b>${esc(f.name)}</b></td><td>${statusText(f)}</td>${['positions','images'].map(s=>`<td><span class="st">${icon(state(s,f))}${{done:'Checked',live:'Not checked',fix:'Look again',ahead:'–'}[state(s,f)]}</span>${state(s,f)==='done'&&f.checked_at?.[s]?`<small>${esc(day(f.checked_at[s]))}</small>`:''}${s==='images'&&looked(f)?`<small>${looked(f)}</small>`:''}</td>`).join('')}<td class="num small">${f.adjusted?plural(f.adjusted,'capture'):'–'}</td><td>${savedText(f)}</td></tr>`).join('')}</tbody></table></div>${F.some(f=>f.plots)?methodsBox():''}`;
+    ${old().length?`<div class="pnote"><p><b>Process ${plural(old().length,'folder')} again before saving.</b> ${whyOld(old())}</p>${againBtn(old())}</div>`:''}
+    ${unchecked?`<p class="small warn" style="margin-top:10px">${plural(unchecked,'folder')} not checked on step 3 yet. You can still save ${unchecked===1?'it':'them'}.</p>`:''}
+    <div class="scroll part" style="margin-top:20px"><table><thead><tr><th>Folder</th><th>Processing</th><th>Positions</th><th>Images and counts</th><th>Brightness changed</th><th>Saved</th></tr></thead><tbody>${F.map(f=>`<tr class="go" data-open="${esc(to('files',f.name))}"><td><b>${esc(f.name)}</b></td><td>${statusText(f)}</td>${['positions','images'].map(s=>`<td><span class="st">${icon(state(s,f))}${{done:'Checked',live:'Not checked',fix:'Look again',ahead:'–'}[state(s,f)]}</span>${state(s,f)==='done'&&f.checked_at?.[s]?`<small>${esc(day(f.checked_at[s]))}</small>`:''}${s==='images'&&looked(f)?`<small>${looked(f)}</small>`:''}</td>`).join('')}<td class="num small">${f.adjusted?plural(f.adjusted,'image'):'–'}</td><td>${savedText(f)}</td></tr>`).join('')}</tbody></table></div>${F.some(f=>f.plots)?methodsBox():''}`;
   },
   plots(){
     const done=F.filter(f=>f.plots);
@@ -446,19 +522,40 @@ let Recent={total:0,list:[]};   // other experiments used on this computer, from
 const pastData=r=>esc(JSON.stringify({input:r.input,output:r.output})),pastName=r=>base(r.input||r.output);
 function recents(){const a=Recent.list.filter(r=>r.state!=='away'&&r.state!=='gone').slice(0,3),twin=r=>[...a,S.config].filter(x=>pastName(x)===pastName(r)).length>1;
   return a.map(r=>`<button class="btn quiet little" data-recent="${pastData(r)}" ${job.running?'disabled':''} data-tip="${esc(`${r.input||'Results only'}\nResults: ${r.output||'none yet'}${r.saved?`\n${plural(r.saved,'folder')} saved`:''}`)}"><span>${esc(pastName(r))}</span>${twin(r)?`<small>${esc(base((r.output||r.input).split(/[\\/]/).slice(0,-1).join('/'))+'/'+base(r.output||r.input))}</small>`:''}</button>`).join('')+(Recent.total?`<button class="act" data-allrecent>All ${Recent.total+(S.config.input||S.config.output?1:0)}</button>`:'')}
-// The history: every experiment used on this computer, the latest first
+// The history: every experiment used on this computer, the latest first. One line each: what it is, what is there, when
 let Past=null,pastQ='';
-async function openPast(){const g=$('#past');pastQ='';Past=null;drawPast();g.showModal();try{Past=(await api('/api/recent?all=1')).list}catch(e){g.close();return say(e.message)}drawPast()}
-const ago=t=>{if(!t)return 'Opened before';const d=new Date(t),n=Math.round((new Date().setHours(0,0,0,0)-new Date(t).setHours(0,0,0,0))/864e5);return n<1?'Today':n===1?'Yesterday':n<7?d.toLocaleDateString([],{weekday:'long'}):d.toLocaleDateString([],{month:'short',day:'numeric',...(d.getFullYear()===new Date().getFullYear()?{}:{year:'numeric'})})};
-function drawPast(){const g=$('#past'),w=pastQ.toLowerCase(),a=(Past||[]).filter(r=>!w||`${r.input} ${r.output}`.toLowerCase().includes(w));let when='';
-  const there=r=>[['Scans',!r.input?'none chosen':r.scans||(r.offloaded?'offloaded':'there')],['Results',r.results||[r.saved?`${r.saved}${r.total?` of ${r.total}`:''} saved`:r.unsaved?'':r.chosen?'only settings':'nothing saved',r.unsaved?`${r.unsaved} not saved yet`:''].filter(Boolean).join(', ')]],
-    note=r=>`<span class="ptwo">${there(r).map(([k,v])=>`<span>${k}</span><span>${esc(v)}</span>`).join('')}</span>`;
-  show(g,`<div class="pasth"><h2>Past scans</h2><button class="act" data-pastclose>Close</button></div>${(Past||[]).length>8?`<input id="pastq" type="search" placeholder="Find by name or folder" value="${esc(pastQ)}" aria-label="Find in past scans">`:''}
-  <div class="pastl">${!Past?`<p class="small soft">${SPIN} Looking for the folders</p>`:!a.length?`<p class="small soft">${w?'Nothing with that name.':'Nothing here yet.'}</p>`:a.map(r=>{const t=ago(r.opened),h=t===when?'':`<h3>${esc(when=t)}</h3>`,can=!r.open&&!r.removed&&r.state!=='away'&&!job.running;
-    return `${h}<div class="pastr${r.open?' now':!can?' off':''}"><button class="pasto" data-recent="${pastData(r)}" ${can?'':'disabled'}><b>${esc(pastName(r))}</b><span class="soft">${esc(r.input||r.output)}</span>${r.input&&(base(r.output)!==base(r.input)||Past.some(x=>x!==r&&x.input===r.input))?`<span class="soft">Results: ${esc(r.output||'none yet')}</span>`:''}</button><span class="small soft">${r.removed?'Taken off the list':r.open?`<b>Open now</b>${note(r)}`:note(r)}</span>${r.open?'<span class="act" style="visibility:hidden" aria-hidden="true">Remove</span>':`<button class="act" data-forget="${r.removed?0:1}" data-e="${pastData(r)}" aria-label="${r.removed?'Put back':'Take off the list'}: ${esc(pastName(r))}">${r.removed?'Undo':'Remove'}</button>`}</div>`}).join('')}</div>
-  <p class="small soft" style="margin:12px 0 0">${job.running?'Wait until processing has finished to open another one. ':''}Removing takes it off this list only. No files are deleted.</p>`)}
-$('#past').addEventListener('click',async e=>{const g=$('#past'),b=e.target.closest('button');if(e.target===g||b&&'pastclose' in b.dataset)return g.close();if(!b)return;
+async function openPast(){const g=$('#past');pastQ='';Past=null;drawPast();g.tabIndex=-1;g.showModal();g.focus();try{Past=(await api('/api/recent?all=1')).list}catch(e){g.close();return say(e.message)}drawPast()}
+// when it was opened: the day and the time, so several on one day can be told apart
+const when=t=>{if(!t)return 'Before';const d=new Date(t),n=Math.round((new Date().setHours(0,0,0,0)-new Date(t).setHours(0,0,0,0))/864e5),
+  h=d.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
+  return n<1?`Today ${h}`:n===1?`Yesterday ${h}`:n<7?`${d.toLocaleDateString([],{weekday:'long'})} ${h}`:d.getFullYear()===new Date().getFullYear()?`${d.toLocaleDateString([],{month:'short',day:'numeric'})} ${h}`:d.toLocaleDateString([],{year:'numeric',month:'short',day:'numeric'})};
+// a long path keeps its drive and its last two folders; the whole one is in the tip
+const pastPath=p=>{if(p.length<=46)return p;const a=parts_(p),v=a[0]==='Volumes'&&a.length>4?`/Volumes/${a[1]}/`:'';return `${v||'…/'}${v?'…/':''}${a.slice(-2).join('/')}`};
+// what is in each folder, as [text, mark]: mark is y (there), n (not here now) or x (a problem)
+function pastState(r){const cap=s=>s.charAt(0).toUpperCase()+s.slice(1),miss=s=>[cap(s),/^drive /.test(s)?'n':'x'];
+  const sc=!r.input?['None','n']:r.scans?miss(r.scans):[r.offloaded?'Offloaded':'Exists','y'];
+  const re=!r.output?['None yet','n']:r.state==='gone'?['Folder gone','x']:r.results?(r.results==='nothing saved'?[r.chosen?'Settings only':'None saved','n']:miss(r.results))
+    :[r.saved?`${r.saved}${r.total?` of ${r.total}`:''} saved`:r.chosen?'Settings only':'None saved',r.saved?'y':'n'];
+  return {sc,re}}
+function drawPast(){if(TIP.parentNode===$('#past'))hideTip();const g=$('#past'),w=pastQ.toLowerCase(),a=(Past||[]).filter(r=>!w||`${pastName(r)} ${r.input} ${r.output}`.toLowerCase().includes(w)),
+    n=Past?Past.length:Recent.total+(S?.config?.input||S?.config?.output?1:0),fin=S?.platform==='Darwin'?'Finder':'the file browser',
+    line=(k,[t,m],path,ok,more)=>`<div class="pl"><span class="pk">${k}</span><span class="ps ${m}"><i class="pm ${m}" aria-hidden="true"></i>${esc(t)}${more?` <small>${esc(more)}</small>`:''}</span>${!path?'<span></span>':ok
+      ?`<button class="pp" data-show="${esc(path)}" data-tip="${esc(path)}\nClick to show it in ${fin}." aria-label="Show the ${k.toLowerCase()} folder in ${fin}: ${esc(path)}">${esc(pastPath(path))}</button>`
+      :`<span class="pp" tabindex="0" data-tip="${esc(path)}">${esc(pastPath(path))}</span>`}</div>`;
+  show(g,`<div class="pasth"><h2>Past scans</h2><button class="act" data-pastclose>Close</button></div>${n>8?`<input id="pastq" type="search" placeholder="Find by name or folder" value="${esc(pastQ)}" aria-label="Find in past scans" autocomplete="off" spellcheck="false">`:''}
+  <div class="pastl">${!Past?`<p class="pastw small soft">${SPIN} Looking for the folders</p>`:!a.length?`<p class="pastw small soft">${w?'Nothing with that name.':'Nothing here yet.'}</p>`:a.map(r=>{
+    const can=!r.open&&!r.removed&&r.state!=='away',{sc,re}=pastState(r),
+      drives=[...new Set([r.scans,r.results].map(t=>/^drive (.+) not connected$/.exec(t||'')?.[1]).filter(Boolean))],
+      why=r.state==='away'?(drives.length?`Connect ${drives.join(' and ')} to open it.`:'The scans and the results are not where they were.'):'';
+    return `<div class="pastr${r.open?' now':r.removed?' gone':!can?' off':''}">
+      <div class="pb"><div class="ph"><b class="pn"${why&&!r.open?` data-tip="${esc(why)}"`:''}>${esc(pastName(r))}</b>
+      </div>
+      ${line('Scans',sc,r.input,r.input&&!r.scans)}${line('Results',re,r.output,r.output&&!r.results&&r.state!=='gone',r.unsaved?`${r.unsaved} not saved yet`:'')}</div><span class="pd">${esc(when(r.opened))}</span><span class="po">${r.open?'Open now':can?`<button class="btn quiet" data-recent="${pastData(r)}" ${job.running?'disabled title="Wait until processing has finished to open another one."':''}>Open</button>`:''}</span>
+      <span class="px">${r.open?'':`<button class="act" data-forget="${r.removed?0:1}" data-e="${pastData(r)}" aria-label="${r.removed?'Put back':'Take off the list'}: ${esc(pastName(r))}">${r.removed?'Undo':'Remove'}</button>`}</span></div>`}).join('')}</div>
+  <p class="small soft pastf">${job.running?'Wait until processing has finished to open another one. ':''}Removing takes it off this list only. No files are deleted.</p>`)}
+$('#past').addEventListener('click',async e=>{const g=$('#past'),b=e.target.closest('button');if(e.target===g||b&&'pastclose' in b.dataset)return g.close();if(!b||b.disabled)return;
   if(b.dataset.recent){const r=JSON.parse(b.dataset.recent);g.close();$('#in').value=r.input;$('#out').value=r.output;setPaths(true)}
+  else if(b.dataset.show){try{await api('/api/reveal',{past:b.dataset.show})}catch(err){say(err.message)}}
   else if(b.dataset.forget){const r=JSON.parse(b.dataset.e),on=b.dataset.forget==='1';try{Recent=await api('/api/recent',{...r,removed:on});Past.find(x=>x.input===r.input&&x.output===r.output).removed=on;drawPast();draw()}catch(err){say(err.message)}}});
 $('#past').addEventListener('input',e=>{if(e.target.id==='pastq'){pastQ=e.target.value;drawPast()}});
 function ownAxes(){const o=Object.fromEntries(Object.keys(AX0).filter(k=>k in P).map(k=>[k,P[k]]));if(!Object.keys(o).length)return;setAxes(P.kind,o);Object.keys(o).forEach(k=>delete P[k]);try{localStorage.setItem('plot2',JSON.stringify(P))}catch(e){}}
@@ -658,7 +755,7 @@ function stackView(name,f,d,z){
   return `    <section class="part look"><div class="viewer">${V.bar}
       <div class="vhead"><h2>${esc(name)} · ${esc(z.file)}</h2><p class="small soft">${spots()?z.like?`Same spot as ${esc(z.like)}.`:'Not turned.':`${z.like?`Same spot as ${esc(z.like)}, turned`:z.cut!=null?`On cut ${z.cut+1}, turned`:z.note&&!z.by_hand?`<span class="warn">${esc(cap(z.note))}.</span> Turned`:'Turned'} ${z.rotation_ccw_deg}° ${z.by_hand?'by hand':'counterclockwise'}. <span class="hand">${canHand()&&f.status==='done'?`${turnBtn(name,z.file,z.rotation_ccw_deg)}${z.by_hand?undoBtn(name,z.file):''}`:''}</span>`}</p>${strip(name,z.file)}${(watchSeen(name,z.file),'')}${stackNotes(name,f,d)}</div>
       <div class="vimg">${V.img}${V.note}</div>
-      <div class="facts side"><div><h3>${on?term('Single slices',`One slice of the z-stack at a time, as recorded, turned like the sum.\nShown with the standard brightness of the single images. Read from the scan when you look at it; nothing is saved.`):term('Z-stack sum',`All slices added up, as Fiji's “Z Project, Sum Slices” does. Cells at different depths overlap, so nothing is counted.\nThe standard brightness is ${green()?'the range chosen on step 1':"the range from the lab's A2_P1 image"}, scaled to the number of slices.`)} <span class="soft" style="font-weight:400;margin-left:6px">not counted</span></h3><dl><dt>Slices</dt><dd>${z.slices}${on&&z.step_um?` over ${depthUm(z,z.slices-1)} µm of gel`:depth}</dd><dt>Channels</dt><dd>${cols}${td?', brightfield':''}</dd><dt>Files</dt><dd><button class="text" data-reveal="${esc(d.rel)}/images/${esc(z.file)}.png">Show images</button></dd></dl></div>${on?colPanel(name,f,z):''}
+      <div class="facts side"><div><h3>${on?term('Single slices',`One slice of the z-stack at a time, as recorded, turned like the sum.\nShown with the standard brightness of the single images. Read from the scan when you look at it; nothing is saved.`):term('Z-stack sum',`All slices added up, as Fiji's “Z Project, Sum Slices” does. Cells at different depths overlap, so nothing is counted.\nThe standard brightness is ${green()?'the range chosen on step 1':"the range from the lab's A2_P1 image"}, scaled to the number of slices.`)} <span class="soft" style="font-weight:400;margin-left:6px">not counted</span></h3><dl><dt>Slices</dt><dd>${z.slices}${on&&z.step_um?` over ${depthUm(z,z.slices-1)} µm of gel`:depth}</dd><dt>Channels</dt><dd>${cols}${td?', brightfield':''}</dd><dt>Files</dt><dd><button class="text" data-reveal="${esc(d.rel)}/images/${esc(z.file)}_composite.png">Show images</button></dd></dl></div>${on?colPanel(name,f,z):''}
       <table class="ch">${CHCOLS}${f.status==='done'?adjRows({...z,display:on?sliceRanges(name,z):withTD(z,z.display)}):''}</table></div></div>${V.big}</section>`}
 // What a flag is about (k: the row it belongs to), in a word or two (t) and in full (why)
 const FLAG=[[/nothing stained/,'none','Nothing stained'],[/^background/,'bg','Bright background'],[/saturated/,'sat','Saturated'],[/no (green|red) signal/,'none','No signal'],[/no (green|red) particles/,'none','No colonies'],[/less sharp/,'blur','Not sharp']];
@@ -696,7 +793,7 @@ const undoBtn=(n,f)=>`<button class="act" data-hand="undo" data-f="${esc(n)}" da
 function handRow(name,c,flat){if(RO()||!S.config.output)return '';
   const at=`data-f="${esc(name)}" data-id="${esc(c.file)}"`;
   return `<p class="hand">${canHand()?`${flat||!c.use&&c.retake_of?'':turnBtn(name,c.file,c.rot)}${c.use?`<button class="act" data-ignore="1" ${at} aria-label="Don't use ${esc(c.file)}" data-tip="Left out of everything, as if it weren't in the folder. You can take it back below.">Don't use</button>`:`<button class="act" data-hand="use" ${at}>${c.retake_of?'Use it as well':'Use it'}</button>`}${c.by_hand?undoBtn(name,c.file):''}`:''}</p>`}
-const imgsOf=(name,file,flat,td=1,gone=0)=>gone&&thumb(name,file,'td').startsWith('/api/')?`<div class="imgs">${'<span class="notd small soft">Offloaded</span>'.repeat(2)}</div>`:`<div class="imgs">${td?`<img src="${thumb(name,file,'td')}" alt="${esc(file)} brightfield" loading="lazy">`:'<span class="notd small soft">No brightfield</span>'}<img src="${thumb(name,file,'comp')}" alt="${esc(file)} composite" loading="lazy">${flat?'':'<div class="side"><span>center</span><span>outer</span></div>'}</div>`;
+const imgsOf=(name,file,flat,td=1,gone=0)=>gone&&thumb(name,file,'td').startsWith('/api/preview')?`<div class="imgs">${'<span class="notd small soft">Offloaded</span>'.repeat(2)}</div>`:`<div class="imgs">${td?`<img src="${thumb(name,file,'td')}" alt="${esc(file)} brightfield" loading="lazy">`:'<span class="notd small soft">No brightfield</span>'}<img src="${thumb(name,file,'comp')}" alt="${esc(file)} composite" loading="lazy">${flat?'':'<div class="side"><span>center</span><span>outer</span></div>'}</div>`;
 function pair(name,c,flat){const hand=/turned/.test(c.by_hand)?' by hand':'';
   return `<figure class="pair ${c.use?'':'off'}">${imgsOf(name,c.file,flat,c.td!==false,c.away)}
   <figcaption><b>${esc(c.file)}</b><span class="soft">${c.use?flat?'':`turned ${c.rot}°${hand}`:'not used'}</span></figcaption>${!c.use&&c.retake_of?`<p class="small soft" style="margin:2px 0 0">Replaced by ${esc(c.retake_of)}, taken later at the same spot.</p>`:''}${c.flags&&!/^retake of [^;]*$/.test(c.flags)?`<p class="small warn" style="margin:2px 0 0">${esc(cap(human(c.flags)))}</p>`:''}${handRow(name,c,flat)}</figure>`;
@@ -905,8 +1002,8 @@ main.addEventListener('click',async e=>{
     else if('adjreset' in d){resetAdj(false)}
     else if('adjall' in d){const a=adj;dropAdj();commitAdj(true,a)}
     else if(d.p){if(d.p in AX0)setAxes(P.kind,{[d.p]:JSON.parse(d.v)});else P[d.p]=JSON.parse(d.v);try{localStorage.setItem('plot2',JSON.stringify(P))}catch(e){};plot();if(t.tagName==='A')e.preventDefault()}
-    else if(d.reveal!==undefined){await api('/api/reveal',{path:d.reveal})}
-    else if(d.store){const names=d.store==='*'?F.filter(f=>f.status==='done'&&f.saved!=='saved').map(f=>f.name):[d.store];say('Saving…',0);const r=await api('/api/save',{folders:names});F=r.folders;names.forEach(n=>delete D[n]);plotKey='';const bad=uniq(Object.values(r.failed||{}));say(bad.length?bad.join(' '):r.saved.length?`Saved ${plural(r.saved.length,'folder')}${r.skipped.length?`; ${r.skipped.length} not ready`:''}`:'Nothing to save',5000);draw()}
+    else if(d.reveal!==undefined){await api('/api/reveal',{path:d.reveal,...('exact' in d?{exact:true}:{})})}
+    else if(d.store){const names=d.store==='*'?F.filter(f=>f.status==='done'&&f.saved!=='saved').map(f=>f.name):[d.store];say('Saving…',0);const r=await api('/api/save',{folders:names});F=r.folders;names.forEach(n=>delete D[n]);Object.entries(r.wrote||{}).forEach(([n,w])=>LASTSAVE[n]={...w,at:Date.now()});plotKey='';const bad=uniq(Object.values(r.failed||{}));say(bad.length?bad.join(' '):r.saved.length===1&&r.wrote?.[r.saved[0]]?`Saved ${r.saved[0]}: ${wroteText(r.wrote[r.saved[0]])}`:r.saved.length?`Saved ${plural(r.saved.length,'folder')}.${r.skipped.length?` ${r.skipped.length===1?'1 isn\'t':`${r.skipped.length} aren't`} processed yet.`:''}`:'Everything is already saved.',5000);draw()}
     else if(d.resetask){resetAsk=d.resetask==='1';draw()}
     else if(d.engine){if(!t.disabled){document.querySelectorAll('[data-engine]').forEach(b=>b.setAttribute('aria-pressed',b===t))}}
     else if(t.id==='save'||t.id==='reset'){const s=t.id==='reset'?S.defaults:{engine:$('[data-engine][aria-pressed=true]').dataset.engine};S.settings=await api('/api/settings',s);F=await api('/api/folders');D={};R=R0=Rone=Rnow=Rtyped=null;resetAsk=false;draw();say('Settings saved')}
@@ -977,11 +1074,12 @@ main.addEventListener('click',e=>{const a=e.target.closest('a[href="#odd"]');if(
 // Tips: after a short rest of the pointer, so passing over the page shows nothing; at once with Tab or a tap.
 // Under a word, starting where the word starts, so it never reaches over the image beside it; over a heading
 // or a layer button, because what they are about is below them.
-let tipOn=null,tipTimer=0;
-const hideTip=()=>{clearTimeout(tipTimer);tipOn=null;$('#tip').hidden=true};
-function showTip(a){clearTimeout(tipTimer);tipOn=a;const t=$('#tip'),k=a.dataset.key;t.innerHTML=esc(a.dataset.tip)+(k?` ${kbd(k)}`:'');t.hidden=false;
+let tipOn=null,tipTimer=0;const TIP=document.getElementById('tip');   // kept here: in a dialog it is put inside it, and a redraw of the dialog takes it out
+const hideTip=()=>{clearTimeout(tipTimer);tipOn=null;TIP.hidden=true;if(TIP.parentNode!==document.body)document.body.append(TIP)};
+function showTip(a){clearTimeout(tipTimer);tipOn=a;const t=TIP,k=a.dataset.key;const box=a.closest('dialog[open]')||document.body;if(t.parentNode!==box)box.append(t);t.innerHTML=esc(a.dataset.tip)+(k?` ${kbd(k)}`:'');t.hidden=false;
   const r=a.getBoundingClientRect(),w=t.offsetWidth,h=t.offsetHeight,up=a.closest('.vbar,h2,h3')&&r.top>h+8||r.bottom+h+12>innerHeight;
   t.style.left=Math.max(8,Math.min(root.clientWidth-w-8,a.matches('.dfn')?r.left-11:r.left+r.width/2-w/2))+'px';t.style.top=(up?r.top-h-8:r.bottom+8)+'px'}
+document.addEventListener('close',hideTip,true);   // a dialog closes: the tip goes back to the page
 const tipAgain=()=>{if(tipOn)tipOn.isConnected&&tipOn.dataset.tip?showTip(tipOn):hideTip()};   // after a redraw
 const tabbed=a=>a===document.activeElement&&a.matches(':focus-visible');
 addEventListener('pointerover',e=>{if(e.pointerType!=='mouse'||e.buttons)return;const a=e.target.closest?.('[data-tip]');if(a===tipOn&&a)return;
@@ -1007,7 +1105,7 @@ document.addEventListener('keydown',e=>{if(e.metaKey||e.ctrlKey||e.altKey||e.tar
 addEventListener('resize',()=>requestAnimationFrame(point));
 const root=document.documentElement;try{const m=localStorage.getItem('mode');if(m)root.dataset.mode=m}catch(e){}
 $('#mode').onclick=()=>{const cs=getComputedStyle(root).colorScheme,dark=cs==='dark'||cs!=='light'&&matchMedia('(prefers-color-scheme:dark)').matches;root.dataset.mode=dark?'light':'dark';try{localStorage.setItem('mode',root.dataset.mode)}catch(e){}};
-$('#foot').innerHTML='Runs on this computer only. <a class="text" href="https://github.com/enpuyou/thb-confocal-process#use-it" target="_blank" rel="noopener">Help</a> <span id="ver"></span>';
+$('#foot').innerHTML='Runs on this computer only. <span id="ver"></span>';
 refresh().then(()=>{if(job.running)watch()});
 // ---------- saving plots: a name, the formats, and whether each panel gets its own file too.
 // The list of saved plots comes from plots/ in the results folder, so it shows what's really there.
@@ -1187,7 +1285,7 @@ main.addEventListener('click',async e=>{const b=e.target.closest('[data-mt]');if
   try{if(b.dataset.mt==='copy'){await navigator.clipboard.writeText(MT.text);return say('Methods text copied')}
     const key=mtKey();MT={...await api('/api/methods'),key};draw()}catch(err){say(err.message,5000)}});
 function hookFigure(fig=$('.pout .figure')){const r=plotRes;plotScale();if(fig)fig.onpointermove=fig.onpointerleave=fig.onclick=null;if(!fig||!r?.marks?.length)return;
-  const ms=r.marks.map(m=>({...m,el:fig.querySelector('#'+CSS.escape(m.id))})).filter(m=>m.el),t=$('#tip');let cur=null;
+  const ms=r.marks.map(m=>({...m,el:fig.querySelector('#'+CSS.escape(m.id))})).filter(m=>m.el),t=TIP;let cur=null;
   const find=(x,y)=>{let best=null,bd=12;for(const m of ms)if(m.kind==='dot'){const b=m.el.getBoundingClientRect(),dd=Math.hypot(x-b.left-b.width/2,y-b.top-b.height/2);if(dd<bd){bd=dd;best=m}}
     if(best)return best;for(const m of ms)if(m.kind==='bar'){const b=m.el.getBoundingClientRect();if(x>=b.left-3&&x<=b.right+3&&y>=b.top-5&&y<=b.bottom+5)return m}return null};
   fig.onpointermove=e=>{const m=find(e.clientX,e.clientY);if(m!==cur){cur=m;ms.forEach(x=>x.el.classList.toggle('hot',x===m));fig.style.cursor=m?.open?'pointer':''}
@@ -1242,10 +1340,10 @@ function updateBox(){return `<section class="part" id="updbox"><h2>Version and u
 const drawUpdateBox=()=>{const b=$('#updbox');if(b)b.outerHTML=updateBox()};
 async function checkUpdate(now){
   try{U=await api('/api/update'+(now?'?now=1':''))}catch(e){if(now){lookedUp=null;say(e.message,5000);drawUpdateBox()}return}
-  if(now)lookedUp=U.newer?`Version ${U.latest} is available.`:U.error?"Couldn't reach GitHub. Check the internet connection.":`You have the newest version. Checked at ${new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}.`;
+  if(now)lookedUp=U.newer?`Version ${U.latest} is available.`:U.error?"Couldn't reach GitHub. Check the internet connection.":`You have the newest version. Checked at ${new Date().toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})}.`;
   drawUpdateBox();
   $('#upd').hidden=!U.newer;
-  $('#ver').innerHTML=`Version ${esc(U.version)}.${U.clone?'':` <button class="text" id="updcheck">Check for updates</button>`}`;
+  $('#ver').innerHTML=`Version ${esc(U.version)}. <button class="text" id="updcheck">Check for updates</button>`;
   let seen='';try{seen=localStorage.getItem('updseen')}catch(e){}
   const l=U.last,key=l?`${l.from}>${l.to}:${l.state}`:'';
   if(l&&key!==seen&&l.state!=='trying'){try{localStorage.setItem('updseen',key)}catch(e){}

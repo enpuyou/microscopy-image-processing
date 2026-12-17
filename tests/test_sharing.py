@@ -199,3 +199,12 @@ def test_oldest_macs():
     sys.path.insert(0, ROOT)
     import release
     release.check_macs()
+
+
+# ---------- past scans
+
+def test_show_in_finder_from_past_scans_opens_only_folders_on_the_list(app, tmp_path):
+    """The page may ask for a remembered scans or results folder only: never any other folder on the computer."""
+    for f in ("/", os.path.expanduser("~"), str(tmp_path)):
+        status, reply = app.call("/api/reveal", {"past": f})
+        assert status == 404, reply

@@ -63,7 +63,7 @@ def test_everything_above_black_counts_and_nothing_else(tmp_path):
     row, bands = render(tmp_path, a)
     assert row["stained_px"] == row["green_area_px"] == int((a > 200).sum()) == sum(b["stained_px"] for b in bands)
     assert row["green_threshold"] == 200 and not [k for k in row if "red" in k or "dead" in k or "live" in k]
-    assert not os.path.exists(tmp_path / "images" / "x_C2.png")
+    assert not os.path.exists(tmp_path / "images" / "x_red.png")
 
 
 def test_an_image_without_cells_is_not_stained(tmp_path):

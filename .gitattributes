@@ -6,3 +6,5 @@
 /.gitignore             export-ignore
 /.gitattributes         export-ignore
 /release.py             export-ignore
+/.github                export-ignore
+/.githooks              export-ignore

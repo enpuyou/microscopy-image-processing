@@ -95,7 +95,7 @@ def entry(d):
 
 def test_processing_makes_the_stack_images(app):
     d = os.path.join(app.out, "A3_P1")
-    for f in (f"images/{STACK}.png", f"images/{STACK}_composite.png", f"raw_oriented/{STACK}.tif"):
+    for f in (f"images/{STACK}_composite.png", f"images/{STACK}_composite_brightfield.png", f"raw_oriented/{STACK}.tif"):
         assert os.path.exists(os.path.join(d, f)), f
     e = entry(d)
     assert (e["slices"], e["rotation_ccw_deg"], e["like"], e["adjusted"]) == (60, 270, "Captured", False)
@@ -122,26 +122,26 @@ def test_stacks_are_added_to_a_folder_processed_before(app):
     assert (f["status"], f["saved"], f["stacks_missing"]) == ("done", "unsaved", []) and f["checks"]["images"]
     assert not glob.glob(os.path.join(d, "images", "SUM_*"))          # nothing in the results until Save
     app.post("/api/save", folders=["A3_P1"])
-    assert os.path.exists(os.path.join(d, "images", STACK + ".png"))
+    assert os.path.exists(os.path.join(d, "images", STACK + "_composite.png"))
     assert open(os.path.join(d, "summary.csv"), "rb").read() == table
 
 
 def test_stack_brightness_is_adjusted_kept_and_reset(app):
     d = os.path.join(app.out, "A3_P1")
-    path = os.path.join(d, "images", STACK + ".png")
+    path = os.path.join(d, "images", STACK + "_composite.png")
     saved, tif = open(path, "rb").read(), open(os.path.join(d, "raw_oriented", STACK + ".tif"), "rb").read()
     new = {"FITC": [5000, 60000], "TRITC": [18921, 64569]}
     r = app.post("/api/zstack", folder="A3_P1", file=STACK, ranges=new)
     assert r["saved"] == "unsaved" and r["zstacks"][0]["display"] == new and r["adjusted"] == 0
     assert open(path, "rb").read() == saved                           # only the working copy changed
     work = os.path.join(app.out, ".cellpipe_work", "A3_P1")
-    assert open(os.path.join(work, "images", STACK + ".png"), "rb").read() != saved
+    assert open(os.path.join(work, "images", STACK + "_composite.png"), "rb").read() != saved
     app.post("/api/process", folders=["A3_P1"])                       # processing again keeps the adjustment
     app.wait()
     assert entry(work)["display"] == new
     r = app.post("/api/zstack", folder="A3_P1", file=STACK, ranges=None)
     assert not r["zstacks"][0]["adjusted"]
-    assert open(os.path.join(work, "images", STACK + ".png"), "rb").read() == saved
+    assert open(os.path.join(work, "images", STACK + "_composite.png"), "rb").read() == saved
     assert open(os.path.join(d, "raw_oriented", STACK + ".tif"), "rb").read() == tif
 
 
@@ -205,15 +205,15 @@ def test_brightfield_is_adjusted_kept_and_reset(app):
     assert "TD" not in before["display"]
     r = app.post("/api/zstack", folder="A3_P1", file=STACK, ranges={**std, "TD": [60, 200]})["zstacks"][0]
     assert r["adjusted"] and r["display"]["TD"] == [60, 200]
-    assert (img(work, "") == img(d, "")).all() and not (img(work, "_composite") == img(d, "_composite")).all()
-    blue = lambda f: img(f, "_composite")[..., 2]       # only brightfield has blue
+    assert (img(work, "_composite") == img(d, "_composite")).all() and not (img(work, "_composite_brightfield") == img(d, "_composite_brightfield")).all()
+    blue = lambda f: img(f, "_composite_brightfield")[..., 2]       # only brightfield has blue
     assert abs(blue(work) - np.clip((blue(d) - 60) * 255 / 140, 0, 255)).max() <= 2
     app.post("/api/process", folders=["A3_P1"])         # processing again keeps it
     app.wait()
     assert entry(work)["display"]["TD"] == [60, 200]
     r = app.post("/api/zstack", folder="A3_P1", file=STACK, ranges={**std, "TD": [0, 255]})["zstacks"][0]
     assert not r["adjusted"] and r["display"] == before["display"]      # as in results from before
-    assert (img(work, "_composite") == img(d, "_composite")).all()
+    assert (img(work, "_composite_brightfield") == img(d, "_composite_brightfield")).all()
 
 
 def test_brightfield_of_a_slice(app):

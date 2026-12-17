@@ -49,7 +49,7 @@ import numpy as np
 import pandas as pd
 from PIL import Image
 
-from cellpipe import brightness, colonies, core, overview as overviews, particles_py, pipeline, report, survey, updates, zstack
+from cellpipe import brightness, colonies, core, old_thumbs, overview as overviews, particles_py, pipeline, report, survey, thumbs, updates, zstack
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(HERE, "web")
@@ -1075,6 +1075,127 @@ def unsaved_changes(name, info):
         ("colonies", found(info) != found(saved))) if differs]
 
 
+def adjust_images(name, files, ranges, open_):
+    """Brightness and contrast of captures of a folder (None: all of them), ranges None = the experiment's. Redoes
+    their counts in the working copy, and keeps what was checked where nothing changed."""
+    S = exp_settings()
+    with adjust_lock:
+        before = what_was_checked(review_dir(name))
+        w = ensure_work(name)
+        if files is None:
+            files = list(pd.read_csv(os.path.join(w, "summary.csv"))["file"])
+        adj = load_adjustments()
+        for fn in files:
+            pipeline.adjust_capture(w, fn, ranges, S, engine(S))
+            if ranges:
+                adj.setdefault(name, {})[fn] = ranges
+            else:
+                adj.get(name, {}).pop(fn, None)
+        if not adj.get(name):
+            adj.pop(name, None)
+        save_adjustments(adj)
+        run = (read_info(w) or {}).get("finished")
+        keep_checks(name, before, run, run, open_)
+
+
+def adjust_stack(name, file, ranges):
+    """Brightness and contrast of one z-stack sum, ranges None = standard."""
+    with adjust_lock:
+        e = zstack.adjust(ensure_work(name), file, ranges)
+        adj = load_adjustments()
+        if e["adjusted"]:
+            adj.setdefault(name, {})[file] = e["display"]
+        else:
+            adj.get(name, {}).pop(file, None)
+            if not adj.get(name):
+                adj.pop(name, None)
+        save_adjustments(adj)
+
+
+def image_names(d):
+    """The images and z-stack sums of a processed folder."""
+    try:
+        names = set(pd.read_csv(os.path.join(d, "summary.csv"), usecols=["file"], dtype=str)["file"])
+    except (OSError, ValueError):
+        names = set()
+    return names | {z["file"] for z in (read_info(d) or {}).get("zstacks") or [] if z.get("file")}
+
+
+def image_of(path, names):
+    """Which image a file of a results folder belongs to, or None for the tables."""
+    stem = os.path.splitext(os.path.basename(path))[0]
+    ends = ("_composite_brightfield", "_composite", "_green", "_red", "_brightfield", "_outlines", "_C1", "_C2", "_TD")    # now, and before 1.6
+    for s in (stem, *(stem[:-len(e)] for e in ends if stem.endswith(e))):
+        if s in names:
+            return s
+    return None
+
+
+# what a capture's row tells, compared between the saved results and the ones not saved yet
+NUMBERS = ("green_count", "red_count", "stained_density_pct", "live_density_pct", "dead_density_pct", "dead_fraction_pct", "green_threshold", "red_threshold")
+
+
+def differences(name):
+    """Image by image, what the results not saved yet change from the saved ones: [{file, stack, change: "changed",
+    "added" or "removed", display: [saved, now], use: [saved, now], numbers: [[key, saved, now]], turned: [saved, now]
+    degrees, colonies: [saved, now] how many, undo}]. Empty if the folder was never saved or has nothing new. undo: only brightness and contrast differ, so
+    the image can be put back as it was saved."""
+    work, final = review_dir(name), out_dir(name)
+    was, now = read_info(final), read_info(work)
+    if work == final or not was or not now:
+        return []
+
+    def rows(d):
+        try:
+            return {r["file"]: r for r in pd.read_csv(os.path.join(d, "summary.csv")).replace({np.nan: None}).to_dict("records")}
+        except (OSError, ValueError, KeyError):
+            return {}
+
+    def shown(r):
+        return {c: [int(r[f"{k}_display_lo"]), int(r[f"{k}_display_hi"])] for c, k in (("FITC", "green"), ("TRITC", "red"))
+                if r.get(f"{k}_count") is not None and r.get(f"{k}_display_lo") is not None}
+
+    def num(v):
+        return round(float(v), 4) if isinstance(v, (int, float)) and not isinstance(v, bool) else v
+
+    out = []
+    a, b = rows(final), rows(work)
+    for f in sorted(set(a) | set(b), key=core.natural_key):
+        x, y = a.get(f), b.get(f)
+        if not x or not y:
+            out.append(dict(file=f, stack=False, change="removed" if x else "added", display=None, use=None, numbers=[],
+                            turned=None, colonies=None, undo=False))
+            continue
+        d = dict(file=f, stack=False, change="changed", display=None, use=None, numbers=[], colonies=None,
+                 turned=[num(r.get("rotation_ccw_deg")) for r in (x, y)] if any(num(x.get(k)) != num(y.get(k)) for k in ("rotation_ccw_deg", "cut")) else None)
+        if shown(x) != shown(y):
+            d["display"] = [shown(x), shown(y)]
+        if str(x.get("use")) != str(y.get("use")) or str(x.get("retake_of")) != str(y.get("retake_of")):
+            d["use"] = [dict(use=str(r.get("use")) == "True", retake_of=r.get("retake_of")) for r in (x, y)]
+        d["numbers"] = [[k, num(x.get(k)), num(y.get(k))] for k in NUMBERS if num(x.get(k)) != num(y.get(k))]
+        if d["display"] or d["use"] or d["numbers"] or d["turned"]:
+            d["undo"] = bool(d["display"]) and not d["use"] and not d["turned"]
+            out.append(d)
+    za = {z["file"]: z for z in was.get("zstacks") or [] if z.get("file")}
+    zb = {z["file"]: z for z in now.get("zstacks") or [] if z.get("file")}
+    for f in sorted(set(za) | set(zb), key=core.natural_key):
+        x, y = za.get(f), zb.get(f)
+        if not x or not y:
+            out.append(dict(file=f, stack=True, change="removed" if x else "added", display=None, use=None, numbers=[],
+                            turned=None, colonies=None, undo=False))
+            continue
+        cols = [(z.get("colonies") or {}).get("n") for z in (x, y)]
+        same_cols = [{k: v for k, v in (z.get("colonies") or {}).items() if k != "made"} for z in (x, y)]
+        d = dict(file=f, stack=True, change="changed", use=None, numbers=[],
+                 display=[x.get("display"), y.get("display")] if x.get("display") != y.get("display") else None,
+                 turned=[x.get("rotation_ccw_deg"), y.get("rotation_ccw_deg")] if x.get("rotation_ccw_deg") != y.get("rotation_ccw_deg") else None,
+                 colonies=cols if same_cols[0] != same_cols[1] else None)
+        if d["display"] or d["turned"] or d["colonies"]:
+            d["undo"] = bool(d["display"]) and not d["turned"] and not d["colonies"] and not x.get("error") and not y.get("error")
+            out.append(d)
+    return out
+
+
 def folder_row(name, path):
     ori, warnings, n = layout(path, name)
     S = exp_settings()
@@ -1166,6 +1287,7 @@ def folder_detail(name, path):
         z["colonies_file"] = os.path.isfile(os.path.join(rd, "colonies", z["file"] + ".json"))
         z["depth_factor"] = zstack.depth_factor(m.get("na"), m.get("immersion")) if m else None
     d["rel"] = os.path.relpath(rd, config["output"]) if config["output"] else name
+    d["differences"] = differences(name) if config["output"] and d["saved"] == "unsaved" else []
     d["overviews"] = [o for o in overviews.find(path, left_out(path)) if not survey.is_offloaded(os.path.join(path, o["file"] + ".nd2"))] \
         if path and layout_kind() == "spots" else []
     if d["status"] != "new" and os.path.exists(sp):
@@ -1173,8 +1295,12 @@ def folder_detail(name, path):
         d["summary"] = s.to_dict("records")
         d["warnings_all"] = [w for w in open(os.path.join(rd, "warnings.txt")).read().splitlines() if w]
         d["run_info"] = read_info(rd)
-        d["files"] = sorted(os.path.relpath(os.path.join(r, f), rd)
-                            for r, _, fs in os.walk(rd) for f in fs if "thumbs" not in r)
+        # what the results folder holds: the saved files, also while there are changes not saved yet (the working copy
+        # is the app's own, never shown); a folder never saved has only the working copy, listed without links
+        saved = os.path.isfile(os.path.join(out_dir(name), "run_info.json"))
+        d["files_saved"] = saved
+        d["files_old_names"] = core.file_names(out_dir(name) if saved else rd) < core.FILE_NAMES     # saved before 1.6
+        d["files"] = sorted(f.replace(os.sep, "/") for f in pipeline.files_in(out_dir(name) if saved else rd))
     return d
 
 
@@ -1378,6 +1504,14 @@ def engine(S):
     return ij_engine
 
 
+def move_old_thumbs():
+    """Results from before 1.6: their small copies in images/thumbs/ go to the cache, once per results folder, in the
+    background (cellpipe/old_thumbs.py; to be removed in a later release). Done folders cost one look at a list."""
+    out = config["output"]
+    if out and not old_thumbs.is_done(out):
+        threading.Thread(target=old_thumbs.migrate_old_thumbs, args=(out, adjust_lock), daemon=True).start()
+
+
 def ensure_work(name):
     """A working copy to adjust. Saving removes it, so a saved folder gets a new one from its results."""
     w = work_dir(name)
@@ -1388,7 +1522,34 @@ def ensure_work(name):
         shutil.rmtree(w, ignore_errors=True)
         os.makedirs(os.path.dirname(w), exist_ok=True)
         pipeline.copy_results(src, w)
+    pipeline.rename_old(w)      # a working copy from before 1.6: what is written now has the names of now
     return w
+
+
+def to_reveal(b):
+    """What /api/reveal shows: (path, None) or (None, why not). path: relative to the results folder, a file by its name
+    now (in results from before 1.6, the file of its name then), or with exact the file of that very name."""
+    if b.get("past"):       # a scans or results folder from the list of past scans, and nothing else
+        f = b["past"]
+        if f not in {x for r in config["recent"] + [config] for x in (r["input"], r["output"]) if x} or not os.path.isdir(f):
+            return None, "That folder is not there any more."
+        return f, None
+    f = os.path.join(config["output"], b.get("path", ""))
+    if not b.get("exact"):
+        f = core.result_file(f)
+    if not config["output"] or not inside(f, config["output"]) or not os.path.exists(f):
+        return None, "not found"
+    return f, None
+
+
+def show_in_finder(f):
+    """A file selected in its folder, or a folder opened (Finder, Explorer, or the file manager)."""
+    if platform.system() == "Darwin":
+        subprocess.run(["open", "-R", f] if os.path.isfile(f) else ["open", f])
+    elif platform.system() == "Windows":
+        os.startfile(f)
+    else:
+        subprocess.run(["xdg-open", f])
 
 
 # ---------- folder picking
@@ -1759,10 +1920,29 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, plots.saved_list(config["output"]))
             if p == "/api/dirs":
                 return self.send(200, list_dirs(q.get("path")))
+            if p == "/api/thumb":     # a small copy of a result picture, from the app's cache (made now if needed)
+                name, file = q.get("folder", ""), q.get("file", "")
+                if not config["output"] or name not in scan_folders() or not file:
+                    return self.fail(404, "not found")
+                base = out_dir(name) if q.get("saved") == "1" else review_dir(name)
+                f = core.result_file(os.path.join(base, "images", file + ".png"))
+                if not inside(f, os.path.join(base, "images")) or not os.path.isfile(f):
+                    return self.fail(404, "not found")
+                try:
+                    return self.send(200, thumbs.get(config["output"], f), "image/jpeg", cache=True)
+                except OSError:
+                    return self.fail(404, "not found")
+            if p.startswith("/saved/"):     # a file of the saved results, also while there are newer ones
+                name, _, rest = p[7:].partition("/")
+                base = out_dir(name) if config["output"] and name in scan_folders() else None
+                f = core.result_file(os.path.join(base or "", rest))
+                if not base or not inside(f, base) or not os.path.isfile(f):
+                    return self.fail(404, "not found")
+                return self.send(200, open(f, "rb").read(), mimetypes.guess_type(f)[0] or "application/octet-stream")
             if p.startswith("/rev/"):
                 name, _, rest = p[5:].partition("/")
                 base = review_dir(name) if config["output"] and name in scan_folders() else None
-                f = os.path.join(base or "", rest)
+                f = core.result_file(os.path.join(base or "", rest))
                 if not base or not inside(f, base) or not os.path.isfile(f):
                     return self.fail(404, "not found")
                 return self.send(200, open(f, "rb").read(), mimetypes.guess_type(f)[0] or "application/octet-stream")
@@ -1789,7 +1969,7 @@ class Handler(BaseHTTPRequestHandler):
                     a = np.stack(list(sums.values())).astype("<f4")
                 else:
                     a = tifffile.imread(f)          # green, red if there is one, brightfield
-                    a = a[:2 if os.path.isfile(os.path.join(review_dir(name), "images", file + "_C2.png")) else 1].astype("<u2")
+                    a = a[:2 if os.path.isfile(core.result_file(os.path.join(review_dir(name), "images", file + "_red.png"))) else 1].astype("<u2")
                 body = np.ascontiguousarray(a).tobytes()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/octet-stream")
@@ -1909,6 +2089,7 @@ class Handler(BaseHTTPRequestHandler):
                         shutil.copyfile(settings, os.path.join(out, EXP_SETTINGS))
                     if inp and out and os.path.isdir(out):
                         claim_results()
+                move_old_thumbs()
                 return self.send(200, dict(config, how=how, inside_of=inside_of, experiment=experiment()))
             if p == "/api/download":    # the offloaded scans
                 with lock:
@@ -2066,25 +2247,10 @@ class Handler(BaseHTTPRequestHandler):
                         return self.fail(400, "Each range needs low < high.")
                     if ranges == {c: list(S["display"][c]) for c in ranges}:
                         ranges = None   # same as the experiment's: not an adjustment
-                with adjust_lock:
-                    before = what_was_checked(review_dir(name))
-                    try:
-                        w = ensure_work(name)
-                    except ValueError as e:
-                        return self.fail(400, str(e))
-                    files = list(pd.read_csv(os.path.join(w, "summary.csv"))["file"]) if b.get("all") else [file]
-                    adj = load_adjustments()
-                    for fn in files:
-                        pipeline.adjust_capture(w, fn, ranges, S, engine(S))
-                        if ranges:
-                            adj.setdefault(name, {})[fn] = ranges
-                        else:
-                            adj.get(name, {}).pop(fn, None)
-                    if not adj.get(name):
-                        adj.pop(name, None)
-                    save_adjustments(adj)
-                    run = (read_info(w) or {}).get("finished")
-                    keep_checks(name, before, run, run, file)
+                try:
+                    adjust_images(name, [file] if not b.get("all") else None, ranges, file)
+                except ValueError as e:
+                    return self.fail(400, str(e))
                 return self.send(200, folder_detail(name, path))
             if p == "/api/zstack":
                 # brightness and contrast of one z-stack sum; ranges null = standard
@@ -2102,25 +2268,37 @@ class Handler(BaseHTTPRequestHandler):
                         return self.fail(400, "ranges must be {FITC: [lo, hi], TRITC: [lo, hi]}")
                     if not ranges or not all(lo < hi for lo, hi in ranges.values()):
                         return self.fail(400, "Each range needs low < high.")
-                with adjust_lock:
-                    try:
-                        e = zstack.adjust(ensure_work(name), file, ranges)
-                    except ValueError as err:
-                        return self.fail(400, str(err))
-                    adj = load_adjustments()
-                    if e["adjusted"]:
-                        adj.setdefault(name, {})[file] = e["display"]
+                try:
+                    adjust_stack(name, file, ranges)
+                except ValueError as err:
+                    return self.fail(400, str(err))
+                return self.send(200, folder_detail(name, path))
+            if p == "/api/undo":
+                # one image put back as it was saved: its saved brightness and contrast, applied as on step 3
+                name, file = b.get("folder"), str(b.get("file") or "")
+                path = scan_folders().get(name)
+                if not config["output"] or not path:
+                    return self.fail(400, "bad folder")
+                with lock:
+                    if job["current"] == name or name in job["queue"]:
+                        return self.fail(409, "This folder is being processed. Wait for it to finish.")
+                d = next((x for x in differences(name) if x["file"] == file), None)
+                if not d or not d["undo"]:
+                    return self.fail(400, "This image can't be put back from here.")
+                try:
+                    if d["stack"]:
+                        adjust_stack(name, file, d["display"][0])
                     else:
-                        adj.get(name, {}).pop(file, None)
-                        if not adj.get(name):
-                            adj.pop(name, None)
-                    save_adjustments(adj)
+                        r = d["display"][0]
+                        adjust_images(name, [file], None if r == {c: list(exp_settings()["display"][c]) for c in r} else r, None)
+                except ValueError as err:
+                    return self.fail(400, str(err))
                 return self.send(200, folder_detail(name, path))
             if p == "/api/save":
                 if not config["output"]:
                     return self.fail(400, "Choose a results folder first.")
                 S = exp_settings()
-                saved, skipped, failed = [], [], {}
+                saved, skipped, failed, wrote = [], [], {}, {}
                 with adjust_lock:
                     for name in b.get("folders", []):
                         path = scan_folders().get(name)
@@ -2133,15 +2311,18 @@ class Handler(BaseHTTPRequestHandler):
                             skipped.append(name)
                             continue
                         try:
-                            pipeline.save_folder(work_dir(name), out_dir(name), pipeline.work_token(info))
+                            images = image_names(work_dir(name))
+                            r = pipeline.save_folder(work_dir(name), out_dir(name), pipeline.work_token(info))
                         except (OSError, ValueError) as e:      # the others are saved all the same
                             failed[name] = plain(e)
                             continue
                         saved.append(name)
+                        new = {image_of(f, images) for f in r["written"]} - {None}
+                        wrote[name] = dict(written=len(new), kept=len(images - new), files_written=len(r["written"]), files_kept=len(r["kept"]))
                     if saved:
                         pipeline.write_experiment_summary(config["output"], set(scan_folders()))
                 rows = [folder_row(n, path) for n, path in scan_folders().items()]
-                return self.send(200, dict(saved=saved, skipped=skipped, failed=failed, folders=rows))
+                return self.send(200, dict(saved=saved, skipped=skipped, failed=failed, wrote=wrote, folders=rows))
             if p == "/api/plot/save":
                 if not config["output"]:
                     return self.fail(400, "Choose a results folder first.")
@@ -2190,15 +2371,10 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(200, {})
                 return self.send(200, {"path": pick_folder(b.get("prompt", "Choose a folder"), b.get("start") or "")})
             if p == "/api/reveal":
-                f = os.path.join(config["output"], b.get("path", ""))
-                if not config["output"] or not inside(f, config["output"]) or not os.path.exists(f):
-                    return self.fail(404, "not found")
-                if platform.system() == "Darwin":
-                    subprocess.run(["open", "-R", f] if os.path.isfile(f) else ["open", f])
-                elif platform.system() == "Windows":
-                    os.startfile(f)
-                else:
-                    subprocess.run(["xdg-open", f])
+                f, problem = to_reveal(b)
+                if problem:
+                    return self.fail(404, problem)
+                show_in_finder(f)
                 return self.send(200, {"ok": True})
             return self.fail(404, "not found")
         except survey.Stopped:
@@ -2262,6 +2438,8 @@ def main():
             return
         updates.confirm()
     threading.Thread(target=warm, daemon=True).start()
+    threading.Thread(target=lambda: thumbs.cleanup(), daemon=True).start()     # old small copies; never holds up the start
+    move_old_thumbs()
     if "--no-browser" not in sys.argv:
         threading.Timer(0.6, lambda: webbrowser.open(url)).start()
     try:

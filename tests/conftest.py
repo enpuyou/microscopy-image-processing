@@ -23,21 +23,27 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 SCAN = os.path.join(ROOT, "sample_image", "origin_scan", "A3_P1")
 MANUAL = os.path.join(ROOT, "sample_image", "processed", "A2_P1")
+# small copies of pictures go to the app's cache: in tests, never the one on this computer
+os.environ.setdefault("CELLPIPE_CACHE", tempfile.mkdtemp(prefix="cellpipe-cache-"))
 
 
 def pytest_addoption(parser):
     parser.addoption("--quick", action="store_true", help="only tests that start no app and process no scans, and those marked smoke")
     parser.addoption("--safari", action="store_true", help="also open the pages in Safari's engine (Mac only)")
+    parser.addoption("--release", action="store_true", help="also the long end-to-end tests marked release (tests/run.py release)")
 
 
 def pytest_configure(config):
     config.addinivalue_line("markers", "smoke: part of --quick although it starts the app")
+    config.addinivalue_line("markers", "release: a long end-to-end test, run only with --release (tests/run.py release)")
 
 
 def pytest_collection_modifyitems(config, items):
+    out = [] if config.getoption("--release") else [i for i in items if i.get_closest_marker("release")]
     if config.getoption("--quick"):
         slow = {"processed", "green_done"}
-        out = [i for i in items if slow & set(i.fixturenames) and not i.get_closest_marker("smoke")]
+        out += [i for i in items if slow & set(i.fixturenames) and not i.get_closest_marker("smoke") and i not in out]
+    if out:
         config.hook.pytest_deselected(items=out)
         items[:] = [i for i in items if i not in out]
 
@@ -50,7 +56,8 @@ def need(path):
 class App:
     """The real app, running on a test copy."""
 
-    def __init__(self, folder):
+    def __init__(self, folder, chosen=True):
+        """chosen=False: no folders chosen yet, as on the first start."""
         self.dir = str(folder)
         self.scans, self.out = os.path.join(self.dir, "scans"), os.path.join(self.dir, "results")
         with socket.socket() as s:
@@ -58,12 +65,13 @@ class App:
             self.port = s.getsockname()[1]
         cfg = os.path.join(self.dir, "config.json")
         with open(cfg, "w") as fh:
-            json.dump({"input": self.scans, "output": self.out, "recent": []}, fh)
+            json.dump({"input": self.scans if chosen else "", "output": self.out if chosen else "", "recent": []}, fh)
         self.log = open(os.path.join(self.dir, "server.log"), "w")
         self.proc = subprocess.Popen([sys.executable, os.path.join(ROOT, "app.py"), "--no-browser"], cwd=ROOT,
                                      env={**os.environ, "CELLPIPE_CONFIG": cfg, "CELLPIPE_PORT": str(self.port),
                                           "CELLPIPE_UPDATE_URL": "http://127.0.0.1:9",
-                                          "CELLPIPE_RESULTS_HOME": os.path.join(self.dir, "home")},
+                                          "CELLPIPE_RESULTS_HOME": os.path.join(self.dir, "home"),
+                                          "CELLPIPE_CACHE": os.path.join(self.dir, "cache")},
                                      stdout=self.log, stderr=self.log)
         for _ in range(600):
             try:
@@ -134,12 +142,17 @@ def processed(tmp_path_factory):
     return d
 
 
-def process_sample(d):
+def copy_scans(d):
+    """d/scans/A3_P1: the sample folder, as it comes from the microscope."""
     os.makedirs(d / "scans" / "A3_P1")
     for f in glob.glob(os.path.join(SCAN, "Captured*.nd2")):
         shutil.copy2(f, d / "scans" / "A3_P1")
     for f in glob.glob(os.path.join(SCAN, "ND*.nd2")):      # 360 MB: linked, not copied
         os.symlink(f, d / "scans" / "A3_P1" / os.path.basename(f))
+
+
+def process_sample(d):
+    copy_scans(d)
     os.makedirs(d / "results")
     app = App(d)
     try:

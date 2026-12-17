@@ -73,7 +73,7 @@ Delete the app's folder. Your scans and results stay where they are. `uv` and wh
 | 1 Choose folders | Pick the experiment folder with the scan folders (for example `Experiment 1`, holding `A3_P1`, `A3_P2`, …), and a **separate, empty** results folder. The top of the page says what to do next. Below it are the folders, laid out by condition and day (or sample), and what looks unusual. Then **Process all**. |
 | 2 Check positions | For each cut of the tube: where the scans were taken and each one after turning. The tube center should be on the left in every image. Folders of separate places with nothing odd about them can be marked as right together. If such a folder has a stitched overview (`Large Image`), it is shown with a box where each scan was taken; a click on a box or image opens it on step 3. |
 | 3 Check images and counts | Each capture large, with the counted colonies outlined. Switch layers with the buttons (outlines, what is counted, composite, green, red, brightfield, as scanned). On the right: live and dead area, colonies, thresholds and quality flags. Adjust **Brightness** and **Contrast** for green or red if a capture needs it; the counts update when you let go of the slider. A z-stack has the same sliders for brightfield too. |
-| 4 Save the results | Nothing is written to the results folder until you save here. **Save** copies every checked folder into the results folder and updates `experiment_summary.csv`. Only an earlier save is replaced: files you added to a saved folder stay, and a folder with scans, or one the app didn't make, is never replaced. |
+| 4 Save the results | Nothing is written to the results folder until you save here. **Save** puts each folder in the results folder and updates `experiment_summary.csv`. A folder saved before is updated with only the images that changed; the others stay as saved. Click a folder to see which images changed since you saved, and what changed (brightness, counts, turned, left out); a brightness change can be undone there. Only the earlier saved version is replaced: files you added to a saved folder stay, and a folder with scans, or one the app didn't make, is never replaced. |
 | 5 Plots | Compare conditions, follow them over the days, see live and dead area from the tube center to the outer layer, or each colony's position and size. **Save…** asks for a name and the formats (PNG at 500 dpi, SVG, PDF; each panel on its own if you like) and writes them, with a CSV of the numbers, to `<results>/plots/`. The list at the bottom shows every saved plot. |
 
 Tips:
@@ -279,9 +279,11 @@ downloaded on first use into `~/.jgo` / `~/.m2`.
 
 ## Output
 
-Processing writes a working copy to `<results>/.cellpipe_work/<folder>/` (hidden); steps 2–3 show and adjust it.
-Saving on step 4 copies it to `<results>/<folder>/`, checks the copy, and then removes the working copy. Adjusting a
-saved folder makes a new one.
+Processing writes the results to a hidden folder, `<results>/.cellpipe_work/<folder>/`; steps 2–3 show and adjust them
+there, and the plots don't use them yet. Saving on step 4 puts them in `<results>/<folder>/`. The first time everything
+is written; after that only the files that changed are written, and the others stay as saved (with their dates). The new
+version is put together beside the saved one, checked, and only then swapped in, so a failed save leaves the saved
+version as it was. Adjusting a saved folder starts a new hidden copy.
 Per-capture brightness/contrast is kept in `<results>/cellpipe_adjustments.json` and applied again when a folder is
 processed again. Because the threshold is picked on the displayed image, an adjustment changes that capture's counts
 and areas; `summary.csv` records each capture's ranges (`green_display_lo/hi`, `red_display_lo/hi`, `display_adjusted`).
@@ -292,20 +294,24 @@ Each saved scan folder has its own complete set in `<results>/<folder>/`:
 |---|---|
 | `summary.csv` | one row per capture: `use` (False = older capture replaced by a retake, or on no cut), cut, rotation, `set_by_hand` (what you corrected on step 2), `layout_flags`, `qc_flags`, green/red counts, areas, thresholds, particle size counts (1, 2–4, 5–9, 10+ px), saturation, background, sharpness (`focus`), `live_px`, `dead_px`, `live_density_pct`, `dead_density_pct`, `dead_fraction_pct` (live/dead by area), and `composite_*` (old notebook formula, for comparison) |
 | `area_profile.csv` | live and dead pixels in 16 vertical bands per capture, from the tube-center side (left) to the outer side |
-| | *Without red:* `stained_px` and `stained_density_pct` instead of the live, dead, red and composite columns, and no `_C2` files |
-| `particles/<name>_C1.csv`, `_C2.csv` | one row per particle: Area, X, Y, Circ., AR, Round, Solidity (pixel units), as Fiji's Results table |
-| `images/<name>.png` | green + red composite, oriented, fixed brightness/contrast |
-| `images/<name>_C1.png`, `_C2.png` | green (FITC, live) and red (TRITC, dead) channels |
-| `images/<name>_TD.png` | brightfield, oriented |
-| `images/<name>_outlines.png` | composite with counted particles outlined (white = green channel, magenta = red) |
-| `images/SUM_<stack>.png` | z-stack: all slices added up (Fiji's *Sum Slices*), green + red |
-| `images/SUM_<stack>_composite.png` | the same over brightfield |
+| | *Without red:* `stained_px` and `stained_density_pct` instead of the live, dead, red and composite columns, and no `_red` files |
+| `particles/<name>_green.csv`, `_red.csv` | one row per particle: Area, X, Y, Circ., AR, Round, Solidity (pixel units), as Fiji's Results table |
+| `images/<name>_composite.png` | green + red together, oriented, fixed brightness/contrast |
+| `images/<name>_green.png`, `_red.png` | green (FITC, live) and red (TRITC, dead) channels |
+| `images/<name>_brightfield.png` | brightfield, oriented |
+| `images/<name>_outlines.png` | green + red with counted particles outlined (white = green channel, magenta = red) |
+| `images/SUM_<stack>_composite.png` | z-stack: all slices added up (Fiji's *Sum Slices*), green + red |
+| `images/SUM_<stack>_composite_brightfield.png` | the same over brightfield |
 | `colonies/SUM_<stack>.csv` | after *Find colonies*: one row per colony with its place, depth, size across, volume, dead share, whether it is complete, and `length_to_width` |
 | `colonies/SUM_<stack>.jpg`, `.json` | every colony from above and from the side (8 per row, in the order of the table), and the outlines the app draws |
 | `raw_oriented/<name>.tif` | oriented raw 16-bit channels, to reopen in Fiji |
 | `raw_oriented/SUM_<stack>.tif` | the turned z-stack sums, 32-bit (a sum can exceed 16 bits) |
 | `warnings.txt` | layout and quality problems, and retakes (empty if none) |
 | `run_info.json` | settings, versions, input files; written last, so a folder without it is unfinished |
+
+Small copies of the pictures, for showing the pages quickly, are not in the results folder: the app keeps them in its own cache on each computer (on a Mac `~/Library/Caches/THB Confocal Process/thumbs/`, on Windows `%LOCALAPPDATA%\THB Confocal Process\Cache\thumbs`) and makes them when a page first needs them. Copies for results not opened in 60 days are removed when the app starts, and the oldest ones go when the cache passes 1 GB. Results saved by earlier versions may still have an `images/thumbs/` folder: the first time version 1.6 or later opens a results folder, it moves those copies into the cache once (or deletes the ones of no use), and removes the folder if nothing else is in it. A results folder that is not connected or read-only is tried again the next time; one that is done is never looked at for this again.
+
+Versions before 1.6 named the files by channel: `<name>.png` (green + red), `_C1` (green), `_C2` (red), `_TD` (brightfield), and for a z-stack `SUM_<stack>.png` (green + red) and `SUM_<stack>_composite.png` (over brightfield). `run_info.json` says which names a folder has (`"file_names": 2` for the names above). The app reads both; adjusting such a folder renames its files, and the next save gives the saved folder the new names, without the old files.
 
 In the results folder itself: `experiment_summary.csv` (all saved folders' summaries in one table; `counted` and `smallest_px` say how each folder was counted), `experiment_colonies.csv` (the same for colonies in z-stacks),
 `cellpipe_settings.json`, `cellpipe_checks.json`, `cellpipe_adjustments.json`, and `plots/`.
@@ -321,6 +327,7 @@ In the results folder itself: `experiment_summary.csv` (all saved folders' summa
 | `cellpipe/survey.py` | what the scans are and what looks unusual: file metadata, folder names, layout, checks |
 | `cellpipe/brightness.py` | suggests the brightness range for scans without red |
 | `cellpipe/zstack.py` | z-stack sums |
+| `cellpipe/old_thumbs.py` | moves the small copies in results from before 1.6 into the cache, once per results folder; to be removed in a later release |
 | `cellpipe/particles_py.py` | Python port of Fiji's threshold and Analyze Particles |
 | `cellpipe/particles_ij.py` | the same through real Fiji (pyimagej) |
 | `cellpipe/plots.py` | the plots (matplotlib) |
@@ -329,6 +336,8 @@ In the results folder itself: `experiment_summary.csv` (all saved folders' summa
 | `cellpipe/report.py` | the text for *Report a problem* |
 | `cellpipe/updates.py` | looks for a new release and downloads it |
 | `release.py` | makes a release (only in a `git clone`) |
+| `.github/`, `.githooks/` | GitHub's tests and its publishing of a release; the tests before a commit and a push |
+| `docs/reviews/` | the review of each release, which `release.py --publish` asks for |
 | `tests/` | automated tests |
 | `compare_engines.py` | checks that both engines agree |
 | `preview_orientation.py` | older orientation contact sheet (the app's step 2 replaces it) |
@@ -337,14 +346,21 @@ In the results folder itself: `experiment_summary.csv` (all saved folders' summa
 
 ```
 uv sync --group dev
+git config core.hooksPath .githooks         # once per clone: tests before each commit and push
 .venv/bin/python tests/run.py quick
 .venv/bin/python tests/run.py change web/app.js app.py
+.venv/bin/python tests/run.py ci
 .venv/bin/python tests/run.py release
 ```
 
-*quick* (about 20 seconds) after each edit, *change* with the changed files (up to about 80 seconds) before handing a change over, and
-*release* before a release: everything, the pages also in Safari's engine, and a new install and update. Which file needs which tests is
-in the table at the top of `tests/run.py`. `uv run --group dev pytest` runs all tests one after the other.
+*quick* (about 20 seconds) after each edit, *change* with the changed files (up to about 80 seconds) before handing a change over,
+*ci* what GitHub runs, and *release* before a release: everything, also the long end-to-end tests in `tests/test_workflow.py`
+(marked `release`), the pages also in Safari's engine, and a new install and update. Which file needs which tests is in the table at
+the top of `tests/run.py`. `uv run --group dev pytest` runs all tests but the release ones one after the other (`--release` adds them).
+
+With the hooks on, a commit runs *quick* (nothing if only notes are staged) and a push runs *change* for what is pushed.
+`git commit --no-verify` or `git push --no-verify` skips them once. GitHub runs *ci* on every push to main and every pull request,
+on an Apple Silicon and an Intel Mac (`.github/workflows/ci.yml`).
 
 
 They cover the checks on step 1, scans without red, orientation and retakes, counting, z-stack sums, processing and saving, recognising scans, plots, the plot over days, results-only mode and

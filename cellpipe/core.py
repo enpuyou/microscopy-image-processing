@@ -20,6 +20,47 @@ DISPLAY = {"FITC": (500, 3600), "TRITC": (1000, 3100)}
 CHANNELS = {"C1": "FITC", "C2": "TRITC"}
 
 
+# How result files are named: run_info.json's "file_names". 2 (since 1.6): plain names. Without it (1): by channel, as
+# before. Per folder of a result, (name now, name before), in the order to try them. Careful: "_composite.png" is in
+# both, with another meaning: before 1.6 it was a z-stack sum over brightfield, now it is green and red together.
+FILE_NAMES = 2
+RENAMED = {"images": (("_composite_brightfield.png", "_composite.png"), ("_composite.png", ".png"), ("_green.png", "_C1.png"),
+                      ("_red.png", "_C2.png"), ("_brightfield.png", "_TD.png")),
+           "particles": (("_green.csv", "_C1.csv"), ("_red.csv", "_C2.csv"))}
+
+
+def file_names(folder):
+    """How the files of a results folder are named: 1 or 2. A folder without run_info.json is being processed now."""
+    try:
+        info = read_json(os.path.join(folder, "run_info.json"))
+    except OSError:
+        info = None
+    return info.get("file_names", 1) if isinstance(info, dict) else FILE_NAMES
+
+
+def result_file(path):
+    """Where a result file is, given by its name now (<folder>/images/Captured 1_green.png): in a folder from before 1.6
+    the file of the old name (Captured 1_C1.png). Every reader of the renamed files goes through this."""
+    d, f = os.path.split(path)
+    pairs = RENAMED.get(os.path.basename(d))
+    if not pairs or file_names(os.path.dirname(d)) >= 2:
+        return path
+    for new, old in pairs:
+        if f.endswith(new) and len(f) > len(new):
+            return os.path.join(d, f[:-len(new)] + old)
+    return path
+
+
+def new_name(path, names):
+    """The name now of a file named before 1.6, or None. names: the images and z-stack sums of its folder, which tell
+    "Captured 1.png" (green and red) from a picture someone added."""
+    d, f = os.path.split(path)
+    for new, old in RENAMED.get(os.path.basename(d), ()):
+        if f.endswith(old) and f[:-len(old)] in names:
+            return os.path.join(d, f[:-len(old)] + new)
+    return None
+
+
 class Unread(OSError):
     """A file that is there but can't be read now: offloaded and offline, refused, or its drive doesn't answer."""
 

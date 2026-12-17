@@ -1,8 +1,9 @@
 """Z-stack sums: every slice of a z-stack added up, per channel (Fiji: Z Project, Sum Slices).
 
 For each z-stack in a scan folder (found by its slices, not its name), in <dest>/:
-    images/SUM_<name>.png             green + red (or the one that was recorded)
-    images/SUM_<name>_composite.png   the same over brightfield
+    images/SUM_<name>_composite.png             green + red (or the one that was recorded)
+    images/SUM_<name>_composite_brightfield.png the same over brightfield
+    (before 1.6: SUM_<name>.png and SUM_<name>_composite.png, see core.RENAMED)
     raw_oriented/SUM_<name>.tif       the turned sums, 32-bit, to measure or reopen in Fiji
 and one entry in run_info.json's "zstacks". Nothing is counted on them: cells at different depths
 overlap in a sum.
@@ -150,7 +151,7 @@ def _replace(path, write):
 
 def _images(dest, stem, sums, ranges):
     img = os.path.join(dest, "images")
-    for im, end in zip(render(sums, ranges), ("", "_composite")):
+    for im, end in zip(render(sums, ranges), ("_composite", "_composite_brightfield")):
         if im is not None:
             _replace(os.path.join(img, f"{stem}{end}.png"), Image.fromarray(im).save)
 

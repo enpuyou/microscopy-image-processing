@@ -1,0 +1,34 @@
+# The tests that don't need the private sample scans, on GitHub's Macs: on every push to main and every pull request.
+# release.yml runs the same on a version tag before it publishes the release.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        # the oldest macOS GitHub offers for each chip (runner-images, Dec 2026): Apple Silicon and Intel. Each installs
+        # its own chip's libraries from uv.lock; nothing here picks a chip. A release is published only if both pass.
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          enable-cache: true
+      - name: Install (Python from .python-version, libraries exactly as in uv.lock)
+        run: uv sync --frozen --group dev
+      - name: Tests that run without the sample scans
+        run: .venv/bin/python tests/run.py ci

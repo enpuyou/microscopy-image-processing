@@ -690,8 +690,8 @@ def _particles(out_root, rows):
     """All cells from the used captures: folder, file, condition, channel, X, Area, width, um_per_px."""
     parts = []
     for r in rows.itertuples():
-        for ch, chan in (("C1", "live"), ("C2", "dead")):     # without red there is no C2 file
-            p = os.path.join(out_root, r.folder, "particles", f"{r.file}_{ch}.csv")
+        for color, chan in (("green", "live"), ("red", "dead")):     # without red there is no red file
+            p = core.result_file(os.path.join(out_root, r.folder, "particles", f"{r.file}_{color}.csv"))
             if os.path.exists(p):
                 d = pd.read_csv(p, usecols=["Area", "X", "Y"])
                 d["folder"], d["file"], d["condition"], d["sample"] = r.folder, r.file, r.condition, r.sample

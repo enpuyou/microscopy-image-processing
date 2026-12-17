@@ -95,3 +95,29 @@ def test_a_moved_slider_is_not_lost(app, page):
         await go('images-A3_P1/Captured%201','[data-bc="FITC"][data-k="b"]');
         return {during,after,other,first:[value('FITC','b'),value('TRITC','c')],trouble:trouble()}""")
     assert r == {"during": "30", "after": "30", "other": "0", "first": ["30", "20"], "trouble": []}
+
+
+def test_the_files_of_a_saved_folder_are_shown_in_finder(app, page):
+    """Each file and folder of the list asks for itself in the saved folder; with changes not saved yet, too (never the
+    hidden working copy). No Finder window opens: the page's requests are caught."""
+    r = page("""
+        const sent=[],real=window.fetch;
+        window.fetch=(u,o)=>String(u).startsWith('/api/reveal')?(sent.push(JSON.parse(o.body)),Promise.resolve(new Response('{"ok":true}',{headers:{'Content-Type':'application/json'}}))):real(u,o);
+        const clickAll=async()=>{await go('files-A3_P1','.fgroups [data-reveal]');$$('.fg details').forEach(x=>x.open=true);
+          for(const s of ['.fgn [data-reveal]','.fgl [data-reveal]','.tree [data-reveal]'])$$(s).forEach(b=>b.click());
+          await new Promise(r=>setTimeout(r,100));return sent.splice(0)};
+        const saved=await clickAll();
+        await go('images-A3_P1/Captured%201','[data-bc="FITC"][data-k="b"]');
+        const s=$('[data-bc="FITC"][data-k="b"]');s.value=30;
+        s.dispatchEvent(new Event('input',{bubbles:true}));s.dispatchEvent(new Event('change',{bubbles:true}));
+        await until('the new counts',async()=>(await folder()).saved==='unsaved');
+        await go('files-A3_P1','.fchgs');
+        const unsaved=await clickAll();
+        return {saved,unsaved,tip:$('.tree [data-reveal]').dataset.tip,trouble:trouble()}""")
+    assert r["trouble"] == [] and r["tip"] in ("Show in Finder", "Show in folder")
+    files = sorted(json.load(open(os.path.join(app.out, "A3_P1", "run_info.json")))["files"])
+    for sent in (r["saved"], r["unsaved"]):
+        exact = sorted(x["path"] for x in sent if x.get("exact"))
+        assert exact == ["A3_P1/" + f for f in files]
+        assert sorted(x["path"] for x in sent if not x.get("exact")) == ["A3_P1"] + [f"A3_P1/{d}" for d in ("colonies", "images", "particles", "raw_oriented") if any(f.startswith(d + "/") for f in files)]
+        assert not [x for x in sent if ".cellpipe_work" in x["path"]]

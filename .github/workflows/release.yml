@@ -1,0 +1,36 @@
+# Publishes a release that release.py --publish made as a draft (the app's Update button doesn't see drafts).
+# On a version tag: GitHub's tests (ci.yml) on the tagged commit; only if they pass, and only if the draft's ZIP and
+# version.json are exactly that commit, the draft is published. Otherwise it stays a draft and this run says why.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: tests
+    if: github.repository == 'enpuyou/thb-confocal-process' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write          # this job only: to publish the draft
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download the draft's files
+        run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/draft" --pattern thb-confocal-process.zip --pattern version.json
+      - name: Check they are exactly the tagged commit
+        run: python3 .github/release_check.py "$RUNNER_TEMP/draft" "$TAG"
+      - name: Publish the draft
+        run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest

@@ -1,0 +1,10 @@
+#!/bin/sh
+# Before each commit: the quick tests (none if only notes are staged). Turned on once per clone with:
+#   git config core.hooksPath .githooks
+# Skip once with:  git commit --no-verify
+cd "$(git rev-parse --show-toplevel)" || exit 1
+if ! .venv/bin/python -c "import pytest" 2>/dev/null; then
+    echo "The commit needs the tests, and they need the project's Python. Run:  uv sync --group dev"
+    exit 1
+fi
+exec .venv/bin/python tests/run.py commit

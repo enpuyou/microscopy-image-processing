@@ -1,17 +1,61 @@
 # Releases
 
-People get a new version only when you make a release; ordinary pushes don't reach them. In a `git clone`, with
-everything committed:
+People get a new version only when a release is published; ordinary pushes don't reach them.
+The steps are checked by the tools: `release.py --publish` refuses until each one is done, and GitHub publishes only
+after its own tests pass.
+
+## Once, in the clone you release from
 
 ```
-uv run --no-project python release.py 1.1.0 "What's new, in a short line" "Another line"
-uv run --no-project python release.py --check
-uv run --no-project python release.py --publish
+git clone https://github.com/enpuyou/thb-confocal-process.git && cd thb-confocal-process
+uv sync --group dev
+git config core.hooksPath .githooks          # tests before each commit and push
+ln -s /path/to/your/sample_image sample_image     # the private scans: the release tests need them
+gh auth login
 ```
 
-The first sets the version, runs the tests and builds the files in `dist/`. The second installs that build as a new user
-would, with nothing downloaded before, and updates the version that is out now to it. The third pushes and publishes, and
-refuses if the second hasn't passed for this build. `--check` works on a Mac.
+## Each release, in this order
 
-`.venv/bin/python tests/run.py release`, after the build, runs every test side by side, the pages in Chrome and in Safari's engine, and then
-`release.py --check`.
+1. **Review.** Someone who didn't make the changes (with Claude: a fresh agent with no context from the work) reviews
+   the commit on main. It checks the whole workflow end to end, adds missing tests (the long ones go in
+   `tests/test_workflow.py`), and writes `docs/reviews/<version>.md` from `docs/reviews/TEMPLATE.md`. Its first line
+   is `Reviewed commit <hash>: passed`. Commit it.
+2. **Docs.** README and these notes updated where the release changes what they say. Notes may change after the review.
+3. **Build and release tests, on the Mac** (the full set, with the private scans):
+   ```
+   uv run --no-project python release.py 1.6.0 "What's new, in a short line" "Another line"
+   .venv/bin/python tests/run.py release
+   ```
+   The first sets the version, runs the tests and builds `dist/`. The second runs every test, the end-to-end ones too,
+   the pages in Chrome and Safari's engine, then `release.py --check`: a new install and an update from the version
+   that is out now. If all pass, it records the commit and the ZIP in `dist/release-tests.json`.
+4. **Overview.** A short summary of what the release contains, for whoever publishes it.
+5. **Publish:**
+   ```
+   uv run --no-project python release.py --publish
+   ```
+   It refuses, with the reason and the command that fixes it, unless: the ZIP is exactly what's committed; the release
+   tests and `--check` passed for this commit and ZIP; the review is committed, passed, and nothing but notes and the
+   version number changed since the commit it reviewed; gh is logged in. Then it pushes main, makes a **draft** release
+   with the ZIP (the app's Update button doesn't see drafts), and pushes the tag.
+6. **GitHub runs its tests on a clean Mac** (`.github/workflows/release.yml` on the tag: the tests in `ci.yml`, on Apple
+   Silicon and Intel). If they pass and the draft's files are exactly the tagged commit (`.github/release_check.py`),
+   GitHub publishes the draft. Follow it with `gh run list --workflow release.yml`. If they fail, the draft stays a
+   draft and nobody gets it: fix it, delete the draft, and release a new version.
+
+## What runs where
+
+| When | Where | What |
+|---|---|---|
+| each commit | your Mac (`.githooks/pre-commit`) | `tests/run.py quick`, none if only notes are staged |
+| each push | your Mac (`.githooks/pre-push`) | `tests/run.py change` for what is pushed |
+| push to main, pull request | GitHub (`ci.yml`) | `tests/run.py ci`: every test that needs no scans |
+| a release | your Mac | `tests/run.py release`: everything, with the scans, install and update |
+| a version tag | GitHub (`release.yml`) | `ci.yml` again, then publishes the draft |
+
+GitHub can't run the tests that need `sample_image/` (it's private): those run only on the Mac, in step 3.
+
+GitHub's Macs are macOS 15 (Apple Silicon, `macos-15`) and macOS 15 (Intel, `macos-15-intel`), the oldest it offers.
+The oldest the README promises are macOS 13 on Apple Silicon and 14 on Intel: those aren't run anywhere. For them
+`release.py --check` checks that every library in `uv.lock` has a build for them (`OLDEST_MAC` in `release.py`).
+When GitHub retires macOS 15, change the two names in `.github/workflows/ci.yml` to the oldest it then has.

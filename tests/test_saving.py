@@ -12,8 +12,8 @@ from cellpipe import pipeline
 def make(d, **info):
     os.makedirs(os.path.join(d, "images"))
     pd.DataFrame([dict(file="Captured", use=True, green_count=1)]).to_csv(os.path.join(d, "summary.csv"), index=False)
-    open(os.path.join(d, "images", "Captured_C1.png"), "w").close()
-    json.dump(dict(settings={}, inputs=[["Captured.nd2", 1, 1]], **info), open(os.path.join(d, "run_info.json"), "w"))
+    open(os.path.join(d, "images", "Captured_green.png"), "w").close()
+    json.dump(dict(settings={}, inputs=[["Captured.nd2", 1, 1]], file_names=2, **info), open(os.path.join(d, "run_info.json"), "w"))
     return str(d)
 
 
@@ -80,3 +80,84 @@ def test_the_table_of_all_folders_says_how_each_was_counted(tmp_path):
     pipeline.write_experiment_summary(str(tmp_path))
     t = pd.read_csv(tmp_path / "experiment_summary.csv")
     assert list(t["counted"]) == ["Fiji's method", "From 20% of full"] and list(t["smallest_px"]) == [1, 9]
+
+
+# ---------- only what changed is written
+
+def results(d, b="blue", settings=None):
+    """A processed folder with two images; b: the bytes of the second one."""
+    make(d)
+    put(os.path.join(d, "images", "Captured_composite.png"), "red")
+    put(os.path.join(d, "images", "Captured 2_composite.png"), b)
+    put(os.path.join(d, "raw_oriented", "Captured.tif"), "tiff")
+    i = json.load(open(os.path.join(d, "run_info.json")))
+    json.dump({**i, "settings": settings or {}}, open(os.path.join(d, "run_info.json"), "w"))
+    return str(d)
+
+
+def contents(d):
+    return {f: open(os.path.join(d, f), "rb").read() for f in pipeline.files_in(d) if f != "run_info.json"}
+
+
+def first_save(tmp_path):
+    final = str(tmp_path / "out" / "A")
+    r = pipeline.save_folder(results(tmp_path / "w1" / "A"), final, "1")
+    assert r["kept"] == [] and "images/Captured_composite.png" in r["written"]      # nothing to keep the first time
+    return final, {f: os.stat(os.path.join(final, f)) for f in pipeline.files_in(final)}
+
+
+def test_a_new_brightness_writes_only_that_image(tmp_path):
+    final, before = first_save(tmp_path)
+    work = results(tmp_path / "w2" / "A", b="green")
+    want = contents(work)
+    r = pipeline.save_folder(work, final, "2")
+    assert r["written"] == ["images/Captured 2_composite.png", "run_info.json"]
+    assert "images/Captured_composite.png" in r["kept"] and "summary.csv" in r["kept"]
+    for f in r["kept"]:                     # the same file, with its date
+        now = os.stat(os.path.join(final, f))
+        assert (now.st_ino, now.st_mtime) == (before[f].st_ino, before[f].st_mtime)
+    assert contents(final) == want and json.load(open(os.path.join(final, "run_info.json")))["saved_token"] == "2"
+    assert not os.path.exists(work)
+
+
+def test_other_settings_write_everything(tmp_path):
+    final, _ = first_save(tmp_path)
+    r = pipeline.save_folder(results(tmp_path / "w2" / "A", settings={"min_size": 9}), final, "2")
+    assert r["kept"] == []
+
+
+def test_a_failure_while_saving_leaves_the_earlier_save(tmp_path, monkeypatch):
+    final, _ = first_save(tmp_path)
+    was = contents(final)
+    work = results(tmp_path / "w2" / "A", b="green")
+    calls = []
+
+    def copy(a, b, **k):
+        calls.append(a)
+        if len(calls) > 1:
+            raise OSError("disk full")
+        return shutil.copy(a, b)
+    monkeypatch.setattr(pipeline.shutil, "copy2", copy)
+    with pytest.raises(OSError):
+        pipeline.save_folder(work, final, "2")
+    assert contents(final) == was and os.path.exists(os.path.join(work, "summary.csv"))
+    assert sorted(os.listdir(os.path.dirname(work))) == ["A"]      # nothing half-made left beside it
+
+
+def test_without_hard_links_the_same_files_are_copied(tmp_path, monkeypatch):
+    final, before = first_save(tmp_path)
+    work = results(tmp_path / "w2" / "A", b="green")
+    want = contents(work)
+
+    def no(a, b):
+        raise OSError("not on this disk")
+    monkeypatch.setattr(pipeline.os, "link", no)
+    r = pipeline.save_folder(work, final, "2")
+    assert r["written"] == ["images/Captured 2_composite.png", "run_info.json"] and contents(final) == want
+    assert os.stat(os.path.join(final, "images", "Captured_composite.png")).st_mtime == before["images/Captured_composite.png"].st_mtime
+
+
+def test_choices_for_single_scans_still_keep_the_same_files(tmp_path):
+    final, _ = first_save(tmp_path)
+    r = pipeline.save_folder(results(tmp_path / "w2" / "A", settings={"scans": {"A": {"Captured 9": {"turn": 90}}}, "ignore": {"A": ["x"]}}), final, "2")
+    assert "images/Captured_composite.png" in r["kept"]

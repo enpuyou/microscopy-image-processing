@@ -204,7 +204,7 @@ dialog .list button:hover{background:var(--band2)}
 footer{padding:18px 0 28px;border-top:1px solid var(--line);font-size:13.5px;color:var(--soft)}
 #say{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);padding:9px 16px;border-radius:8px;background:var(--ink);color:var(--bg);font-size:14px;z-index:9;max-width:calc(100vw - 32px)}
 #say:empty{display:none}
-#tip{white-space:pre-line;position:fixed;z-index:30;pointer-events:none;max-width:300px;padding:7px 11px;border-radius:7px;background:var(--ink);color:var(--bg);font-size:13px;line-height:1.4}
+#tip{white-space:pre-line;overflow-wrap:anywhere;position:fixed;z-index:30;pointer-events:none;max-width:300px;padding:7px 11px;border-radius:7px;background:var(--ink);color:var(--bg);font-size:13px;line-height:1.4}
 #tip[hidden]{display:none}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 .stop s{text-decoration:none}
@@ -552,8 +552,40 @@ td b{white-space:nowrap}
 .recent2 .btn small{flex:0 2 auto}
 .recent2 .act{flex:none;white-space:nowrap;margin-left:4px}
 /* every experiment used here */
-#past{width:min(760px,calc(100vw - 32px));padding:22px 24px;overflow:hidden;height:min(640px,80vh)}
+#past{width:min(900px,calc(100vw - 32px));padding:22px 24px;overflow:hidden;height:min(680px,82vh)}
 #past[open]{display:flex;flex-direction:column}
+#past:focus{outline:none}          /* the dialog itself has the focus when it opens: no ring on Close */
+#past #pastq{flex:none;margin:2px 0 6px}
+/* one block per experiment: its name and when it was opened, then a line for the scans and one for the results */
+.pastr{display:grid;grid-template-columns:minmax(0,1fr) 150px 76px 58px;column-gap:14px;align-items:center;padding:12px 10px 13px;margin-inline:-10px;border-bottom:1px solid var(--line)}
+.pb{min-width:0}
+.ph{margin-bottom:6px}
+.pn{font-size:15px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pd{color:var(--soft);font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}   /* the days start in one line, whatever the time */
+.po{justify-self:end;font-size:13px;font-weight:500;white-space:nowrap}
+#past .po .btn{min-height:0;padding:4px 14px;font-size:13px}
+.px{justify-self:end}.px .act{color:var(--soft);font-size:13px}.px .act:hover{color:var(--ink)}
+.pl{display:grid;grid-template-columns:62px 168px minmax(0,1fr);column-gap:10px;align-items:baseline;font-size:13px;line-height:1.75}
+.pk{color:var(--soft)}
+.ps{display:flex;align-items:baseline;gap:7px;white-space:nowrap;min-width:0}
+.ps small{color:var(--soft);font-size:12px}
+.ps.n{color:var(--soft)}.ps.x{color:var(--bad)}
+.pm{display:block;flex:none;width:7px;height:7px;border-radius:50%;transform:translateY(-1px)}
+.pm.y{background:var(--ink)}.pm.n{box-shadow:inset 0 0 0 1.5px var(--edge)}.pm.x{background:var(--bad)}
+/* the path on one line: a long one is shortened in the page, the whole one is in the tip */
+.pp{justify-self:start;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;color:var(--soft);font-size:12.5px;padding:0}
+button.pp{cursor:pointer;text-decoration:underline;text-decoration-color:transparent;text-underline-offset:3px}
+button.pp:hover{color:var(--ink);text-decoration-color:var(--edge)}
+span.pp{opacity:.7}
+.pastr.now{background:var(--tint);border-radius:8px;border-bottom-color:transparent}
+.pastr.off .pn{color:var(--soft)}
+.pastr.gone>:not(.ph),.pastr.gone .pn,.pastr.gone .pd{opacity:.4}
+.pastw{display:flex;align-items:center;gap:9px;margin:18px 0}
+.pastf{flex:none;margin:12px 0 0}
+@media(max-width:700px){
+  .pastr{grid-template-columns:minmax(0,1fr) 76px 58px}.pd{grid-column:1;grid-row:2;margin-top:4px}
+  .pl{grid-template-columns:62px minmax(0,1fr)}.pl .pp{grid-column:2}
+}
 .pasth{display:flex;justify-content:space-between;align-items:baseline}
 .pasth h2{margin:0 0 10px}
 .pastl{flex:1;overflow:auto;margin:6px -24px 0;padding:0 24px;border-bottom:1px solid var(--line);overscroll-behavior:contain}
@@ -566,15 +598,11 @@ td b{white-space:nowrap}
 #labels input:not([type=checkbox]){min-height:34px;padding:5px 10px}#labels input.own{font-weight:600;border-color:var(--edge)}
 #labels tr.off th,#labels tr.off input{color:var(--soft)}#labels .act:disabled{visibility:hidden}
 .lfoot{min-height:58px;display:flex;flex-wrap:wrap;align-items:center;gap:8px 18px;padding-top:16px}.lfoot span{flex:1 1 260px;text-align:right}
-.pastl h3{font-size:13.5px;font-weight:400;color:var(--soft);margin:16px 0 4px}
-.pastr{display:grid;grid-template-columns:minmax(0,1fr) 236px auto;gap:4px 18px;align-items:center;border-top:1px solid var(--line)}
 .pasto{display:block;text-align:left;padding:10px 0;font-size:13.5px}
-.ptwo{display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 10px}
 .pasto:disabled{opacity:1}
 .pasto b{display:block;font-size:15px}
 .pasto span{display:block;overflow-wrap:anywhere;line-height:1.4}
 .pasto:hover:enabled b{text-decoration:underline;text-decoration-color:var(--edge);text-underline-offset:3px}
-.pastr.off .pasto b{color:var(--soft)}
 #down{position:fixed;inset:auto 0 0;z-index:7;background:var(--bad);color:var(--bg);font-size:14px;padding:8px 0}
 /* a word that explains itself: the only sign for it, everywhere. Links have a solid line */
 .dfn{cursor:help;text-decoration:underline dotted 1px;text-decoration-color:color-mix(in srgb,currentColor 55%,transparent);text-underline-offset:4px;-webkit-tap-highlight-color:transparent}
@@ -717,3 +745,33 @@ td b{white-space:nowrap}
 #report[open]{margin-top:12vh;max-height:80vh;overflow:auto}   /* opening the details must not move it */
 #updmsg{min-height:42px;line-height:21px}
 .notd{display:grid;place-items:center;aspect-ratio:1;background:var(--tint);border-radius:3px;text-align:center}
+#past #tip{max-width:min(560px,90vw)}     /* a whole path fits on one line or two */
+
+/* step 4, one folder: what saving it changes, image by image */
+.fchecks{display:flex;flex-wrap:wrap;gap:6px 24px;margin:0}
+.fchgs{list-style:none;padding:0;margin:0;border-top:1px solid var(--line);max-width:960px}
+.fchg{display:grid;grid-template-columns:auto minmax(0,1fr) 96px;gap:8px 24px;align-items:center;padding:16px 0;margin:0;border-bottom:1px solid var(--line)}
+.fchg .pics{display:flex;gap:8px}
+.fchg figure{margin:0;width:76px}
+.fchg figure img,.fchg figure i{display:block;width:76px;height:76px;border-radius:6px;background:var(--tint);object-fit:cover}
+.fchg figure i{display:grid;place-items:center;font:12px/1.3 Geist,sans-serif;font-style:normal;color:var(--soft);text-align:center;padding:6px;border:1px dashed var(--edge);background:none}
+.fchg figcaption{font-size:12px;color:var(--soft);margin-top:4px;text-align:center}
+.fchg h3{margin:0 0 4px}
+.fchg h3 a{text-decoration:underline;text-decoration-color:var(--edge);text-underline-offset:3px}
+.fchg .what p{margin:0 0 2px}
+.fchg .fnums{grid-template-columns:auto auto;justify-content:start;gap:1px 16px;margin-top:6px;font-size:13.5px}
+.fchg .fnums b{font-weight:500}
+.fchg .do{justify-self:end;text-align:right}
+.btn.sm{min-height:32px;padding:4px 14px;font-size:13.5px;min-width:84px;justify-content:center}
+.btn.sm .spin{width:11px;height:11px}
+.fmade dl{grid-template-columns:auto 1fr;font-size:14.5px}
+.fgroups{border-top:1px solid var(--line);max-width:960px}
+.fg{display:grid;grid-template-columns:180px minmax(0,1fr);gap:4px 24px;padding:12px 0;border-bottom:1px solid var(--line);font-size:14.5px}
+.fg p{margin:0 0 2px}
+.fg i{font-style:normal;color:var(--ink)}
+.fg summary{cursor:pointer;color:var(--soft);padding:2px 0;width:max-content}
+.fg summary:hover{color:var(--ink)}
+.fgl{grid-template-columns:auto 1fr;gap:2px 16px;font-size:13.5px}
+.fgl dd{font-variant-numeric:normal}
+.fg .tree{margin-top:6px}
+@media(max-width:700px){.fchg{grid-template-columns:auto minmax(0,1fr)}.fchg .do{grid-column:2;justify-self:start;text-align:left}.fg{grid-template-columns:minmax(0,1fr)}}

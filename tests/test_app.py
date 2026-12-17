@@ -33,7 +33,7 @@ def test_processed_and_saved(app):
     assert len(t) == 8
     assert (t["live_px"] + t["dead_px"] <= t["total_pixels"]).all() and t["live_px"].sum() > 0
     for name in t["file"]:
-        for end in ("", "_C1", "_C2", "_TD", "_outlines"):
+        for end in ("_composite", "_green", "_red", "_brightfield", "_outlines"):
             assert os.path.exists(os.path.join(app.out, "A3_P1", "images", f"{name}{end}.png"))
     assert os.path.exists(os.path.join(app.out, "experiment_summary.csv"))
 
@@ -75,12 +75,13 @@ def test_failed_save_keeps_the_working_copy(app, monkeypatch):
     final = os.path.join(app.out, "A3_P1")
     pipeline.copy_results(final, work(app))
     draft, saved = contents(work(app)), contents(final)
-    copy = pipeline.copy_results
+    build = pipeline._build_save
 
-    def bad_copy(a, b):
-        copy(a, b)
-        os.remove(os.path.join(b, "summary.csv"))
-    monkeypatch.setattr(pipeline, "copy_results", bad_copy)
+    def bad_build(*a):
+        kept = build(*a)
+        os.remove(os.path.join(a[1], "summary.csv"))
+        return kept
+    monkeypatch.setattr(pipeline, "_build_save", bad_build)
     with pytest.raises(OSError, match="was not saved"):
         pipeline.save_folder(work(app), final, "x")
     assert contents(work(app)) == draft and contents(final) == saved

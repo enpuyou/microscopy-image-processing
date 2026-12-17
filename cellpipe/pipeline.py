@@ -3,21 +3,24 @@
 Used by both the command line (process.py) and the web app (app.py).
 
 Output, in <dest>/:
-    images/<name>.png             green + red composite, oriented, fixed brightness/contrast
-    images/<name>_C1.png, _C2.png green (FITC, live) and red (TRITC, dead) channels
-    images/<name>_TD.png          brightfield, oriented
-    images/<name>_outlines.png    composite with counted particles outlined
+    images/<name>_composite.png   green + red together, oriented, fixed brightness/contrast
+    images/<name>_green.png, _red.png  green (FITC, live) and red (TRITC, dead) channels
+    images/<name>_brightfield.png brightfield, oriented
+    images/<name>_outlines.png    green + red with counted particles outlined
                                   (white = green channel, magenta = red channel)
-    images/thumbs/*.jpg           small copies for the web app
-    images/SUM_<stack>.png, SUM_<stack>_composite.png, raw_oriented/SUM_<stack>.tif
+                                  (small copies for the web app are kept in the app's cache, see thumbs.py)
+    images/SUM_<stack>_composite.png, SUM_<stack>_composite_brightfield.png, raw_oriented/SUM_<stack>.tif
                                   z-stacks with their slices added up (see zstack.py)
     raw_oriented/<name>.tif       oriented raw 16-bit channels (FITC, TRITC, TD), for re-checking in Fiji
-    particles/<name>_C1.csv, _C2.csv   one row per particle: Area, X, Y, Circ., AR, Round, Solidity (pixels)
+    particles/<name>_green.csv, _red.csv   one row per particle: Area, X, Y, Circ., AR, Round, Solidity (pixels)
     summary.csv                   one row per capture: layout, colony counts, live/dead area, quality checks
     area_profile.csv              live and dead pixels in 16 bands from the tube-center side to the outer side
     warnings.txt                  layout and quality problems (empty if none)
     run_info.json                 settings, versions, input files; written last, so its presence
                                   means the folder finished
+Results from before 1.6 have the older names (<name>.png, _C1, _C2, _TD, and SUM_<stack>.png, SUM_<stack>_composite.png
+for the sum over brightfield) and no "file_names" in run_info.json. They are read through core.result_file, and a
+working copy made of them is renamed (rename_old).
 """
 import copy
 import filecmp
@@ -283,12 +286,6 @@ def _outline(mask):
     return mask & ~ndimage.binary_erosion(mask, structure=np.ones((3, 3), bool), border_value=0)
 
 
-def _thumb(arr, path):
-    im = Image.fromarray(arr)
-    im.thumbnail((THUMB, THUMB))
-    im.convert("RGB").save(path, quality=88)
-
-
 def _focus(td):
     """Brightfield sharpness: variance of the Laplacian, scaled by brightness (higher = sharper)."""
     a = td.astype(float)
@@ -316,11 +313,10 @@ def render_capture(rot, n, use, ranges, S, dest, ij=None):
     zero = np.zeros_like(g8)
     r8 = core.display8(rot["TRITC"], "TRITC", ranges) if "TRITC" in rot else zero
     comp = core.composite(g8, r8)
-    Image.fromarray(comp).save(os.path.join(img, f"{n}.png"))
-    Image.fromarray(np.dstack([zero, g8, zero])).save(os.path.join(img, f"{n}_C1.png"))
+    Image.fromarray(comp).save(os.path.join(img, f"{n}_composite.png"))
+    Image.fromarray(np.dstack([zero, g8, zero])).save(os.path.join(img, f"{n}_green.png"))
     if "C2" in chans:
-        Image.fromarray(np.dstack([r8, zero, zero])).save(os.path.join(img, f"{n}_C2.png"))
-    _thumb(comp, os.path.join(img, "thumbs", f"{n}.jpg"))
+        Image.fromarray(np.dstack([r8, zero, zero])).save(os.path.join(img, f"{n}_red.png"))
     tot = comp.shape[0] * comp.shape[1]
     row = {}
     for cname, chan in chans.items():
@@ -342,7 +338,7 @@ def render_capture(rot, n, use, ranges, S, dest, ij=None):
             df, thr = ij.run(source, label, min_size=S["min_size"])
         else:
             df, thr = particles_py.run(source, label, min_size=S["min_size"])
-        df.to_csv(os.path.join(dest, "particles", f"{label}.csv"), index=False)
+        df.to_csv(os.path.join(dest, "particles", f"{n}_{color}.csv"), index=False)
         mask = source > 0 if fixed else particles_py.threshold_mask(source)[0]
         if S["min_size"] > 0:
             lab, k = ndimage.label(mask, structure=np.ones((3, 3), bool))
@@ -366,7 +362,6 @@ def render_capture(rot, n, use, ranges, S, dest, ij=None):
             row[f"{color}_threshold"] = round(lo + thr * (hi - lo) / 255, 1)
         row.update(_size_bins(df, color))
     Image.fromarray(overlay).save(os.path.join(img, f"{n}_outlines.png"))
-    _thumb(overlay, os.path.join(img, "thumbs", f"{n}_outlines.jpg"))
 
     # Live/dead by area, one label per pixel. Green is a counterstain and red marks dead cells,
     # so a red pixel is dead (with or without green) and a green pixel with no red is live.
@@ -521,7 +516,8 @@ def copy_results(src, dest):
             except OSError:
                 pass
         return shutil.copy2(a, b)
-    shutil.copytree(src, dest, copy_function=link_or_copy, ignore=shutil.ignore_patterns(".DS_Store"))
+    shutil.copytree(src, dest, copy_function=link_or_copy, ignore=lambda d, names: [n for n in names if n == ".DS_Store" or n == "thumbs" and os.path.basename(d) == "images"])
+    rename_old(dest)
 
 
 def same_contents(a, b):
@@ -532,15 +528,59 @@ def same_contents(a, b):
         filecmp.cmp(os.path.join(a, f), os.path.join(b, f), shallow=False) for f in fa)
 
 
+THUMBS = os.path.join("images", "thumbs") + os.sep     # small copies that results from before 1.6 hold; the app keeps them in its cache now
+
+
 def files_in(d):
-    return {os.path.relpath(os.path.join(r, f), d) for r, _, fs in os.walk(d) for f in fs if f != ".DS_Store"}
+    """The files of a results folder, without .DS_Store and the small copies of older results."""
+    return {p for p in (os.path.relpath(os.path.join(r, f), d) for r, _, fs in os.walk(d) for f in fs if f != ".DS_Store")
+            if not p.startswith(THUMBS)}
 
 
-# What the app writes for one image or z-stack sum, by folder. For results saved before the files were listed in run_info.json.
+# What the app writes for one image or z-stack sum, by folder, with the names before 1.6 too. For results saved before
+# the files were listed in run_info.json.
 OWN_FILES = {"": ("summary.csv", "area_profile.csv", "run_info.json", "warnings.txt"),
-             "images": (".png", "_C1.png", "_C2.png", "_TD.png", "_outlines.png"),
+             "images": ("_composite.png", "_green.png", "_red.png", "_brightfield.png", "_outlines.png", "_composite_brightfield.png",
+                        ".png", "_C1.png", "_C2.png", "_TD.png"),
              os.path.join("images", "thumbs"): (".jpg", "_TD.jpg", "_outlines.jpg"),
-             "raw_oriented": (".tif",), "particles": ("_C1.csv", "_C2.csv")}
+             "raw_oriented": (".tif",), "particles": ("_green.csv", "_red.csv", "_C1.csv", "_C2.csv")}
+
+
+def result_names(d):
+    """The images and z-stack sums of a results folder, from summary.csv and run_info.json."""
+    info = core.read_json(os.path.join(d, "run_info.json")) or {}
+    names = {z["file"] for z in info.get("zstacks") or [] if z.get("file")}
+    try:
+        names |= set(pd.read_csv(os.path.join(d, "summary.csv"), usecols=["file"], dtype=str)["file"])
+    except (OSError, ValueError):
+        pass
+    return names
+
+
+def rename_old(d):
+    """Give the files of a working copy from before 1.6 their names now, and mark it so in run_info.json. Only the app's
+    own files are renamed. In two rounds, because a z-stack sum's old SUM_x.png becomes SUM_x_composite.png, which was
+    the name of the old sum over brightfield. Returns how many."""
+    info = core.read_json(os.path.join(d, "run_info.json"))
+    if not isinstance(info, dict) or info.get("file_names", 1) >= core.FILE_NAMES:
+        return 0
+    names, moves = result_names(d), []
+    for sub in core.RENAMED:
+        try:
+            files = os.listdir(os.path.join(d, sub))
+        except OSError:
+            continue
+        moves += [(os.path.join(d, sub, f), new) for f in files if (new := core.new_name(os.path.join(d, sub, f), names))]
+    for old, new in moves:
+        os.replace(old, new + ".renaming")
+    for old, new in moves:
+        os.replace(new + ".renaming", new)
+    info["file_names"] = core.FILE_NAMES
+    if "files" in info:         # listed at its save
+        renamed = {os.path.relpath(o, d): os.path.relpath(n, d) for o, n in moves}
+        info["files"] = sorted(renamed.get(f, f) for f in info["files"])
+    _write_info(d, info)
+    return len(moves)
 
 
 def added_files(saved):
@@ -559,11 +599,51 @@ def added_files(saved):
     return {f for f in files_in(saved) - own if not (f.startswith("colonies" + os.sep) and any(os.path.basename(f).startswith(s) for s in stacks))}
 
 
+def _link_or_copy(a, b):
+    """The same file in a second place without copying it, where the disk allows (not exFAT, some network
+    or cloud drives): then it is copied, with its date."""
+    try:
+        os.link(a, b)
+    except OSError:
+        shutil.copy2(a, b)
+
+
+PER_SCAN = ("ignore", "scans", "fine", "names", "labels")      # choices for single scans or names: their files show it
+
+
+def reusable(work, final):
+    """Can files of an earlier save be kept as they are? Only if it was made with the same settings (choices
+    for single scans aside); a file is kept only if its bytes are the same, too."""
+    old, new = (core.read_json(os.path.join(d, "run_info.json")) for d in (final, work))
+    common = lambda i: {k: v for k, v in (i.get("settings") or {}).items() if k not in PER_SCAN}
+    return bool(old and new) and common(old) == common(new)
+
+
+def _build_save(work, tmp, final=None):
+    """Fill tmp with what work holds. A file whose bytes are the same as in the earlier save (final) is that
+    same file, kept with its date; the others are copied from work. Returns the files kept."""
+    kept = []
+    for f in sorted(files_in(work)):
+        a, b = os.path.join(work, f), os.path.join(tmp, f)
+        os.makedirs(os.path.dirname(b), exist_ok=True)
+        o = final and core.result_file(os.path.join(final, f))     # under its name before 1.6 in older results
+        if o and f != "run_info.json" and os.path.isfile(o) and (os.path.samefile(a, o) or filecmp.cmp(a, o, shallow=False)):
+            _link_or_copy(o, b)
+            kept.append(f)
+        elif os.sep + "raw_oriented" + os.sep in os.sep + f:
+            _link_or_copy(a, b)     # the turned TIFFs never change after processing
+        else:
+            shutil.copy2(a, b)
+    return kept
+
+
 def save_folder(work, final, stamp):
     """Move a reviewed working folder into the results folder: copy it, compare the copy with the
     original, swap it in for any earlier save, and only then remove the working copy. If anything
     fails before the swap, the working copy and the earlier save are left as they were. Only an earlier save
-    is ever replaced, never scans or another folder of that name, and files someone added to it are kept."""
+    is ever replaced, never scans or another folder of that name, and files someone added to it are kept.
+    Files that are the same as in the earlier save are kept as they are, so only what changed is written.
+    Returns {"written": [files], "kept": [files]}."""
     name, added = os.path.basename(final), set()
     if os.path.isdir(final) and files_in(final):
         if any(f.lower().endswith(".nd2") for f in files_in(final)):
@@ -574,20 +654,25 @@ def save_folder(work, final, stamp):
             added = added_files(final)
         except (OSError, ValueError, KeyError, TypeError):
             raise ValueError(f"{name} was not saved: the earlier results in {final} can't be read. Move or rename that folder, then save again.")
+    rename_old(work)        # a working copy from before 1.6
     base = os.path.join(os.path.dirname(work), "." + os.path.basename(final))
     tmp, old, done = base + ".saving", base + ".old", base + ".done"
     for d in (tmp, old, done):
         shutil.rmtree(d, ignore_errors=True)
-    copy_results(work, tmp)
-    if not same_contents(work, tmp):
-        shutil.rmtree(tmp, ignore_errors=True)
-        raise OSError(f"{os.path.basename(final)} was not saved: the copy doesn't match. The working copy is kept.")
-    info = json.load(open(os.path.join(tmp, "run_info.json")))
-    info.update(saved=datetime.now().isoformat(timespec="seconds"), saved_token=stamp, files=sorted(files_in(tmp) - added))
-    _write_info(tmp, info)
-    for f in added - files_in(tmp):
-        os.makedirs(os.path.dirname(os.path.join(tmp, f)), exist_ok=True)
-        shutil.copy2(os.path.join(final, f), os.path.join(tmp, f))
+    try:
+        kept = _build_save(work, tmp, final if reusable(work, final) else None)
+        if not same_contents(work, tmp):
+            raise OSError(f"{os.path.basename(final)} was not saved: the copy doesn't match. The working copy is kept.")
+        info = json.load(open(os.path.join(tmp, "run_info.json")))
+        info.update(saved=datetime.now().isoformat(timespec="seconds"), saved_token=stamp, files=sorted(files_in(tmp) - added))
+        _write_info(tmp, info)
+        for f in added - files_in(tmp):
+            os.makedirs(os.path.dirname(os.path.join(tmp, f)), exist_ok=True)
+            _link_or_copy(os.path.join(final, f), os.path.join(tmp, f))
+    except BaseException:
+        shutil.rmtree(tmp, ignore_errors=True)      # the earlier save was not touched
+        raise
+    written = sorted(files_in(work) - set(kept))
     os.makedirs(os.path.dirname(final), exist_ok=True)
     if os.path.exists(final):
         os.rename(final, old)
@@ -596,6 +681,7 @@ def save_folder(work, final, stamp):
     except OSError:
         if os.path.exists(old):
             os.rename(old, final)
+        shutil.rmtree(tmp, ignore_errors=True)
         raise
     shutil.rmtree(old, ignore_errors=True)
     try:
@@ -603,6 +689,7 @@ def save_folder(work, final, stamp):
         shutil.rmtree(done, ignore_errors=True)
     except OSError:
         pass                    # a file is open (Windows): harmless, it matches what was saved
+    return dict(written=written, kept=sorted(kept))
 
 
 def work_token(info):
@@ -636,7 +723,7 @@ def process_folder(src, dest, settings=None, progress=None, ij=None, adjustments
     red = any("TRITC" in survey.read(p)["channels"] for p in files)
     if S["threshold"] == "auto":
         S["threshold"] = "image"
-    for sub in ("images", "images/thumbs", "raw_oriented", "particles"):
+    for sub in ("images", "raw_oriented", "particles"):
         os.makedirs(os.path.join(dest, sub), exist_ok=True)
     ri = os.path.join(dest, "run_info.json")
     if os.path.exists(ri):
@@ -663,8 +750,7 @@ def process_folder(src, dest, settings=None, progress=None, ij=None, adjustments
         img = os.path.join(dest, "images")
         if "TD" in rot:
             td = core.td8(rot["TD"])
-            Image.fromarray(td).save(os.path.join(img, f"{n}_TD.png"))
-            _thumb(td, os.path.join(img, "thumbs", f"{n}_TD.jpg"))
+            Image.fromarray(td).save(os.path.join(img, f"{n}_brightfield.png"))
         order = [c for c in ("FITC", "TRITC", "TD") if c in rot]
         tifffile.imwrite(os.path.join(dest, "raw_oriented", f"{n}.tif"),
                          np.stack([rot[c] for c in order]), imagej=True,
@@ -702,7 +788,7 @@ def process_folder(src, dest, settings=None, progress=None, ij=None, adjustments
         "n_captures": len(files), "n_used": int(summary["use"].sum()), "warnings": warnings,
         "layout_warnings": layout_warnings, "zstacks": sums,
         "adjusted": {k: v for k, v in (adjustments or {}).items() if k in set(summary["file"])},
-        "own_cutoffs": _own_cutoffs(summary, S),
+        "own_cutoffs": _own_cutoffs(summary, S), "file_names": core.FILE_NAMES,
     }
     _write_info(dest, info)
     again = colonies.chosen(adjustments)

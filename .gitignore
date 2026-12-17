@@ -10,7 +10,7 @@ dist/
 .claude/
 
 # data and outputs: never commit scans or results
-sample_image/
+sample_image
 output/
 preview/
 *.nd2
@@ -18,4 +18,4 @@ preview/
 *.tiff
 
 # the lab's original notebooks and macros (kept locally only)
-old_scripts/
+old_scripts
