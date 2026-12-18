@@ -82,6 +82,7 @@ def test_a_picture_of_an_offloaded_scan_is_not_made(program, cloud, tmp_path):  
         core.load(str(tmp_path / "scans" / "WT1_P1" / "Captured.nd2"))
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows rights aren't set with chmod")
 def test_a_folder_that_may_not_be_read_is_not_empty(program, tmp_path):  # noqa: F811
     d = tmp_path / "scans"
     d.chmod(0)
@@ -105,6 +106,7 @@ def test_the_facts_are_the_same_after_they_were_kept(tmp_path, monkeypatch):
     assert survey.read(p) == before
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows rights aren't set with chmod")
 def test_only_a_missing_file_is_empty(tmp_path, monkeypatch):
     f = tmp_path / "x.json"
     assert core.read_json(str(f), {}) == {}
@@ -119,6 +121,7 @@ def test_only_a_missing_file_is_empty(tmp_path, monkeypatch):
 
 # ---------- the app itself
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows rights aren't set with chmod")
 def test_results_that_can_not_be_read_are_not_empty(app):
     """They used to look as if nothing was ever processed or set, and the next click saved that."""
     app.post("/api/settings", min_size=10)

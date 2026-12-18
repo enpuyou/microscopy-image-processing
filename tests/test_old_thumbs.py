@@ -73,7 +73,7 @@ def test_a_new_results_folder_is_done_from_the_start(cache, tmp_path, monkeypatc
     assert old_thumbs.migrate_old_thumbs(str(r)) is None
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root can write anywhere")
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="root can write anywhere; Windows rights aren't set with chmod")
 def test_a_read_only_or_missing_folder_is_tried_next_time(cache, tmp_path):
     r, pictures = results(tmp_path)
     assert old_thumbs.migrate_old_thumbs(str(tmp_path / "not connected")) is None

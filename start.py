@@ -85,7 +85,7 @@ def undo(root=ROOT):
 
 
 def run(args, root=ROOT):
-    env = {**os.environ, "CELLPIPE_LAUNCHER": "1"}
+    env = {**os.environ, "CELLPIPE_LAUNCHER": "1", "PYTHONUTF8": "1"}     # text files in UTF-8 on Windows too, whatever the scan names
     env.pop("VIRTUAL_ENV", None)
     if not os.path.isdir(os.path.join(root, ".venv")):
         print("Step 1 of 2: downloading the libraries the app needs, about 100 MB. Only this once.", flush=True)

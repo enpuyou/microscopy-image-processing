@@ -46,6 +46,14 @@ which can't write there: the Applications folder in your home folder), with its 
 on, open it from there, Launchpad or Spotlight, or drag it to the Dock: no Terminal window, and no folder to find. It was made on your Mac, so macOS doesn't ask again. It only starts the app in the folder
 you unzipped, so keep that folder where it is; if you move it, double-click `Start.command` in the new place once.
 
+On Windows, the first start from `Start.bat` puts **Microscopy Image Processing** in your Start menu, with the same icon.
+From then on, open it from there (or pin it to the taskbar): no console window, and **Quit** at the top of the page
+stops it. If you move the app's folder, double-click `Start.bat` in the new place once.
+
+On Windows, keep the results folder outside OneDrive, or pause syncing while you process and save: OneDrive locks files
+while it uploads them, and a save then fails (nothing is lost; save again). Keep its path short, too: without long paths
+turned on in Windows, the app stops before a folder whose result files would pass 260 characters and says so.
+
 ## Update
 
 When there's a new version, **Update available** appears at the top of the page. Click it to see what's new: if you
@@ -79,7 +87,7 @@ Delete the app's folder, and on a Mac *Microscopy Image Processing* in Applicati
 ## Use it
 
 1. On a Mac, open **Microscopy Image Processing** from Applications (the first time: double-click `Start.command`, see
-   Install). On Windows, double-click `Start.bat`. A page opens in your browser at
+   Install). On Windows, open it from the Start menu (the first time: double-click `Start.bat`). A page opens in your browser at
    http://127.0.0.1:8765 (or 8766, 8767, … if another program uses that address). Opening the app again while it runs
    just opens the page. **Quit** (top right) stops it. Started with `Start.command` or `Start.bat`, keep its terminal
    window open while you use it; closing it (or Ctrl+C) stops the app too.
@@ -325,7 +333,8 @@ Send the whole results folder; it holds the results, settings, checks, adjustmen
   where it stopped.
 - **"The disk with the results is almost full":** processing stopped before the folder that doesn't fit. Free some space, then
   process again; the folders before it are done.
-- **"Choose…" does nothing on Windows:** type or paste the folder path into the box instead.
+- **"Windows can't use paths this long":** choose a results folder with a shorter path (for example `C:\Results`), or
+  shorten the folder and scan names. An administrator can also turn on long paths in Windows.
 - **A folder shows a problem (orange):** open it on step 1 or 2; the message says what didn't fit (for example a
   missing scan). Its other results are still made.
 - **It says it needs uv:** see Install above.
@@ -337,11 +346,14 @@ Send the whole results folder; it holds the results, settings, checks, adjustmen
 - **Opening it from Applications does nothing:** what it did is in `~/Library/Logs/Microscopy Image Processing/app.log`
   (open it with Console, or from Finder with Go > Go to Folder). If the app's folder was moved or deleted, a message
   says where it was: double-click `Start.command` in its new place once, and the app in Applications opens it from there.
+- **Opening it from the Start menu does nothing (Windows):** what it did is in
+  `%LOCALAPPDATA%\Microscopy Image Processing\app.log`. If the app's folder was moved or deleted, a message says where it
+  was: double-click `Start.bat` in its new place once.
 - **Opening takes long:** the page says which scan it is reading. On a slow drive, the first time can take minutes. *Choose
   another folder* stops it; nothing is changed, and the experiment stays in Past scans.
 - **"Scans not found":** the drive with the scans isn't connected. Connect it, or choose the scan folder again. If the
   results are there, they open without the scans: you can look at the images, counts and plots, but not process.
-- **"… is offloaded":** OneDrive, iCloud and similar services can keep files only in the cloud. The app doesn't download
+- **"… is offloaded":** OneDrive (files "online-only"), iCloud and similar services can keep files only in the cloud. The app doesn't download
   scans by itself: press *Download the scans*, or process a folder, which downloads its own. What was read from a scan
   once (its place, time and channels, no images) is kept in `scan_facts.json` in the app folder, so it opens again without a download.
 - **"The results can't be read now":** they are in the cloud or on a drive that doesn't answer. Nothing is written until

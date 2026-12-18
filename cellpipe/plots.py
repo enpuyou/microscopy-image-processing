@@ -1210,7 +1210,7 @@ def save(out_root, p, only=None, fig_settings=None, name=None, formats=(".png",)
             "figure": fig_settings or {}, "drawing": render(out_root, p, only, fig_settings)[2]["drawing"], "formats": [e[1:] for e in formats],
             "panels": len(ids) > 1, "files": [os.path.relpath(x, d) for x in out],
             **{k: v for k, v in info.items() if k in ("folders", "n_captures", "hidden", "left_out")}}
-    with open(os.path.join(d, META, name + ".json"), "w") as fh:
+    with open(os.path.join(d, META, name + ".json"), "w", encoding="utf-8") as fh:
         json.dump(meta, fh, indent=2)
     return [os.path.relpath(x, out_root) for x in out]
 

@@ -16,7 +16,10 @@ addEventListener('unhandledrejection',e=>TROUBLE.push('not handled: '+(e.reason?
 
 
 def chrome():
-    """A Chrome that needs no window, or None."""
+    """A Chrome that needs no window, or None. Not on Windows: the pipe to it is passed as Unix file numbers. The page is
+    the same there (Edge is Chrome's engine), so the Macs test it."""
+    if os.name == "nt":
+        return None
     shells = sorted(glob.glob(os.path.expanduser("~/Library/Caches/ms-playwright/chromium_headless_shell-*/*/chrome-headless-shell")))
     app = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
     return os.environ.get("CELLPIPE_TEST_CHROME") or (shells[-1] if shells else app if os.path.exists(app) else shutil.which("chromium"))

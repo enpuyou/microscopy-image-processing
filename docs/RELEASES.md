@@ -66,9 +66,10 @@ for every kind.
    tests the kind needs and `--check` passed for this commit and ZIP; the review (minor and major) is committed, passed,
    and nothing but notes and the version number changed since the commit it reviewed; gh is logged in. Then it pushes main, makes a **draft** release
    with the ZIP (the app's Update button doesn't see drafts), and pushes the tag.
-6. **GitHub runs its tests on a clean Mac** (`.github/workflows/release.yml` on the tag: the tests in `ci.yml`, on Apple
-   Silicon and Intel). If they pass and the draft's files are exactly the tagged commit (`.github/release_check.py`),
-   GitHub publishes the draft. Follow it with `gh run list --workflow release.yml`. If they fail, the draft stays a
+6. **GitHub runs its tests on clean Macs and Windows** (`.github/workflows/release.yml` on the tag: the tests in `ci.yml`,
+   on Apple Silicon, Intel and Windows; and on Windows `release.py --check-commit`: a new install with `Start.bat`, the
+   Start menu entry, and the update from the release before). If they pass and the draft's files are exactly the tagged
+   commit (`.github/release_check.py`), GitHub publishes the draft. Follow it with `gh run list --workflow release.yml`. If they fail, the draft stays a
    draft and nobody gets it: fix it, delete the draft, and release a new version.
 
 ## What runs where
@@ -79,7 +80,8 @@ for every kind.
 | each push | your Mac (`.githooks/pre-push`) | `tests/run.py change` for what is pushed |
 | push to main, pull request | GitHub (`ci.yml`) | `tests/run.py ci`: every test that needs no scans |
 | a release | your Mac | `tests/run.py release`: by kind (above), with the scans, install and update |
-| a version tag | GitHub (`release.yml`) | uses the `ci.yml` run of the same commit if it passed (else runs it), then publishes the draft |
+| a version tag | GitHub (`release.yml`) | uses the `ci.yml` run of the same commit if it passed (else runs it), install and update on Windows, then publishes the draft |
+| a minor or major release | a Windows PC, by hand | `docs/WINDOWS-CHECKLIST.md`: what GitHub's Windows can't show (about an hour) |
 
 GitHub can't run the tests that need `sample_image/` (it's private): those run only on the Mac, in step 3.
 
@@ -87,3 +89,7 @@ GitHub's Macs are macOS 15 (Apple Silicon, `macos-15`) and macOS 15 (Intel, `mac
 The oldest the README promises are macOS 13 on Apple Silicon and 14 on Intel: those aren't run anywhere. For them
 `release.py --check` checks that every library in `uv.lock` has a build for them (`OLDEST_MAC` in `release.py`).
 When GitHub retires macOS 15, change the two names in `.github/workflows/ci.yml` to the oldest it then has.
+
+GitHub's Windows is `windows-latest` (Windows Server). It runs every test that needs no scans and no Chrome (the pages are
+tested on the Macs: Edge is Chrome's engine), and the new install and update. Double-clicking, SmartScreen, OneDrive,
+sleep and the Recycle Bin on a real PC are in `docs/WINDOWS-CHECKLIST.md`.

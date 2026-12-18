@@ -6,9 +6,12 @@
     uv run --no-project python release.py 1.1.0 "Legend can go on the side" "Plot titles are centered"
         sets the version, runs the tests, commits, and builds the two files in dist/. Nothing leaves
         this computer. The version must be the next patch (X.Y.Z+1), minor (X.Y+1.0) or major (X+1.0.0) of the last tag.
+    uv run --no-project python release.py --check-commit
+        builds the commit checked out (without notes), then --check: what GitHub runs on Windows for a release tag.
     uv run --no-project python release.py --check
-        installs the built ZIP as a new user would (Start.command, nothing downloaded before), and updates
-        the version that is out now to it with the Update button's way. Says how long each took.
+        installs the built ZIP as a new user would (Start.command, or Start.bat on Windows, nothing downloaded before), and
+        updates the version that is out now to it with the Update button's way. Says how long each took. On a Mac it also
+        opens the app in Applications, on Windows the Start menu entry. GitHub runs it on Windows for every release tag.
     .venv/bin/python tests/run.py release
         the tests the kind of release needs (a patch: those of the files changed since the last tag; a minor or major:
         every test, the end-to-end ones too, Safari), then --check; records in dist/release-tests.json that they passed
@@ -221,9 +224,13 @@ def uv_dir(*what):
 APP_NAME = "Microscopy Image Processing"       # the app in Applications that a copy makes on a Mac (cellpipe/launcher.py)
 
 
+WINDOWS = os.name == "nt"
+
+
 class Copy:
-    """One unpacked copy of the app, started with Start.command. No page is opened: what the app would open is noted.
-    Its home folder is a temporary one (home/home), so the app it makes in Applications and its log stay there."""
+    """One unpacked copy of the app, started with Start.command (Start.bat on Windows). No page is opened: what the app
+    would open is noted. Its home folder is a temporary one (home/home), so the app it makes in Applications (or the Start
+    menu entry) and its log stay there."""
 
     def __init__(self, home, zipped, port, **env):
         self.port, self.log, self.home = port, os.path.join(home, "log.txt"), os.path.join(home, "home")
@@ -233,19 +240,27 @@ class Copy:
             self.app = os.path.join(home, z.namelist()[0].split("/")[0])        # the folder it unpacks to, of either name
             for i in z.infolist():
                 os.chmod(os.path.join(home, i.filename), (i.external_attr >> 16) & 0o777 or 0o644)
-        shown = os.path.join(home, "browser.sh")
-        with open(shown, "w") as fh:
-            fh.write(f'#!/bin/bash\necho "$1" >> "{home}/opened.txt"\n')
-        os.chmod(shown, 0o755)
+        if WINDOWS:     # Python's webbrowser runs it with the page's address; one line per page opened
+            shown = os.path.join(home, "browser.bat")
+            with open(shown, "w", encoding="utf-8") as fh:
+                fh.write(f'@echo %~1>> "{home}\\opened.txt"\n')
+        else:
+            shown = os.path.join(home, "browser.sh")
+            with open(shown, "w", encoding="utf-8") as fh:
+                fh.write(f'#!/bin/bash\necho "$1" >> "{home}/opened.txt"\n')
+            os.chmod(shown, 0o755)
         clean = {k: v for k, v in os.environ.items() if not k.startswith(("UV", "VIRTUAL", "CELLPIPE", "PYTHON"))}
         uv = os.path.dirname(shutil.which("uv") or "")
         self.env = {**clean, "HOME": self.home, "PATH": f"{uv}{os.pathsep}{clean.get('PATH', '')}", "BROWSER": shown, "CELLPIPE_PORT": str(port),
                     "CELLPIPE_MAC_APPS": os.path.join(self.home, "Applications"),      # never the real /Applications
+                    "CELLPIPE_WIN_MENU": os.path.join(self.home, "Start Menu"),         # never the real Start menu
+                    "CELLPIPE_WIN_DATA": os.path.join(self.home, "AppData", APP_NAME),
                     "CELLPIPE_RESULTS_HOME": os.path.join(home, "results"), "UV_CACHE_DIR": uv_dir("cache", "dir"),
                     "UV_PYTHON_INSTALL_DIR": uv_dir("python", "dir"), **env}
         self.t = time.time()
-        self.p = subprocess.Popen([os.path.join(self.app, "Start.command")], cwd="/", stdin=subprocess.DEVNULL, start_new_session=True,
-                                  stdout=open(self.log, "w"), stderr=subprocess.STDOUT, env=self.env)
+        start = ["cmd", "/c", os.path.join(self.app, "Start.bat")] if WINDOWS else [os.path.join(self.app, "Start.command")]
+        self.p = subprocess.Popen(start, cwd=os.path.abspath(os.sep), stdin=subprocess.DEVNULL, stdout=open(self.log, "w"),
+                                  stderr=subprocess.STDOUT, env=self.env, **apart())
         self.others = []
 
     def made(self):
@@ -266,8 +281,8 @@ class Copy:
     def launch(self, script):
         """Open the app in Applications as Finder would (its script, with this copy's home), and wait until it has finished."""
         self.t = time.time()
-        p = subprocess.Popen([script], cwd="/", stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                             start_new_session=True, env=self.env)
+        p = subprocess.Popen(script if isinstance(script, list) else [script], cwd=os.path.abspath(os.sep), stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=self.env, **apart())
         self.others.append(p.pid)       # what it started keeps its process group
         if p.wait(60):
             sys.exit("The app in Applications didn't start the app.")
@@ -306,25 +321,55 @@ class Copy:
     def stop(self):
         for pid in [self.p.pid, *self.others]:
             try:
-                os.killpg(pid, signal.SIGTERM)
+                if WINDOWS:     # the process and all it started
+                    subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True)
+                else:
+                    os.killpg(pid, signal.SIGTERM)
             except OSError:
                 pass
+        if WINDOWS:     # the app started from the Start menu entry has no parent here: stopped by its port
+            try:
+                self.ask("/api/quit", {"force": True})
+            except (OSError, ValueError):
+                pass
+
+    def start_menu(self):
+        """The Start menu entry this copy made, checked: there, ours, and starting this copy. Returns how to open it as the
+        shortcut does (wscript.exe and the script). Exits if not."""
+        menu, data = os.path.join(self.home, "Start Menu"), os.path.join(self.home, "AppData", APP_NAME)
+        script = os.path.join(data, "start.vbs")
+        try:
+            with open(script, encoding="utf-8") as fh:
+                text = fh.read()
+        except OSError as e:
+            sys.exit(f"The Start menu entry wasn't made ({e}).")
+        if not os.path.isfile(os.path.join(menu, APP_NAME + ".lnk")) or not os.path.isfile(os.path.join(data, "icon.ico")) \
+                or f'folder = "{self.app}"' not in text:
+            sys.exit("The Start menu entry isn't right: " + ", ".join(os.listdir(menu) if os.path.isdir(menu) else []))
+        return [os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "wscript.exe"), script]
+
+
+def apart():
+    """Popen's options for a process of its own, stopped with all it starts."""
+    return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if WINDOWS else {"start_new_session": True}
 
 
 def check_app(n, version):
     """The app a new install made in Applications (Mac): it starts the app once Quit stopped the one Start.command started,
     opens only the page when the app runs, and logs to ~/Library/Logs."""
-    app = n.made()
+    app = n.start_menu() if WINDOWS else n.made()
     n.quit()
     if n.p.wait(30):
-        sys.exit("Start.command didn't end cleanly after Quit.")
+        sys.exit(f"{'Start.bat' if WINDOWS else 'Start.command'} didn't end cleanly after Quit.")
     n.launch(app)
     n.wait(version)
     n.launch(app)           # running already: only the page opens
-    if not os.path.isfile(os.path.join(n.home, "Library", "Logs", APP_NAME, "app.log")):
-        sys.exit("The app in Applications wrote no log.")
+    log = os.path.join(n.home, "AppData", APP_NAME, "app.log") if WINDOWS else os.path.join(n.home, "Library", "Logs", APP_NAME, "app.log")
+    if not os.path.isfile(log):
+        sys.exit(f"The {'Start menu entry' if WINDOWS else 'app in Applications'} wrote no log.")
     n.quit()
-    print("The app in Applications: made, starts the app, opens the page when it runs; Quit stops it.", flush=True)
+    print(f"The {'Start menu entry' if WINDOWS else 'app in Applications'}: made, starts the app, opens the page when it runs; "
+          "Quit stops it.", flush=True)
 
 
 OLDEST_MAC = {"arm64": 13, "x86_64": 14}       # as the README says
@@ -365,7 +410,7 @@ def check():
                            UV_PYTHON_PREFERENCE="only-managed", MPLCONFIGDIR=os.path.join(new, "fonts")))
         first = copies[-1].wait(info["version"])
         print(f"New install: works, started after {first:.0f} seconds.", flush=True)
-        if sys.platform == "darwin":
+        if sys.platform == "darwin" or WINDOWS:
             check_app(copies[-1], info["version"])
 
         old = os.path.join(top, "old")
@@ -389,8 +434,11 @@ def check():
         if sys.platform == "darwin":
             c.made()
             print("After the update, the app in Applications was made too.", flush=True)
+        elif WINDOWS and c.ask("/api/state").get("launcher"):      # versions before 1.11 make no Start menu entry
+            c.start_menu()
+            print("After the update, the Start menu entry was made too.", flush=True)
         # the page opens once per start: the new copy started three times (Start.command, the app in Applications twice)
-        for home, times in ((new, 3 if sys.platform == "darwin" else 1), (old, 1)):
+        for home, times in ((new, 3 if sys.platform == "darwin" or WINDOWS else 1), (old, 1)):
             with open(os.path.join(home, "opened.txt")) as fh:
                 if len(fh.readlines()) != times:
                     sys.exit(f"The page has to be opened exactly {times} times.")
@@ -401,6 +449,15 @@ def check():
         shutil.rmtree(top, ignore_errors=True)
     with open(os.path.join(DIST, "checked.json"), "w") as fh:
         json.dump({"sha256": info["sha256"], "install_seconds": round(first), "update_seconds": round(update)}, fh)
+
+
+def check_commit():
+    """--check for the commit checked out, built here: what GitHub runs on Windows for a release tag (release.yml). The
+    notes and history are left out (they need GitHub's list of releases and change nothing in the app)."""
+    with open(os.path.join(ROOT, "pyproject.toml"), "rb") as fh:
+        version = tomllib.load(fh)["project"]["version"]
+    build(version, [], past=[])
+    check()
 
 
 # What may change after a review, or after the release tests, without doing them again: notes, and the version number.
@@ -542,4 +599,4 @@ if __name__ == "__main__":
     if sys.argv[1:2] == ["--kind"] and len(sys.argv) == 3:
         print(advice(sys.argv[2])[1])
     else:
-        check() if sys.argv[1:] == ["--check"] else publish() if sys.argv[1:] == ["--publish"] else prepare((sys.argv[1:] or [""])[0], sys.argv[2:])
+        check() if sys.argv[1:] == ["--check"] else check_commit() if sys.argv[1:] == ["--check-commit"] else publish() if sys.argv[1:] == ["--publish"] else prepare((sys.argv[1:] or [""])[0], sys.argv[2:])

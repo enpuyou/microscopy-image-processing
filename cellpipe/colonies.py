@@ -354,7 +354,7 @@ def save(dest, folder, file, m):
     zstack._replace(at(".csv"), lambda p: t.to_csv(p, index=False))
 
     def write(p):
-        with open(p, "w") as fh:
+        with open(p, "w", encoding="utf-8") as fh:
             json.dump(dict(colonies=m["colonies"], outlines=m["outlines"], boxes=m["boxes"], size=m["size"], columns=COLUMNS),
                       fh, separators=(",", ":"))
     zstack._replace(at(".json"), write)

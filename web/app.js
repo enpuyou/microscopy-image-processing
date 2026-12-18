@@ -1,5 +1,7 @@
 {
 const $=s=>document.querySelector(s),main=$('#main');
+// Folder paths split on / and on Windows' \ too
+const parts=p=>String(p||'').split(/[\\/]/),fileApp=()=>S?.platform==='Darwin'?'Finder':S?.platform==='Windows'?'Explorer':'folder',bin=()=>S?.platform==='Windows'?'the Recycle Bin':'the Trash';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const plural=(n,w,ws)=>`${n} ${n===1?w:ws||w+'s'}`;
 let quiet;const say=(t,ms=2600)=>{clearTimeout(quiet);$('#say').textContent=t;if(ms)quiet=setTimeout(()=>{$('#say').textContent=''},ms)};
@@ -470,7 +472,7 @@ let undoing=null;const LASTSAVE={};      // what the last save of a folder wrote
 const wroteText=w=>`${plural(w.written,'image')} written, ${w.kept} kept as ${w.kept===1?'it was':'they were'}`;      // the image being put back as it was saved
 function folderSave(name,f,d){
   const ri=d.run_info,diffs=d.differences||[],caps=(d.summary||[]).length,stk=(d.zstacks||[]).filter(z=>!z.error).length,
-    total=caps+stk,finder=`Show in ${S.platform==='Darwin'?'Finder':'folder'}`,
+    total=caps+stk,finder=`Show in ${fileApp()}`,
     what=`${plural(caps,'image')}${stk?` and ${plural(stk,'z-stack sum')}`:''}`,
     saveBtn=RO()||f.status==='outdated'||f.saved==='saved'?'':`<button class="btn" data-store="${esc(name)}">Save ${esc(name)}</button>`,
     show=f.saved==='none'?'':`<button class="btn quiet" data-reveal="${esc(name)}"${f.saved==='saved'?'':' data-tip="The saved version"'}>${finder}</button>`;
@@ -525,7 +527,7 @@ const FILEDIRS=old=>{const one=green(),area=one?'stained area':'live and dead ar
   'colonies':['colonies/','The colonies found in the z-stack sums.']}};
 function folderDetails(name,f,d,ri){
   // the saved folder's files, each shown in Finder; a folder never saved has only the hidden working copy: plain names
-  const where=d.files_saved?name:'',tip=`Show in ${S.platform==='Darwin'?'Finder':'folder'}`,
+  const where=d.files_saved?name:'',tip=`Show in ${fileApp()}`,
     old=d.files_old_names,
     g=d.files.reduce((a,p)=>{const i=p.lastIndexOf('/'),k=i<0?'':p.slice(0,i);(a[k]||=[]).push(p);return a},{}),FD=FILEDIRS(old),notes=ri.warnings,st=ri.settings,
     order=Object.keys(g).sort((x,y)=>((Object.keys(FD).indexOf(x)+1||99)-(Object.keys(FD).indexOf(y)+1||99))||x.localeCompare(y)),
@@ -717,7 +719,7 @@ function pastState(r){const cap=s=>s.charAt(0).toUpperCase()+s.slice(1),miss=s=>
     :[r.saved?`${r.saved}${r.total?` of ${r.total}`:''} saved`:r.chosen?'Settings only':'None saved',r.saved?'y':'n'];
   return {sc,re}}
 function drawPast(){if(TIP.parentNode===$('#past'))hideTip();const g=$('#past'),w=pastQ.toLowerCase(),a=(Past||[]).filter(r=>!w||`${pastName(r)} ${r.input} ${r.output}`.toLowerCase().includes(w)),
-    n=Past?Past.length:Recent.total+(S?.config?.input||S?.config?.output?1:0),fin=S?.platform==='Darwin'?'Finder':'the file browser',
+    n=Past?Past.length:Recent.total+(S?.config?.input||S?.config?.output?1:0),fin=S?.platform==='Darwin'?'Finder':S?.platform==='Windows'?'Explorer':'the file browser',
     line=(k,[t,m],path,ok,more)=>`<div class="pl"><span class="pk">${k}</span><span class="ps ${m}"><i class="pm ${m}" aria-hidden="true"></i>${esc(t)}${more?` <small>${esc(more)}</small>`:''}</span>${!path?'<span></span>':ok
       ?`<button class="pp" data-show="${esc(path)}" data-tip="${esc(path)}\nClick to show it in ${fin}." aria-label="Show the ${k.toLowerCase()} folder in ${fin}: ${esc(path)}">${esc(pastPath(path))}</button>`
       :`<span class="pp" tabindex="0" data-tip="${esc(path)}">${esc(pastPath(path))}</span>`}</div>`;
@@ -1055,7 +1057,7 @@ async function draw(fade){
   if(v===shown&&name&&row(name)&&!D[name]&&!LOADERR[name]&&$('.folders')){$('.folders').querySelectorAll('a').forEach(x=>x.hash==='#'+to(v,name)?x.setAttribute('aria-current','page'):x.removeAttribute('aria-current'));return}
   const html=views[v](arg);if(v==='plots')keepPlace();if(v===shown){const h=holds();show(main,html);hold(h)}else main.innerHTML=html;shown=v;drawKeys();if(a&&document.activeElement?.id!==a&&$('#'+CSS.escape(a)))$('#'+CSS.escape(a)).focus({preventScroll:true});
   document.querySelectorAll('#nav a').forEach(x=>x.hash==='#'+(v==='settings'?'settings':v==='folders'?'folders':'-')?x.setAttribute('aria-current','page'):x.removeAttribute('aria-current'));
-  $('#exp').textContent=S.config.input&&v!=='folders'?S.config.input.split('/').slice(-1)[0]+(S.config.output?'  →  '+S.config.output.split('/').slice(-2).join('/'):''):'';
+  $('#exp').textContent=S.config.input&&v!=='folders'?parts(S.config.input).filter(Boolean).slice(-1)[0]+(S.config.output?'  →  '+parts(S.config.output).filter(Boolean).slice(-2).join('/'):''):'';
   track();tipAgain();if(v==='plots')hookFigure();if(v==='folders')readAhead();
   const one=$('.folders.one'),on=one?.querySelector('[aria-current]');if(on&&one.scrollWidth>one.clientWidth)one.scrollLeft=on.offsetLeft-one.offsetLeft-(one.clientWidth-on.offsetWidth)/2;
   if(v!=='images')big=false;if(v!=='folders'&&Rone!=null){Rone=null;Z={s:1,x:0,y:0}}applyZoom();document.body.classList.toggle('noscroll',big);
@@ -1099,7 +1101,7 @@ async function refresh(o=S?null:begin('')){files=null;failed=false;const n=++rea
       if(!e.data?.changed||i>3)throw e;await new Promise(r=>setTimeout(r,700))}}     // something was removed while it was read
   catch(e){const name=Op?.name||base(S?.config.input||S?.config.output||'');ended();failed=true;shown='';
     main.innerHTML=e.status?`<div class="bar"><span>&nbsp;</span></div><h1 class="say">${esc(name||'The folder')} couldn't be opened. <span>${esc(e.message)}</span></h1><div class="actions"><button class="btn" data-retry>Try again</button><button class="btn quiet" data-leave>Choose another folder</button></div>`
-      :`<h1 class="say">The app isn't answering <span>${esc(e.message)} Start it again (from Applications, or with Start.command), then reload this page.</span></h1>`}
+      :`<h1 class="say">The app isn't answering <span>${esc(e.message)} Start it again (${S?.platform==='Windows'?'from the Start menu, or with Start.bat':'from Applications, or with Start.command'}), then reload this page.</span></h1>`}
   finally{reads--}
 }
 // while processing: poll; reload folder rows whenever a folder finishes
@@ -1124,7 +1126,7 @@ let poll;function watch(){clearInterval(poll);poll=setInterval(async()=>{if(stop
 async function browse(target,path){
   const dlg=$('#browse');let d;try{d=await api('/api/dirs?path='+encodeURIComponent(path||$('#'+target).value||''))}catch(e){return say(e.message)}
   dlg.innerHTML=`<h2 style="margin-bottom:4px">Choose a folder</h2><p class="small soft" style="overflow-wrap:anywhere">${esc(d.path)}${d.nd2?` <b>(${plural(d.nd2,'scan')} here)</b>`:''}</p>
-  <div class="seg" style="margin:6px 0 0 -11px">${d.roots.map(r=>`<button data-go="${esc(r)}">${esc(r.split('/').pop()||r)}</button>`).join('')}</div>
+  <div class="seg" style="margin:6px 0 0 -11px">${d.roots.map(r=>`<button data-go="${esc(r)}">${esc(parts(r).filter(Boolean).pop()||r)}</button>`).join('')}</div>
   <div class="list"><button data-go="${esc(d.parent)}">↑ Up one folder</button>${d.dirs.map(x=>`<button data-go="${esc(d.path+'/'+x)}">${esc(x)}</button>`).join('')}</div>
   <div class="actions" style="margin:0"><button class="btn" data-use="${esc(d.path)}">Use this folder</button><button class="text" data-close>Cancel</button></div>`;
   dlg.onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.go)browse(target,b.dataset.go);else if(b.dataset.use){$('#'+target).value=b.dataset.use;dlg.close();setPaths()}else if('close' in b.dataset)dlg.close()};
@@ -1352,7 +1354,7 @@ function savedList(){if(!SAVED)return '<p class="small soft">Looking for saved p
   return !SAVED.length?'<p class="small soft">None yet. Saved plots go to <code>plots/</code> in the results folder.</p>':
     SAVED.map(e=>`<div class="srow">${e.preview?`<img src="${fileUrl('plots/'+e.preview)}" alt="" loading="lazy">`:'<span class="noimg">PDF</span>'}
       <div><b>${esc(e.name)}</b><div class="small soft">${esc((e.formats||[]).map(f=>f.toUpperCase()).join(', '))}${e.panels?', each panel too':''}, ${esc(day(e.saved))}${e.old?', saved before names':''}</div>
-      <div class="sacts">${SV.del===e.name?`<button class="text warn" data-svd="${esc(e.name)}" data-yes="1">Move to Trash</button><button class="text" data-svd="">Keep</button>`:`${e.options?`<button class="text" data-svo="${esc(e.name)}">Open</button>`:''}<button class="text" data-svr="${esc(e.name)}">Show in ${S.platform==='Darwin'?'Finder':'folder'}</button><button class="text" data-svd="${esc(e.name)}">Delete</button>`}</div></div></div>`).join('')}
+      <div class="sacts">${SV.del===e.name?`<button class="text warn" data-svd="${esc(e.name)}" data-yes="1">Move to ${S.platform==='Windows'?'Recycle Bin':'Trash'}</button><button class="text" data-svd="">Keep</button>`:`${e.options?`<button class="text" data-svo="${esc(e.name)}">Open</button>`:''}<button class="text" data-svr="${esc(e.name)}">Show in ${fileApp()}</button><button class="text" data-svd="${esc(e.name)}">Delete</button>`}</div></div></div>`).join('')}
 main.addEventListener('click',async e=>{const b=e.target.closest('[data-sv],[data-svo],[data-svr],[data-svd]');if(!b)return;const d=b.dataset;
   try{
   if(d.sv==='open'){SV.open=true;SV.name=SV.auto=suggest();draw();$('#pname')?.focus()}
@@ -1365,7 +1367,7 @@ main.addEventListener('click',async e=>{const b=e.target.closest('[data-sv],[dat
     const own=Object.keys(AX0);for(const k in o)if(!own.includes(k)&&k!=='units'&&(k!=='split'||o.kind==='compare'))P[k]=o[k];if(o.kind==='profile')P.psplit=o.split||false;if(o.kind==='scatter')P.ssplit=o.split||false;if(o.kind==='scatter'&&o.units)P.sunits=o.units;if(o.kind!=='scatter'&&o.units)P.units=o.units;if(o.kind==='profile')P.group=o.group||'channel';setAxes(o.kind,{...AX0,...Object.fromEntries(own.filter(k=>k in o).map(k=>[k,o[k]]))});
     try{localStorage.setItem('plot2',JSON.stringify(P))}catch(err){};plot().then(()=>{if($('.figure')?.getBoundingClientRect().top<0)$('.figure').scrollIntoView()});say(`Opened ${x.name}`,3000)}
   else if(d.svr!==undefined){const x=SAVED.find(s=>s.name===d.svr);if(x)await api('/api/reveal',{path:'plots/'+x.files[0]})}
-  else if(d.svd!==undefined){if(d.yes){await api('/api/plots/delete',{name:d.svd});SV.del='';say(`Moved ${d.svd} to the Trash`,4000);delete plotCache[plotKeyOf(plotRes.opts)];plotKey='';await loadSaved();plot()}else{SV.del=d.svd;draw()}}
+  else if(d.svd!==undefined){if(d.yes){await api('/api/plots/delete',{name:d.svd});SV.del='';say(`Moved ${d.svd} to ${bin()}`,4000);delete plotCache[plotKeyOf(plotRes.opts)];plotKey='';await loadSaved();plot()}else{SV.del=d.svd;draw()}}
   }catch(err){say(err.message,6000)}finally{if(d.sv==='go')savingNow=false}});
 main.addEventListener('input',e=>{if(e.target.id!=='pname')return;SV.name=e.target.value;const n=$('#pname-note'),g=$('[data-sv="go"]');if(n)n.innerHTML=nameNote();if(g)g.textContent=taken(SV.name)?'Replace':'Save'});
 main.addEventListener('keydown',e=>{if(e.target.id==='pname'&&e.key==='Enter'){e.preventDefault();$('[data-sv="go"]')?.click()}else if(e.key==='Escape'&&e.target.closest('.psave.form')){e.preventDefault();$('[data-sv="cancel"]')?.click()}});
@@ -1627,10 +1629,11 @@ $('#update').addEventListener('cancel',e=>{if(updating)e.preventDefault()});
 document.addEventListener('click',e=>{const t=e.target.closest('#upd,#updcheck,#updcheck2,#updshow,#updgo,#updno,#updmore');if(!t)return;
   if(t.id==='updmore'){document.querySelectorAll('#update .updold').forEach(x=>x.hidden=false);t.remove()}else if(t.id==='upd'||t.id==='updshow')showUpdate();else if(t.id==='updcheck2'){lookedUp='…';drawUpdateBox();checkUpdate(true)}else if(t.id==='updcheck'){say('Checking…',0);checkUpdate(true)}else if(t.id==='updgo')runUpdate();else $('#update').close()});
 checkUpdate();
-// ---------- Quit, and the app in Applications (Mac). Started from there, the app has no Terminal window to close,
-// so the top bar stops it. The footer points to the app in Applications until the app is started from there.
+// ---------- Quit, and the app in Applications (Mac) or the Start menu (Windows). Started from there, the app has no window
+// to close, so the top bar stops it. The footer points to it until the app is started from there.
+const appPlace=()=>S?.platform==='Windows'?'the Start menu':'Applications';
 function appLine(){const a=S?.launcher;if(!a||a.from_app||$('#appline'))return;
-  $('#foot').insertAdjacentHTML('beforeend',`<span id="appline"> Open it from Applications next time. <button class="text" id="appshow">Show in Finder</button></span>`)}
+  $('#foot').insertAdjacentHTML('beforeend',`<span id="appline"> Open it from ${appPlace()} next time. <button class="text" id="appshow">Show in ${fileApp()}</button></span>`)}
 async function quitApp(force){let r;
   try{r=await fetch('/api/quit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(force?{force:true}:{})})}catch(e){return showStopped()}
   if(r.status===409){const d=$('#quitask');d.innerHTML=`<h2 id="quitask-t">Processing is still running</h2><p class="small">Quit anyway? The folder being processed stops and has to be processed again. Folders already done are kept.</p>
@@ -1638,7 +1641,7 @@ async function quitApp(force){let r;
   if(!r.ok)return say((await r.json().catch(()=>({}))).error||"The app couldn't be stopped.",5000);
   showStopped()}
 function showStopped(){stopped=true;$('#down').hidden=true;$('#track').hidden=true;document.querySelectorAll('dialog[open]').forEach(d=>d.close());
-  main.innerHTML=`<h1 class="say">The app has stopped <span>You can close this tab. To start it again, ${S?.launcher?'open Microscopy Image Processing in Applications.':S?.platform==='Windows'?'double-click Start.bat.':'double-click Start.command in the app\'s folder.'}</span></h1>`}
+  main.innerHTML=`<h1 class="say">The app has stopped <span>You can close this tab. To start it again, ${S?.launcher?`open Microscopy Image Processing from ${appPlace()}.`:S?.platform==='Windows'?'double-click Start.bat.':'double-click Start.command in the app\'s folder.'}</span></h1>`}
 document.addEventListener('click',async e=>{const t=e.target.closest('#quit,#quitgo,#quitno,#appshow');if(!t)return;
   if(t.id==='quit')quitApp();else if(t.id==='quitgo')quitApp(true);else if(t.id==='quitno')$('#quitask').close();
   else try{await api('/api/reveal',{launcher:true})}catch(err){say(err.message)}});

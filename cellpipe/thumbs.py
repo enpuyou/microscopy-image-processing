@@ -70,7 +70,7 @@ def _used(folder):
     now = time.time()
     if now - _touched.get(folder, 0) > 60:
         _touched[folder] = now
-        with open(os.path.join(folder, USED), "a"):
+        with open(os.path.join(folder, USED), "a", encoding="utf-8"):
             pass
         os.utime(os.path.join(folder, USED))
 

@@ -109,14 +109,12 @@ def test_another_app_of_that_name_is_left_alone(home, plist):
     assert not launcher.ours(app) and launcher.make("/new/place", str(home), uv="") == "other" and tree() == before
 
 
-def test_made_only_on_a_mac_started_with_start_command_and_not_in_a_git_clone(tmp_path, monkeypatch):
+def test_made_only_on_a_mac_or_windows_started_with_start_command_and_not_in_a_git_clone(tmp_path, monkeypatch):
     folder, h = tmp_path / "app", tmp_path / "home"
     folder.mkdir()
     monkeypatch.setenv("CELLPIPE_MAC_HOME", str(h))
     monkeypatch.setenv("CELLPIPE_LAUNCHER", "1")
-    monkeypatch.setattr(launcher.platform, "system", lambda: "Windows")
-    assert launcher.ensure(str(folder)) is None and not h.exists()
-    monkeypatch.setattr(launcher.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(launcher.platform, "system", lambda: "Linux")     # Windows: tests/test_windows.py
     assert launcher.ensure(str(folder)) is None and not h.exists()
     monkeypatch.setattr(launcher.platform, "system", lambda: "Darwin")
     monkeypatch.delenv("CELLPIPE_LAUNCHER")

@@ -10,6 +10,7 @@ Processing writes to a working copy (<output>/.cellpipe_work/<folder>); the page
 adjusts that copy, and "Save" (step 4) copies it to <output>/<folder>. Plots use saved folders.
 """
 import copy
+import ctypes
 import errno
 import http.client
 import io
@@ -93,7 +94,7 @@ ij_engine = None
 
 def load_config():
     try:
-        config.update(json.load(open(CONFIG)))
+        config.update(json.load(open(CONFIG, encoding="utf-8")))
     except (OSError, ValueError):
         pass
     remember()
@@ -101,7 +102,7 @@ def load_config():
 
 def write_json(path, data):
     """Written beside it first, so the file is never half there."""
-    with open(path + ".tmp", "w") as fh:
+    with open(path + ".tmp", "w", encoding="utf-8") as fh:
         json.dump(data, fh, indent=2)
     os.replace(path + ".tmp", path)
 
@@ -175,6 +176,9 @@ def plain(e):
             return "The scans can't be read any more. Is their drive still connected?"
         if results_gone():
             return GONE
+        long_one = next((f for f in (e.filename, getattr(e, "filename2", None)) if f and len(str(f)) >= MAX_PATH), None)
+        if long_one and not long_paths_on():
+            return TOO_LONG.format(path=long_one)
         if e.errno in (errno.EDEADLK, errno.ETIMEDOUT, errno.EIO):
             return f"A file can't be read now: {os.path.basename(str(e.filename or ''))}. Check the drive and the internet connection, then try again."
     return f"{type(e).__name__}: {e}"
@@ -629,12 +633,18 @@ def claim_results():
             save_config()
 
 
+RECYCLE = ("Add-Type -AssemblyName Microsoft.VisualBasic; $p = $env:CELLPIPE_TRASH; "
+           "if (Test-Path -LiteralPath $p -PathType Container) "
+           "{ [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($p, 'OnlyErrorDialogs', 'SendToRecycleBin') } "
+           "else { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($p, 'OnlyErrorDialogs', 'SendToRecycleBin') }")
+
+
 def trash(path):
     """Move a file to the Trash (Recycle Bin on Windows) instead of deleting it."""
     if platform.system() == "Windows":
-        subprocess.run(["powershell", "-NoProfile", "-Command",
-                        "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile("
-                        f"'{path}', 'OnlyErrorDialogs', 'SendToRecycleBin')"], check=True)
+        # The path goes in through the environment, never into the command's text, so no name can break or change it
+        subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", RECYCLE], check=True,
+                       env={**os.environ, "CELLPIPE_TRASH": os.path.abspath(path)}, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         return
     if platform.system() != "Darwin" and shutil.which("gio"):
         subprocess.run(["gio", "trash", path], check=True)
@@ -1524,7 +1534,7 @@ def folder_detail(name, path):
     if d["status"] != "new" and os.path.exists(sp):
         s = pd.read_csv(sp).replace({np.nan: None})
         d["summary"] = s.to_dict("records")
-        d["warnings_all"] = [w for w in open(os.path.join(rd, "warnings.txt")).read().splitlines() if w]
+        d["warnings_all"] = [w for w in open(os.path.join(rd, "warnings.txt"), encoding="utf-8", errors="replace").read().splitlines() if w]
         d["run_info"] = read_info(rd)
         # what the results folder holds: the saved files, also while there are changes not saved yet (the working copy
         # is the app's own, never shown); a folder never saved has only the working copy, listed without links
@@ -1606,14 +1616,71 @@ class ResultsProblem(Exception):
         return str(self.args[0])
 
 
+class _AwakeOnWindows:
+    """Windows keeps awake while a thread that asked for it is alive: one thread asks, then waits for terminate()."""
+    ES_CONTINUOUS, ES_SYSTEM_REQUIRED = 0x80000000, 0x00000001
+
+    def __init__(self):
+        self.done = threading.Event()
+        self.thread = threading.Thread(target=self._hold, daemon=True)
+        self.thread.start()
+
+    def _hold(self):
+        k = ctypes.windll.kernel32
+        k.SetThreadExecutionState(self.ES_CONTINUOUS | self.ES_SYSTEM_REQUIRED)
+        self.done.wait()
+        k.SetThreadExecutionState(self.ES_CONTINUOUS)
+
+    def terminate(self):
+        self.done.set()
+
+    def wait(self):
+        self.thread.join(5)
+
+
 def stay_awake():
-    """Keeps a Mac from falling asleep while it processes (not with the lid closed). Ends with the app at the latest."""
+    """Keeps the computer from falling asleep while it processes (not with the lid closed). Ends with the app at the latest."""
+    if platform.system() == "Windows":
+        try:
+            return _AwakeOnWindows()
+        except (OSError, AttributeError):
+            return None
     if platform.system() != "Darwin":
         return None
     try:
         return subprocess.Popen(["/usr/bin/caffeinate", "-i", "-w", str(os.getpid())])
     except OSError:
         return None
+
+
+MAX_PATH = 260         # Windows' limit on a path, unless long paths are turned on
+LONGEST_END = "_composite_brightfield.png"
+
+
+def long_paths_on():
+    """Are paths longer than 260 characters allowed? Always off Windows; on Windows only with LongPathsEnabled."""
+    if platform.system() != "Windows":
+        return True
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\FileSystem") as k:
+            return winreg.QueryValueEx(k, "LongPathsEnabled")[0] == 1
+    except OSError:
+        return False
+
+
+TOO_LONG = ("Windows can't use paths this long (260 characters): {path}. Choose a results folder with a shorter path "
+            "(for example C:\\Results), or shorten the folder and scan names.")
+
+
+def fits_path(name, path):
+    """Stop before a folder whose longest result file would pass Windows' path limit, instead of in the middle."""
+    if long_paths_on():
+        return
+    longest = max((os.path.splitext(os.path.basename(p))[0] for p in core.matching(path, core.ND2)), key=len, default="")
+    f = os.path.join(config["output"], WORK, "." + name + ".saving", "raw_oriented", longest + LONGEST_END)
+    if len(f) >= MAX_PATH:
+        raise ValueError(TOO_LONG.format(path=f))       # this folder only: the others may fit
 
 
 def room_for(path, only=False):
@@ -1678,6 +1745,7 @@ def _run_job():
                 stacks_only.discard(name)
                 edges = colony_jobs.pop(name, None)
             bring(name, path, progress)
+            fits_path(name, path)
             room_for(path, only or bool(edges))
             if edges:
                 with adjust_lock:
@@ -1762,7 +1830,7 @@ def to_reveal(b):
     now (in results from before 1.6, the file of its name then), or with exact the file of that very name."""
     if b.get("launcher"):   # the app in Applications that starts this copy
         app = launcher.shown(HERE)
-        return (app["path"], None) if app else (None, "The app isn't in Applications.")
+        return (app["path"], None) if app else (None, "The app isn't in the Start menu." if platform.system() == "Windows" else "The app isn't in Applications.")
     if b.get("past"):       # a scans or results folder from the list of past scans, and nothing else
         f = b["past"]
         if f not in {x for r in config["recent"] + [config] for x in (r["input"], r["output"]) if x} or not os.path.isdir(f):
@@ -1781,7 +1849,10 @@ def show_in_finder(f):
     if platform.system() == "Darwin":
         subprocess.run(["open", "-R", f] if os.path.isfile(f) or f.endswith(".app") else ["open", f])   # "open" would start an app
     elif platform.system() == "Windows":
-        os.startfile(f)
+        if os.path.isfile(f):       # selected in its folder; os.startfile would open it in Excel or a viewer
+            subprocess.Popen(f'explorer /select,"{os.path.normpath(f)}"')   # one string: explorer reads its own quotes
+        else:
+            os.startfile(f)
     else:
         subprocess.run(["xdg-open", f])
 
@@ -2757,8 +2828,9 @@ def main():
             return
         updates.confirm()
     threading.Thread(target=warm, daemon=True).start()
-    if launcher.ensure(HERE, updates.VERSION) == "made":      # the app in Applications, on a Mac started with Start.command
-        print(f"Next time, open it from Applications: {launcher.where()}", flush=True)
+    if launcher.ensure(HERE, updates.VERSION) == "made":      # the app in Applications or the Start menu entry, started with Start.command or Start.bat
+        print("Next time, open it from the Start menu: Microscopy Image Processing" if platform.system() == "Windows"
+              else f"Next time, open it from Applications: {launcher.where()}", flush=True)
     threading.Thread(target=lambda: thumbs.cleanup(), daemon=True).start()     # old small copies; never holds up the start
     move_old_thumbs()
     if "--no-browser" not in sys.argv:

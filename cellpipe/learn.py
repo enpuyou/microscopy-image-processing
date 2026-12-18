@@ -177,7 +177,7 @@ def load(p):
     1.8.0 always held "on": true without anyone choosing it, so only an "on" marked as chosen is kept; its "on": false
     was always chosen."""
     try:
-        with open(p) as fh:
+        with open(p, encoding="utf-8") as fh:
             d = json.load(fh)
         if isinstance(d, dict) and isinstance(d.get("experiments"), dict):
             if not d.get("chosen") and d.get("on") is not False:
@@ -191,7 +191,7 @@ def load(p):
 def save(p, d):
     """Written beside it first, so the file is never half there."""
     os.makedirs(os.path.dirname(p), exist_ok=True)
-    with open(p + ".tmp", "w") as fh:
+    with open(p + ".tmp", "w", encoding="utf-8") as fh:
         json.dump(d, fh, indent=1)
     os.replace(p + ".tmp", p)
 

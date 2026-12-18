@@ -124,6 +124,8 @@ def load_facts(path):
 # Reading it downloads it, which can take long and fill the disk, so the app only does that when asked to.
 
 DATALESS = 0x40000000       # SF_DATALESS in macOS's sys/stat.h
+# Windows (OneDrive "online-only" and other cloud files): FILE_ATTRIBUTE_OFFLINE, _RECALL_ON_OPEN, _RECALL_ON_DATA_ACCESS
+NOT_HERE = 0x1000 | 0x40000 | 0x400000
 
 
 class Offloaded(OSError):
@@ -133,7 +135,8 @@ class Offloaded(OSError):
 def is_offloaded(path):
     """Is only the name of this file or folder on the computer? Looking doesn't download it."""
     try:
-        return bool(getattr(os.stat(path), "st_flags", 0) & DATALESS)
+        st = os.stat(path)
+        return bool(getattr(st, "st_flags", 0) & DATALESS or getattr(st, "st_file_attributes", 0) & NOT_HERE)
     except OSError:
         return False
 
@@ -164,7 +167,7 @@ def offloaded(folders):
 
 
 def offloaded_files(folders):
-    if not hasattr(os.stat_result, "st_flags"):
+    if not hasattr(os.stat_result, "st_flags") and not hasattr(os.stat_result, "st_file_attributes"):
         return []
     return [p for d in folders if not d.startswith("/Volumes/") for p in core.matching(d, core.ND2) if is_offloaded(p)]
 

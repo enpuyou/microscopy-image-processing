@@ -3,6 +3,8 @@
 # version.json are exactly that commit, the draft is published. Otherwise it stays a draft and this run says why.
 # release.py --publish pushes main just before the tag, which starts ci.yml on the same commit: if that run passes, its
 # result counts and the tests aren't run a second time; if there is none, or it fails, they run here.
+# On Windows, which the release tests on the Mac can't try, a new install and the update from the release before run here too
+# (release.py --check-commit, as tests/run.py release does on the Mac): the draft is published only if they work.
 name: release
 
 on:
@@ -41,12 +43,26 @@ jobs:
     if: needs.earlier.outputs.passed != 'true'
     uses: ./.github/workflows/ci.yml
 
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+      - name: New install with Start.bat, the Start menu entry, and the update from the release before
+        # The ZIP is built from the tagged commit: publish checks that the draft's ZIP is exactly that commit.
+        run: uv run --no-project python release.py --check-commit
+
   publish:
-    needs: [earlier, tests]
+    needs: [earlier, tests, windows]
     # tests is skipped when the earlier run passed; it must have passed otherwise
     if: >-
       always() && github.repository == 'enpuyou/microscopy-image-processing' && github.ref_type == 'tag' &&
-      needs.earlier.result == 'success' &&
+      needs.earlier.result == 'success' && needs.windows.result == 'success' &&
       (needs.earlier.outputs.passed == 'true' || needs.tests.result == 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 10

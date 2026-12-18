@@ -133,7 +133,7 @@ def download():
                 fh.write(body)
             mode = z.getinfo(top + path).external_attr >> 16
             os.chmod(f, 0o755 if mode & 0o100 else 0o644)    # Start.command must stay runnable
-    with open(os.path.join(new, MANIFEST), "w") as fh:        # last: start.py only installs a complete download
+    with open(os.path.join(new, MANIFEST), "w", encoding="utf-8") as fh:        # last: start.py only installs a complete download
         json.dump(man, fh, indent=1)
     return info["version"]
 
@@ -158,6 +158,6 @@ def confirm():
         f = os.path.join(ROOT, STAGE, "state.json")
         with open(f) as fh:
             s = json.load(fh)
-        with open(f + ".tmp", "w") as fh:
+        with open(f + ".tmp", "w", encoding="utf-8") as fh:
             json.dump({**s, "state": "done"}, fh)
         os.replace(f + ".tmp", f)

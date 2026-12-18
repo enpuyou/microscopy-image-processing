@@ -9,3 +9,6 @@
 /.github                export-ignore
 /.githooks              export-ignore
 /CLAUDE.md              export-ignore
+
+# Start.bat with Windows line ends in every copy and release: cmd misreads some LF-only batch files.
+Start.bat               text eol=crlf

@@ -845,12 +845,32 @@ Automates the lab's manual Fiji processing of Nikon confocal `.nd2` scans (tube 
 - **Asked:** Push to main.
 - **Result:** Pushed 234d641..bf11425 after the push hook's change tests passed (51 s); GitHub ci run 50249801832 started. Local main moved from 1.1.0 to origin/main and checked out; faster-tests is the same commit. The tag run reusing ci is first exercised at the next release.
 
+### 2026-12-18 · Version 1.10.0: plot rows, Per row, plot zoom
+- **Asked:** Plots in rows instead of one long row, a choice of how many per row, scroll-zoom on plots, no focus ring on fields; then release
+- **Decision:** Zoom with pinch or ⌘-scroll; plain scroll stays with the page
+  - Why: the plot fills most of the screen and the numbers table is below it
+  - Rejected: plain scroll zooms, as on step 3 images: the page could not be scrolled past the plot
+- **Problem:** Review found the first row rule split 4 standard panels 3+1 and 6 panels into 3 rows of 2; a menu reached by Tab had no focus
+- **Fix:** Up to 4 stay in one row, ROW 19 in, ties give the wider row; menus keep a thin inset ring; tests for each
+- **Result:** Released from the project's main under the new flow (review only reads): install 54 s, update from 1.9.0 22 s; also fixed a shared y axis sized to the first plot only
+
+### 2026-12-18 · Windows support built (plan steps a–e)
+- **Asked:** Do every step of the Windows plan to get Windows compatibility done.
+- **Decision:** Fix in code with stand-in tests on the Mac; prove on GitHub's windows-latest (ci.yml matrix, and release.py --check-commit gating each release); a by-hand checklist for a real PC
+  - Why: No Windows PC or VM here; GitHub's runner can install, update and run every scan-free test
+  - Rejected: Page tests on Windows: the Chrome driver passes Unix file numbers; Edge is Chrome's engine and is tested on the Macs
+- **Problem:** A new check found two more text writes without UTF-8 (update manifest, thumbs mark)
+- **Fix:** encoding=utf-8 everywhere, PYTHONUTF8=1 from start.py, and a test that fails on any text write without an encoding
+- **Result:** Stored lists use /, Explorer selects files, Recycle Bin takes any name, keep awake, OneDrive online-only detected, long-path stop, Start.bat CRLF, Start menu entry; 22 new tests; change level passed (124 s). Not yet run on Windows: needs a push.
+
 ## Known issues
+- [ ] Launcher: try a double-click from Finder (agent tested only in a temp home)
+- [ ] Windows: first CI run on windows-latest not seen yet (needs a push); then one round of docs/WINDOWS-CHECKLIST.md on a real PC
 - [ ] Plots: with one plot per condition, a Top legend covers the panel titles
 - [x] Release flow runs tests up to 5 times (reviewer, build quick, release level, pre-push change, GitHub ci twice); trim proposed
 - [ ] Brightness suggestions: decide whether Off keeps learning quietly
 - [x] Brightness suggestions: tune the threshold (1 step = 1/250 of the range may be strict) and decide whether Off keeps learning
-- [ ] Launcher: try a double-click from Finder (agent tested only in a temp home); Windows Start menu entry not done
+- [x] Launcher: try a double-click from Finder (agent tested only in a temp home); Windows Start menu entry not done
 - [ ] Still to decide: progress line while saving
 - [x] Still to decide: rename _C1/_C2/_TD files; progress line while saving
 - [x] Decide: rename _C1/_C2/_TD files, hide thumbs, progress while saving

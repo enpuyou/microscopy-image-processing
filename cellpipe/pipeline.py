@@ -431,14 +431,14 @@ def _write_tables(dest, summary, bands, layout_warnings, S):
     summary.to_csv(os.path.join(dest, "summary.csv"), index=False)
     pd.DataFrame(bands).to_csv(os.path.join(dest, "area_profile.csv"), index=False)
     warnings = list(layout_warnings) + [f"{r.file}: {r.qc_flags}" for r in summary.itertuples() if r.qc_flags]
-    with open(os.path.join(dest, "warnings.txt"), "w") as fh:
+    with open(os.path.join(dest, "warnings.txt"), "w", encoding="utf-8") as fh:
         fh.write("\n".join(warnings) + ("\n" if warnings else ""))
     return summary, warnings
 
 
 def _write_info(dest, info):
     ri = os.path.join(dest, "run_info.json")
-    with open(ri + ".tmp", "w") as fh:
+    with open(ri + ".tmp", "w", encoding="utf-8") as fh:
         json.dump(info, fh, indent=2)
     os.replace(ri + ".tmp", ri)
 
@@ -547,12 +547,20 @@ def same_contents(a, b):
         filecmp.cmp(os.path.join(a, f), os.path.join(b, f), shallow=False) for f in fa)
 
 
-THUMBS = os.path.join("images", "thumbs") + os.sep     # small copies that results from before 1.6 hold; the app keeps them in its cache now
+THUMBS = "images/thumbs/"     # small copies that results from before 1.6 hold; the app keeps them in its cache now
+
+
+def slashed(f):
+    """A path inside a results folder as it is stored in run_info.json: with / on every system, so a folder saved on a
+    Mac and saved again on Windows (or the reverse) still knows its own files. Lists written on Windows before 1.11
+    hold \\ and are read with / too."""
+    return str(f).replace("\\", "/")
 
 
 def files_in(d):
-    """The files of a results folder, without .DS_Store and the small copies of older results."""
-    return {p for p in (os.path.relpath(os.path.join(r, f), d) for r, _, fs in os.walk(d) for f in fs if f != ".DS_Store")
+    """The files of a results folder, with / between folders on every system, without .DS_Store and the small copies of
+    older results."""
+    return {p for p in (slashed(os.path.relpath(os.path.join(r, f), d)) for r, _, fs in os.walk(d) for f in fs if f != ".DS_Store")
             if not p.startswith(THUMBS)}
 
 
@@ -561,7 +569,7 @@ def files_in(d):
 OWN_FILES = {"": ("summary.csv", "area_profile.csv", "run_info.json", "warnings.txt"),
              "images": ("_composite.png", "_green.png", "_red.png", "_brightfield.png", "_outlines.png", "_composite_brightfield.png",
                         ".png", "_C1.png", "_C2.png", "_TD.png"),
-             os.path.join("images", "thumbs"): (".jpg", "_TD.jpg", "_outlines.jpg"),
+             "images/thumbs": (".jpg", "_TD.jpg", "_outlines.jpg"),
              "raw_oriented": (".tif",), "particles": ("_green.csv", "_red.csv", "_C1.csv", "_C2.csv")}
 
 
@@ -596,26 +604,26 @@ def rename_old(d):
         os.replace(new + ".renaming", new)
     info["file_names"] = core.FILE_NAMES
     if "files" in info:         # listed at its save
-        renamed = {os.path.relpath(o, d): os.path.relpath(n, d) for o, n in moves}
-        info["files"] = sorted(renamed.get(f, f) for f in info["files"])
+        renamed = {slashed(os.path.relpath(o, d)): slashed(os.path.relpath(n, d)) for o, n in moves}
+        info["files"] = sorted(renamed.get(slashed(f), slashed(f)) for f in info["files"])
     _write_info(d, info)
     return len(moves)
 
 
 def added_files(saved):
     """Files in a saved folder that someone else put there, not the app. When in doubt a file counts as added."""
-    with open(os.path.join(saved, "run_info.json")) as fh:
+    with open(os.path.join(saved, "run_info.json"), encoding="utf-8") as fh:
         info = json.load(fh)
     if "files" in info:
-        return files_in(saved) - set(info["files"])
+        return files_in(saved) - {slashed(f) for f in info["files"]}
     names = {os.path.splitext(os.path.basename(f[0] if isinstance(f, list) else f))[0] for f in info.get("inputs") or []}
     stacks = {z["file"] for z in info.get("zstacks") or [] if z.get("file")}
     try:
         names |= set(pd.read_csv(os.path.join(saved, "summary.csv"), usecols=["file"], dtype=str)["file"])
     except (OSError, ValueError):
         pass
-    own = set(OWN_FILES[""]) | {os.path.join(d, n + end) for d, ends in OWN_FILES.items() if d for n in names | stacks for end in ends}
-    return {f for f in files_in(saved) - own if not (f.startswith("colonies" + os.sep) and any(os.path.basename(f).startswith(s) for s in stacks))}
+    own = set(OWN_FILES[""]) | {f"{d}/{n}{end}" for d, ends in OWN_FILES.items() if d for n in names | stacks for end in ends}
+    return {f for f in files_in(saved) - own if not (f.startswith("colonies/") and any(os.path.basename(f).startswith(s) for s in stacks))}
 
 
 def _link_or_copy(a, b):
@@ -649,7 +657,7 @@ def _build_save(work, tmp, final=None):
         if o and f != "run_info.json" and os.path.isfile(o) and (os.path.samefile(a, o) or filecmp.cmp(a, o, shallow=False)):
             _link_or_copy(o, b)
             kept.append(f)
-        elif os.sep + "raw_oriented" + os.sep in os.sep + f:
+        elif "/raw_oriented/" in "/" + f:
             _link_or_copy(a, b)     # the turned TIFFs never change after processing
         else:
             shutil.copy2(a, b)
@@ -707,7 +715,7 @@ def save_folder(work, final, stamp):
         kept = _build_save(work, tmp, final if reusable(work, final) else None)
         if not same_contents(work, tmp):
             raise OSError(f"{os.path.basename(final)} was not saved: the copy doesn't match. The working copy is kept.")
-        info = json.load(open(os.path.join(tmp, "run_info.json")))
+        info = core.read_json(os.path.join(tmp, "run_info.json"))
         info.update(saved=datetime.now().isoformat(timespec="seconds"), saved_token=stamp, files=sorted(files_in(tmp) - added))
         _write_info(tmp, info)
         for f in added - files_in(tmp):
