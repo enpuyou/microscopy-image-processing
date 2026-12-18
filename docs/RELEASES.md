@@ -46,9 +46,15 @@ for every kind.
    uv run --no-project python release.py 1.6.0 "What's new, in a short line" "Another line"
    .venv/bin/python tests/run.py release
    ```
-   The first sets the version, runs the quick tests and builds `dist/`. The second runs the
+   The first sets the version, runs the quick tests and builds `dist/`. Its `version.json` has this version's notes and a
+   history: the notes of every published release before it (the "- " lines of each release's text on GitHub, read with
+   `gh`; drafts and pre-releases left out; the newest 40), so a copy several versions behind lists all it gets. If gh can't
+   reach GitHub, the build stops before changing anything: log in (`gh auth status`) and run it again. To change what an
+   older version says, edit that release's text on GitHub before building. The second runs the
    tests of the kind (see the table above), then `release.py --check`: a new install and an update from the version
-   that is out now. If all pass, it records the commit, the ZIP, the kind and the level in `dist/release-tests.json`.
+   that is out now, each in a temporary home folder. On the Mac it also checks the app each copy puts in that home's
+   Applications: after the new install it quits the app from the page, starts it again from that app, opens it once more
+   (only the page opens), and quits; after the update it checks the app was made too. If all pass, it records the commit, the ZIP, the kind and the level in `dist/release-tests.json`.
 4. **Overview.** A short summary of what the release contains, for whoever publishes it.
 5. **Publish:**
    ```

@@ -143,6 +143,7 @@ FAKE_GH = """#!/bin/sh
 echo "$@" >> "$FAKE_GH_LOG"
 case "$1 $2" in
   "auth status") exit "${FAKE_GH_AUTH:-0}" ;;
+  "api "*) [ -z "$FAKE_GH_DOWN" ] || exit 1; cat "$FAKE_GH_RELEASES" 2>/dev/null || echo "[]" ;;
 esac
 """
 
@@ -157,7 +158,8 @@ class Project:
         (bin_ / "gh").chmod(0o755)
         for k in [k for k in os.environ if k.startswith("GIT_")]:     # from a git hook: would point git at the project's own repository
             monkeypatch.delenv(k)
-        for k, v in dict(PATH=f"{bin_}{os.pathsep}{os.environ['PATH']}", FAKE_GH_LOG=str(self.log),
+        self.releases = tmp / "releases.json"        # what the stand-in GitHub has published (gh api .../releases)
+        for k, v in dict(PATH=f"{bin_}{os.pathsep}{os.environ['PATH']}", FAKE_GH_LOG=str(self.log), FAKE_GH_RELEASES=str(self.releases),
                          GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t",
                          GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1").items():
             monkeypatch.setenv(k, v)
@@ -490,3 +492,34 @@ def test_a_minor_review_may_keep_the_untouched_major_section(proj):
     proj.commit("review", {"docs/reviews/1.1.0.md": filled})
     proj.build(version="1.1.0")
     assert proj.publish()[0] == ""
+
+
+# ---------- version.json lists what was new in every published version, so a copy that is behind shows all it gets
+
+def test_the_history_is_every_published_release_newest_first(proj):
+    rel = lambda tag, body, **kw: {"tag_name": tag, "body": body, "draft": False, "prerelease": False, **kw}
+    proj.releases.write_text(json.dumps([
+        rel("v1.1.0", "- Plots\r\n- Faster\r\n"), rel("v1.2.0", "- Not out yet", draft=True), rel("v1.1.1", "- Try me", prerelease=True),
+        rel("v1.0.0", "Some words\n- First\n-  \n"), rel("v1.3.0", "- Newer than this build"), rel("nightly", "- x"), rel("v1.0.1", None)]))
+    proj.r.build("1.2.0", ["Colonies"], dist=str(proj.dir / "dist"))
+    info = json.loads((proj.dir / "dist" / "version.json").read_text())
+    assert info["notes"] == ["Colonies"] and info["version"] == "1.2.0"     # as before: copies without the history read these
+    assert info["history"] == [{"version": "1.2.0", "notes": ["Colonies"]}, {"version": "1.1.0", "notes": ["Plots", "Faster"]},
+                               {"version": "1.0.1", "notes": []}, {"version": "1.0.0", "notes": ["First"]}]
+
+
+def test_the_history_keeps_the_newest_forty(proj):
+    proj.releases.write_text(json.dumps([{"tag_name": f"v1.0.{i}", "body": f"- fix {i}"} for i in range(60)]))
+    proj.r.build("2.0.0", ["Big"], dist=str(proj.dir / "dist"))
+    h = json.loads((proj.dir / "dist" / "version.json").read_text())["history"]
+    assert len(h) == 40 and h[0]["version"] == "2.0.0" and h[1] == {"version": "1.0.59", "notes": ["fix 59"]}
+
+
+def test_no_build_without_the_published_releases(proj, monkeypatch):
+    monkeypatch.setenv("FAKE_GH_DOWN", "1")
+    with pytest.raises(SystemExit, match="gh auth status"):
+        proj.r.build("1.0.0", ["new"], dist=str(proj.dir / "dist"))
+    assert not (proj.dir / "dist").exists()
+    monkeypatch.setenv("PATH", str(proj.dir / "nowhere"))             # no gh at all
+    with pytest.raises(SystemExit, match="published releases"):
+        proj.r.build("1.0.0", ["new"], dist=str(proj.dir / "dist"))

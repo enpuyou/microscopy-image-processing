@@ -46,6 +46,10 @@ header nav a:hover,header nav a[aria-current]{color:var(--ink);text-decoration:n
 #exp{max-width:40ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #mode{margin:0 -9px 0 -12px}
 #upd{color:var(--live);font-weight:500}
+#quit{color:var(--soft);text-decoration:none}
+#quit:hover{color:var(--ink)}
+#quitask{width:min(460px,calc(100vw - 32px))}
+#appline{margin-left:12px}
 .icon{display:grid;place-items:center;width:36px;height:36px;border-radius:8px;color:var(--soft)}
 .icon:hover{background:var(--tint);color:var(--ink);text-decoration:none}
 
@@ -200,6 +204,10 @@ dialog::backdrop{background:rgb(0 0 0 / .35)}
 dialog .list{max-height:46vh;overflow:auto;margin:12px 0;border-top:1px solid var(--line)}
 dialog .list button{display:block;width:100%;text-align:left;padding:8px 4px;border-bottom:1px solid var(--line)}
 dialog .list button:hover{background:var(--band2)}
+#update .updnotes{max-height:44vh;overflow:auto;margin:10px -4px;padding:2px 4px}   /* several versions missed: what's new in each */
+#update .updnotes h3{font-size:13.5px;margin:12px 0 2px}
+#update .updnotes>div:first-child h3{margin-top:0}
+#update .updnotes .text{padding:0;margin-top:10px;color:var(--soft)}
 
 footer{padding:18px 0 28px;border-top:1px solid var(--line);font-size:13.5px;color:var(--soft)}
 #say{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);padding:9px 16px;border-radius:8px;background:var(--ink);color:var(--bg);font-size:14px;z-index:9;max-width:calc(100vw - 32px)}

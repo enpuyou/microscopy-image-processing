@@ -12,7 +12,7 @@ const PROBLEMS=[],problem=t=>{PROBLEMS.push(String(t));PROBLEMS.splice(0,PROBLEM
 addEventListener('error',e=>problem(e.message&&`${e.message} (${(e.filename||'').split('/').pop()}:${e.lineno})`||'A picture or file could not be loaded'));
 addEventListener('unhandledrejection',e=>e.reason?.name!=='AbortError'&&problem(e.reason?.message||e.reason));
 const api=async(u,body,signal)=>{const r=await fetch(u,body===undefined?{signal,headers:mine(u)}:{signal,method:'POST',headers:{'Content-Type':'application/json',...mine(u)},body:JSON.stringify(body)});const j=await r.json().catch(()=>({error:'No answer from the app. Is it still running?'}));if(j?.moved&&!r.ok)moved();if(!r.ok)problem(`${u.split('?')[0]}: ${j.error||r.statusText}`);if(!r.ok)throw Object.assign(new Error(j.error||r.statusText),{status:r.status,data:j});return j};
-const mine=u=>exp_&&!/^\/api\/(state|config|update|here|far|recent|dirs|pick)/.test(u)?{'X-Experiment':exp_}:{};
+const mine=u=>exp_&&!/^\/api\/(state|config|update|here|far|recent|dirs|pick|quit)/.test(u)?{'X-Experiment':exp_}:{};
 let movedAt=0;const moved=()=>{if(Date.now()-movedAt<3000)return;movedAt=Date.now();setTimeout(async()=>{await refresh();location.hash='folders';say(`${base(S.config.input||S.config.output)} was opened in another window, so this page shows it now`,8000)})};
 // Help. A word that needs explaining carries the explanation itself (dotted line: point at it, Tab to it or
 // tap it). A control that has a key names it in its tip. All keys together: the keyboard button, or ?
@@ -866,7 +866,7 @@ const updating_=()=>updating;
 function route(){const h=(location.hash.slice(1)||'folders').replace(/^(quality|counts)(?=-|$)/,'images'),i=h.indexOf('-');return i<0?[h,'']:[h.slice(0,i),decoded(h.slice(i+1))]}
 const decoded=x=>{try{return decodeURIComponent(x)}catch(e){return x}};
 async function draw(fade){
-  if(!S)return;if(Op?.shown)return openingPage();let [v,arg]=route();if(!views[v]||S.output_missing&&v!=='settings')v='folders';
+  if(!S||stopped)return;if(Op?.shown)return openingPage();let [v,arg]=route();if(!views[v]||S.output_missing&&v!=='settings')v='folders';
   if(['positions','images'].includes(v)&&!arg&&F.length){const f=F.find(f=>['live','fix'].includes(state(v,f)))||F[0];history.replaceState(null,'','#'+to(v,f.name));arg=f.name}
   if(v==='plots'&&S.config.output&&F.some(f=>f.plots))setTimeout(plot);
   const name=arg.split('/')[0];if(name&&row(name)&&!D[name]&&!LOADERR[name])load(name);
@@ -920,13 +920,13 @@ async function refresh(o=S?null:begin('')){files=null;failed=false;const n=++rea
       if(!e.data?.changed||i>3)throw e;await new Promise(r=>setTimeout(r,700))}}     // something was removed while it was read
   catch(e){const name=Op?.name||base(S?.config.input||S?.config.output||'');ended();failed=true;shown='';
     main.innerHTML=e.status?`<div class="bar"><span>&nbsp;</span></div><h1 class="say">${esc(name||'The folder')} couldn't be opened. <span>${esc(e.message)}</span></h1><div class="actions"><button class="btn" data-retry>Try again</button><button class="btn quiet" data-leave>Choose another folder</button></div>`
-      :`<h1 class="say">The app isn't answering <span>${esc(e.message)} Start it again with Start.command, then reload this page.</span></h1>`}
+      :`<h1 class="say">The app isn't answering <span>${esc(e.message)} Start it again (from Applications, or with Start.command), then reload this page.</span></h1>`}
   finally{reads--}
 }
 // while processing: poll; reload folder rows whenever a folder finishes
 // Every few seconds: is the app running, are the scans and the results still there, and is it still this experiment?
-let lost=0,files=null,filesNew=null;     // the scans as the page shows them; a change that was seen once
-async function look(){if(document.hidden||Op||reads||updating_())return;let h;
+let lost=0,files=null,filesNew=null,stopped=false;     // stopped: by Quit, so nothing is asked any more     // the scans as the page shows them; a change that was seen once
+async function look(){if(stopped||document.hidden||Op||reads||updating_())return;let h;
   try{h=await api('/api/here')}catch(e){if(++lost===2)$('#down').hidden=false;return}
   const back=lost>1;lost=0;$('#down').hidden=true;if(Op||reads)return;if(!S)return back||!failed?refresh():undefined;
   if(h.experiment!==exp_)return moved();
@@ -938,7 +938,7 @@ async function look(){if(document.hidden||Op||reads||updating_())return;let h;
   if(h.running&&!job.running){job=(await api('/api/state')).job;watch();draw()}}
 setInterval(look,4000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)look()});
 const renew=()=>{const open=route()[1].split('/')[0];for(const n of Object.keys(D))if(n!==open)delete D[n];if(D[open])load(open,true)};
-let poll;function watch(){clearInterval(poll);poll=setInterval(async()=>{try{const s=await api('/api/state');job=s.job;const key=JSON.stringify([job.done,job.errors,job.current]);if(key!==lastDone){lastDone=key;F=await api('/api/folders');renew()}
+let poll;function watch(){clearInterval(poll);poll=setInterval(async()=>{if(stopped)return clearInterval(poll);try{const s=await api('/api/state');job=s.job;const key=JSON.stringify([job.done,job.errors,job.current]);if(key!==lastDone){lastDone=key;F=await api('/api/folders');renew()}
   if(!job.running){clearInterval(poll);F=await api('/api/folders');renew();const bad=Object.keys(job.errors||{}).length;say(job.problem?'Processing stopped':bad?`Processing finished, ${plural(bad,'folder')} failed`:'Processing finished',4000)}draw()}catch(e){if(lost<2)look()}},1000)}
 
 // ---------- folder browser (used when there is no system folder picker)
@@ -1114,7 +1114,7 @@ addEventListener('resize',()=>requestAnimationFrame(point));
 const root=document.documentElement;try{const m=localStorage.getItem('mode');if(m)root.dataset.mode=m}catch(e){}
 $('#mode').onclick=()=>{const cs=getComputedStyle(root).colorScheme,dark=cs==='dark'||cs!=='light'&&matchMedia('(prefers-color-scheme:dark)').matches;root.dataset.mode=dark?'light':'dark';try{localStorage.setItem('mode',root.dataset.mode)}catch(e){}};
 $('#foot').innerHTML='Runs on this computer only. <span id="ver"></span>';
-refresh().then(()=>{if(job.running)watch()});
+refresh().then(()=>{if(job.running)watch();appLine()});
 // ---------- saving plots: a name, the formats, and whether each panel gets its own file too.
 // The list of saved plots comes from plots/ in the results folder, so it shows what's really there.
 let SAVED=null,savedOf=null,savingNow=false;const SV={open:false,name:'',auto:'',del:'',...(()=>{try{return JSON.parse(localStorage.getItem('saveopts')||'{}')}catch(e){return {}}})()};
@@ -1357,12 +1357,18 @@ async function checkUpdate(now){
   if(l&&key!==seen&&l.state!=='trying'){try{localStorage.setItem('updseen',key)}catch(e){}
     say(l.state==='done'?`Updated to version ${l.to}`:`Version ${l.to} didn't start, so the app went back to version ${U.version}`,8000)}
   if(now)U.newer?showUpdate():$('#updbox')?say(''):say(U.error?"Couldn't reach GitHub. Check the internet connection.":'You have the newest version',5000)}
-function showUpdate(msg){const d=$('#update');
-  d.innerHTML=`<h2 id="update-t" style="margin-bottom:4px">Version ${esc(U.latest)} is available</h2><p class="small soft">You have version ${esc(U.version)}.</p>
-  ${U.notes.length?`<ul class="small">${U.notes.map(n=>`<li>${esc(n)}</li>`).join('')}</ul>`:''}
+// what's new in every version since this one, newest first; past four, the newest three and the rest behind a click
+const noteList=n=>n.length?`<ul class="small">${n.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`:'';
+function updateNotes(){const V=U.versions?.length?U.versions:[{version:U.latest,notes:U.notes||[]}],many=V.length>4;
+  if(V.length===1)return noteList(V[0].notes);
+  return `<div class="updnotes">${V.map((v,i)=>`<div${many&&i>=3?' class="updold" hidden':''}><h3>Version ${esc(v.version)}</h3>${noteList(v.notes)}</div>`).join('')}
+    ${many?`<button class="text" id="updmore">and ${V.length-3} earlier versions</button>`:''}</div>`}
+function showUpdate(msg){const d=$('#update'),n=U.versions?.length||1;
+  d.innerHTML=`<h2 id="update-t" style="margin-bottom:4px">Version ${esc(U.latest)} is available</h2><p class="small soft">You have version ${esc(U.version)}.${n>1?` What's new in the ${n} versions since:`:''}</p>
+  ${updateNotes()}
   <p class="small soft">Your scans, results and chosen folders stay as they are. The app restarts and this page reloads by itself.</p>
   <p class="small" id="updmsg" role="status">${msg?`<span class="warn">${esc(msg)}</span>`:U.blocked?esc(U.blocked):''}</p>
-  <div class="actions"><button class="btn" id="updgo" ${U.blocked?'disabled':''}>Update</button><button class="text" id="updno">Not now</button></div>`;
+  <div class="actions"><button class="btn" id="updgo" ${U.blocked?'disabled':'autofocus'}>Update</button><button class="text" id="updno">Not now</button></div>`;
   if(!d.open)d.showModal()}
 async function runUpdate(){if(updating)return;updating=true;const from=U.version,m=$('#updmsg');
   $('#updgo').disabled=true;$('#updno').hidden=true;m.innerHTML=`${SPIN} Downloading`;
@@ -1373,7 +1379,22 @@ async function runUpdate(){if(updating)return;updating=true;const from=U.version
     if(u&&u.last?.state!=='trying'&&(u.version!==from||down)){clearInterval(tick);return location.reload()}
     setTimeout(wait,1000)};setTimeout(wait,1500)}
 $('#update').addEventListener('cancel',e=>{if(updating)e.preventDefault()});
-document.addEventListener('click',e=>{const t=e.target.closest('#upd,#updcheck,#updcheck2,#updshow,#updgo,#updno');if(!t)return;
-  if(t.id==='upd'||t.id==='updshow')showUpdate();else if(t.id==='updcheck2'){lookedUp='…';drawUpdateBox();checkUpdate(true)}else if(t.id==='updcheck'){say('Checking…',0);checkUpdate(true)}else if(t.id==='updgo')runUpdate();else $('#update').close()});
+document.addEventListener('click',e=>{const t=e.target.closest('#upd,#updcheck,#updcheck2,#updshow,#updgo,#updno,#updmore');if(!t)return;
+  if(t.id==='updmore'){document.querySelectorAll('#update .updold').forEach(x=>x.hidden=false);t.remove()}else if(t.id==='upd'||t.id==='updshow')showUpdate();else if(t.id==='updcheck2'){lookedUp='…';drawUpdateBox();checkUpdate(true)}else if(t.id==='updcheck'){say('Checking…',0);checkUpdate(true)}else if(t.id==='updgo')runUpdate();else $('#update').close()});
 checkUpdate();
+// ---------- Quit, and the app in Applications (Mac). Started from there, the app has no Terminal window to close,
+// so the top bar stops it. The footer points to the app in Applications until the app is started from there.
+function appLine(){const a=S?.launcher;if(!a||a.from_app||$('#appline'))return;
+  $('#foot').insertAdjacentHTML('beforeend',`<span id="appline"> Open it from Applications next time. <button class="text" id="appshow">Show in Finder</button></span>`)}
+async function quitApp(force){let r;
+  try{r=await fetch('/api/quit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(force?{force:true}:{})})}catch(e){return showStopped()}
+  if(r.status===409){const d=$('#quitask');d.innerHTML=`<h2 id="quitask-t">Processing is still running</h2><p class="small">Quit anyway? The folder being processed stops and has to be processed again. Folders already done are kept.</p>
+    <div class="actions"><button class="btn" id="quitgo">Quit anyway</button><button class="text" id="quitno">Keep running</button></div>`;if(!d.open)d.showModal();return}
+  if(!r.ok)return say((await r.json().catch(()=>({}))).error||"The app couldn't be stopped.",5000);
+  showStopped()}
+function showStopped(){stopped=true;$('#down').hidden=true;$('#track').hidden=true;document.querySelectorAll('dialog[open]').forEach(d=>d.close());
+  main.innerHTML=`<h1 class="say">The app has stopped <span>You can close this tab. To start it again, ${S?.launcher?'open Microscopy Image Processing in Applications.':S?.platform==='Windows'?'double-click Start.bat.':'double-click Start.command in the app\'s folder.'}</span></h1>`}
+document.addEventListener('click',async e=>{const t=e.target.closest('#quit,#quitgo,#quitno,#appshow');if(!t)return;
+  if(t.id==='quit')quitApp();else if(t.id==='quitgo')quitApp(true);else if(t.id==='quitno')$('#quitask').close();
+  else try{await api('/api/reveal',{launcher:true})}catch(err){say(err.message)}});
 }

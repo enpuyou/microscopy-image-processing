@@ -1,7 +1,8 @@
 """Updating the app from its releases on GitHub.
 
 Each release has two files: the app as a ZIP (with files.json: every file in it and its checksum) and
-version.json (the version number, what's new, and the ZIP's checksum). The app reads version.json; if
+version.json (the version number, what's new, the ZIP's checksum, and the history: what was new in each earlier version, so a
+copy several versions behind lists everything it gets). The app reads version.json; if
 it's newer and you click Update, the ZIP is downloaded to .update/new and checked here, and start.py
 then swaps the files while the app isn't running. Nothing is sent to GitHub except the request itself.
 """
@@ -67,12 +68,27 @@ def check(now=False):
     return _seen["info"]
 
 
+def missed(info, since=None):
+    """[{version, notes}] of every version newer than since (this copy's), newest first: from version.json's history,
+    or only the newest version's notes if it has none (a release from before there was a history)."""
+    since = number(since or VERSION)
+    try:
+        got = [{"version": str(h["version"]), "notes": [str(n) for n in h.get("notes") or []]}
+               for h in info.get("history") or [] if number(h["version"]) > since]
+    except (TypeError, ValueError, KeyError, AttributeError):
+        got = []
+    if not any(h["version"] == info["version"] for h in got):
+        got.insert(0, {"version": info["version"], "notes": list(info.get("notes") or [])})
+    once = {h["version"]: h for h in reversed(got)}        # a version listed twice: its first entry
+    return sorted(once.values(), key=lambda h: number(h["version"]), reverse=True)
+
+
 def status(now=False):
     why, clone = can_update(), os.path.exists(os.path.join(ROOT, ".git"))
     info = None if clone and not now else check(now)     # a clone isn't updated here, but can still ask
     newer = bool(info) and number(info["version"]) > number(VERSION)
     return {"version": VERSION, "newer": newer, "latest": info["version"] if info else None,
-            "notes": info.get("notes", []) if newer else [], "blocked": why, "clone": clone,
+            "notes": info.get("notes", []) if newer else [], "versions": missed(info) if newer else [], "blocked": why, "clone": clone,
             "error": None if clone and not now else _seen["error"], "last": _state()}
 
 

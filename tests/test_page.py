@@ -156,3 +156,32 @@ def test_a_z_stack_is_turned_on_step_2_and_shown_by_channel_on_step_3(app, page)
     with open(os.path.join(app.out, ".cellpipe_work", "A3_P1", "run_info.json")) as fh:
         e = json.load(fh)["zstacks"][0]
     assert e["by_hand"] and e["rotation_ccw_deg"] == 0      # was 270, turned by 90
+
+
+def test_an_update_lists_what_is_new_in_every_version_missed(app, page):
+    """Five versions behind: the newest three with their notes, then "and 2 earlier versions", which opens the rest.
+    One version behind: its notes, no headings. The app's answer is made up here: nothing goes to GitHub."""
+    r = page("""
+        const real=window.fetch;let answer;
+        window.fetch=(u,o)=>String(u).startsWith('/api/update')&&o?.method!=='POST'?Promise.resolve(new Response(JSON.stringify(answer),{headers:{'Content-Type':'application/json'}})):real(u,o);
+        const vs=['1.6.2','1.6.1','1.6.0','1.5.0','1.4.1'].map(v=>({version:v,notes:[`New in ${v}`]}));
+        answer={version:'1.4.0',newer:true,latest:'1.6.2',notes:vs[0].notes,versions:vs,blocked:'',clone:false,error:null,last:null};
+        await go('folders','[data-edit="in"]');
+        const ask=async()=>{$('#update').close();$('#update').innerHTML='';await click('#updcheck');await until('the update',()=>$('#update').open&&$('#update h2'))};
+        await ask();
+        const d=$('#update'),seen=()=>$$('#update h3').filter(h=>h.offsetParent).map(h=>h.innerText);
+        const before={open:d.open,heads:seen(),more:$('#updmore')?.innerText,lede:d.querySelector('p').innerText};
+        await click('#updmore');
+        const after={heads:seen(),notes:$$('#update li').map(l=>l.innerText),more:!!$('#updmore'),
+                     fits:d.scrollWidth<=d.clientWidth&&d.getBoundingClientRect().bottom<=innerHeight};
+        answer={...answer,version:'1.6.1',versions:vs.slice(0,1)};await ask();
+        const one={heads:seen().length,notes:$$('#update li').map(l=>l.innerText)};
+        answer={...answer,versions:undefined};await ask();      // an app from before the history: its notes only
+        const old=$$('#update li').map(l=>l.innerText);d.close();
+        return {before,after,one,old,trouble:trouble()}""")
+    assert r["trouble"] == []
+    assert r["before"] == {"open": True, "heads": ["Version 1.6.2", "Version 1.6.1", "Version 1.6.0"], "more": "and 2 earlier versions",
+                           "lede": "You have version 1.4.0. What's new in the 5 versions since:"}
+    assert r["after"]["heads"] == [f"Version {v}" for v in ("1.6.2", "1.6.1", "1.6.0", "1.5.0", "1.4.1")]
+    assert r["after"]["notes"][-1] == "New in 1.4.1" and not r["after"]["more"] and r["after"]["fits"]
+    assert r["one"] == {"heads": 0, "notes": ["New in 1.6.2"]} and r["old"] == ["New in 1.6.2"]

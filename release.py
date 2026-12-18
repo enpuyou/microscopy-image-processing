@@ -20,13 +20,16 @@
         DRAFT release with dist/ (the app's Update button doesn't see drafts), and pushes the tag. GitHub then runs its tests on the
         tag (.github/workflows/release.yml) and publishes the draft only if they pass and the draft is exactly that commit.
 
-The notes are what people see under "What's new". See cellpipe/updates.py for how the app uses the files.
+The notes are what people see under "What's new"; version.json also has those of every published release before (read
+with gh, so building needs GitHub), for copies that are several versions behind. See cellpipe/updates.py for how the app uses the files.
 """
 import hashlib
 import io
 import json
 import os
+import plistlib
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -51,9 +54,36 @@ def sh(*cmd, out=False):
     return r.stdout.decode().strip() if out else None
 
 
-def build(version, notes, dist=DIST, ref="HEAD"):
+HISTORY = 40      # versions in version.json's history: what's new since a copy's version, for copies that are far behind
+
+
+def published(version):
+    """[{version, notes}] of every published release older than this version, newest first, from GitHub (the notes are
+    the "- " lines of each release's text). Stops if GitHub can't be asked: a release with half its history would
+    show people who are behind only part of what they get."""
+    try:
+        r = subprocess.run(["gh", "api", "repos/{owner}/{repo}/releases?per_page=100"], cwd=ROOT, capture_output=True, text=True)
+        out = json.loads(r.stdout) if r.returncode == 0 else None
+    except (OSError, ValueError):
+        out = None
+    if not isinstance(out, list):
+        sys.exit("Couldn't read the published releases with gh (each version.json lists what's new in every earlier version). "
+                 "Check the internet and  gh auth status, then try again.")
+    past = {}
+    for rel in out:
+        m = re.fullmatch(r"v(\d+\.\d+\.\d+)", rel.get("tag_name") or "")
+        if not m or rel.get("draft") or rel.get("prerelease") or numbers(m[1]) >= numbers(version):
+            continue
+        past[m[1]] = [ln[2:].strip() for ln in (rel.get("body") or "").splitlines() if ln.startswith("- ") and ln[2:].strip()]
+    return [{"version": v, "notes": past[v]} for v in sorted(past, key=numbers, reverse=True)]
+
+
+def build(version, notes, dist=DIST, ref="HEAD", past=None):
     """dist/microscopy-image-processing.zip (the app plus files.json), the same as thb-confocal-process.zip for copies
-    from before 1.6.2, and dist/version.json."""
+    from before 1.6.2, and dist/version.json: the version, its notes, the ZIP's checksum, and the history (this version and
+    the published ones before it, newest first; past, or asked from GitHub). "notes" stays: copies made before there was a history read only it."""
+    if past is None:
+        past = published(version)
     raw = subprocess.run(["git", "archive", "--format=zip", f"--prefix={NAME}/", ref], cwd=ROOT, check=True,
                          stdout=subprocess.PIPE).stdout
     shutil.rmtree(dist, ignore_errors=True)
@@ -71,7 +101,8 @@ def build(version, notes, dist=DIST, ref="HEAD"):
     with open(path, "rb") as fh:
         sha = hashlib.sha256(fh.read()).hexdigest()
     with open(os.path.join(dist, "version.json"), "w") as fh:
-        json.dump({"version": version, "notes": list(notes), "sha256": sha}, fh, indent=1)
+        json.dump({"version": version, "notes": list(notes), "sha256": sha,
+                   "history": ([{"version": version, "notes": list(notes)}] + list(past))[:HISTORY]}, fh, indent=1)
     return files
 
 
@@ -167,6 +198,7 @@ def prepare(version, notes):
         sys.exit(f"Choose a version above {max(tags, key=lambda t: tuple(map(int, t.split('.'))))}.")
     k, says = advice(version)
     print(says, flush=True)
+    past = published(version)       # before anything changes: without it there is no release
     p = os.path.join(ROOT, "pyproject.toml")
     with open(p) as fh:
         s = fh.read()
@@ -177,16 +209,26 @@ def prepare(version, notes):
     sh("uv", "run", "--group", "dev", "python", "tests/run.py", "quick")
     if sh("git", "status", "--porcelain", out=True):
         sh("git", "commit", "-qam", f"Version {version}")
-    files = build(version, notes)
+    files = build(version, notes, past=past)
     print(f"Built version {version}: {len(files)} files in dist/.\n{says}\nNow run the tests a {k} release needs, a new install "
           "and the update with:  .venv/bin/python tests/run.py release")
 
 
+def uv_dir(*what):
+    """Where uv keeps its downloads (cache) or its Pythons (python dir) for this user, so a copy with another HOME reuses them."""
+    return subprocess.run(["uv", *what], capture_output=True, text=True, check=True).stdout.strip()
+
+
+APP_NAME = "Microscopy Image Processing"       # the app in Applications that a copy makes on a Mac (cellpipe/launcher.py)
+
+
 class Copy:
-    """One unpacked copy of the app, started with Start.command. No page is opened: what the app would open is noted."""
+    """One unpacked copy of the app, started with Start.command. No page is opened: what the app would open is noted.
+    Its home folder is a temporary one (home/home), so the app it makes in Applications and its log stay there."""
 
     def __init__(self, home, zipped, port, **env):
-        self.port, self.log = port, os.path.join(home, "log.txt")
+        self.port, self.log, self.home = port, os.path.join(home, "log.txt"), os.path.join(home, "home")
+        os.makedirs(self.home)
         with zipfile.ZipFile(zipped) as z:
             z.extractall(home)
             self.app = os.path.join(home, z.namelist()[0].split("/")[0])        # the folder it unpacks to, of either name
@@ -197,10 +239,50 @@ class Copy:
             fh.write(f'#!/bin/bash\necho "$1" >> "{home}/opened.txt"\n')
         os.chmod(shown, 0o755)
         clean = {k: v for k, v in os.environ.items() if not k.startswith(("UV", "VIRTUAL", "CELLPIPE", "PYTHON"))}
+        uv = os.path.dirname(shutil.which("uv") or "")
+        self.env = {**clean, "HOME": self.home, "PATH": f"{uv}{os.pathsep}{clean.get('PATH', '')}", "BROWSER": shown, "CELLPIPE_PORT": str(port),
+                    "CELLPIPE_MAC_APPS": os.path.join(self.home, "Applications"),      # never the real /Applications
+                    "CELLPIPE_RESULTS_HOME": os.path.join(home, "results"), "UV_CACHE_DIR": uv_dir("cache", "dir"),
+                    "UV_PYTHON_INSTALL_DIR": uv_dir("python", "dir"), **env}
         self.t = time.time()
         self.p = subprocess.Popen([os.path.join(self.app, "Start.command")], cwd="/", stdin=subprocess.DEVNULL, start_new_session=True,
-                                  stdout=open(self.log, "w"), stderr=subprocess.STDOUT, env={**clean, "BROWSER": shown, "CELLPIPE_PORT": str(port),
-                                  "CELLPIPE_RESULTS_HOME": os.path.join(home, "results"), **env})
+                                  stdout=open(self.log, "w"), stderr=subprocess.STDOUT, env=self.env)
+        self.others = []
+
+    def made(self):
+        """The app this copy made in Applications, checked: ours, with its icon, and starting this copy. Exits if not."""
+        app = os.path.join(self.home, "Applications", APP_NAME + ".app")
+        try:
+            with open(os.path.join(app, "Contents", "Info.plist"), "rb") as fh:
+                plist = plistlib.load(fh)
+            with open(os.path.join(app, "Contents", "MacOS", plist["CFBundleExecutable"])) as fh:
+                script = fh.read()
+        except (OSError, ValueError, KeyError) as e:
+            sys.exit(f"The app in Applications wasn't made ({e}).")
+        if not plist["CFBundleIdentifier"].endswith(".launcher") or not os.path.isfile(os.path.join(app, "Contents", "Resources", "AppIcon.icns")) \
+                or f"FOLDER={shlex.quote(self.app)}\n" not in script:
+            sys.exit("The app in Applications isn't right: " + json.dumps(plist))
+        return os.path.join(app, "Contents", "MacOS", plist["CFBundleExecutable"])
+
+    def launch(self, script):
+        """Open the app in Applications as Finder would (its script, with this copy's home), and wait until it has finished."""
+        self.t = time.time()
+        p = subprocess.Popen([script], cwd="/", stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True, env=self.env)
+        self.others.append(p.pid)       # what it started keeps its process group
+        if p.wait(60):
+            sys.exit("The app in Applications didn't start the app.")
+
+    def quit(self):
+        """Quit from the page, then wait until the app has stopped."""
+        self.ask("/api/quit", {})
+        for _ in range(100):
+            try:
+                self.ask("/api/who")
+            except (OSError, ValueError):
+                return
+            time.sleep(0.2)
+        sys.exit("Quit didn't stop the app.")
 
     def ask(self, path, body=None):
         r = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", None if body is None else json.dumps(body).encode(),
@@ -223,10 +305,27 @@ class Copy:
             sys.exit(f"Version {version} didn't start. What its window said:\n{fh.read()[-3000:]}")
 
     def stop(self):
-        try:
-            os.killpg(self.p.pid, signal.SIGTERM)
-        except OSError:
-            pass
+        for pid in [self.p.pid, *self.others]:
+            try:
+                os.killpg(pid, signal.SIGTERM)
+            except OSError:
+                pass
+
+
+def check_app(n, version):
+    """The app a new install made in Applications (Mac): it starts the app once Quit stopped the one Start.command started,
+    opens only the page when the app runs, and logs to ~/Library/Logs."""
+    app = n.made()
+    n.quit()
+    if n.p.wait(30):
+        sys.exit("Start.command didn't end cleanly after Quit.")
+    n.launch(app)
+    n.wait(version)
+    n.launch(app)           # running already: only the page opens
+    if not os.path.isfile(os.path.join(n.home, "Library", "Logs", APP_NAME, "app.log")):
+        sys.exit("The app in Applications wrote no log.")
+    n.quit()
+    print("The app in Applications: made, starts the app, opens the page when it runs; Quit stops it.", flush=True)
 
 
 OLDEST_MAC = {"arm64": 13, "x86_64": 14}       # as the README says
@@ -266,6 +365,8 @@ def check():
                            UV_PYTHON_PREFERENCE="only-managed", MPLCONFIGDIR=os.path.join(new, "fonts")))
         first = copies[-1].wait(info["version"])
         print(f"New install: works, started after {first:.0f} seconds.", flush=True)
+        if sys.platform == "darwin":
+            check_app(copies[-1], info["version"])
 
         old = os.path.join(top, "old")
         os.makedirs(old)
@@ -285,10 +386,14 @@ def check():
         if c.ask("/api/state")["config"]["output"] != os.path.join(old, "mine"):
             sys.exit("The chosen folders were lost in the update.")
         print(f"Update from {before}: works, took {update:.0f} seconds, and the chosen folders were kept.", flush=True)
-        for home in (new, old):
+        if sys.platform == "darwin":
+            c.made()
+            print("After the update, the app in Applications was made too.", flush=True)
+        # the page opens once per start: the new copy started three times (Start.command, the app in Applications twice)
+        for home, times in ((new, 3 if sys.platform == "darwin" else 1), (old, 1)):
             with open(os.path.join(home, "opened.txt")) as fh:
-                if len(fh.readlines()) != 1:
-                    sys.exit("The page has to be opened exactly once.")
+                if len(fh.readlines()) != times:
+                    sys.exit(f"The page has to be opened exactly {times} times.")
     finally:
         for c in copies:
             c.stop()

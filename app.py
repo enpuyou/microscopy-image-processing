@@ -49,7 +49,7 @@ import numpy as np
 import pandas as pd
 from PIL import Image
 
-from cellpipe import brightness, colonies, core, old_thumbs, overview as overviews, particles_py, pipeline, report, survey, thumbs, updates, zstack
+from cellpipe import brightness, colonies, core, launcher, old_thumbs, overview as overviews, particles_py, pipeline, report, survey, thumbs, updates, zstack
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(HERE, "web")
@@ -1550,6 +1550,9 @@ def ensure_work(name):
 def to_reveal(b):
     """What /api/reveal shows: (path, None) or (None, why not). path: relative to the results folder, a file by its name
     now (in results from before 1.6, the file of its name then), or with exact the file of that very name."""
+    if b.get("launcher"):   # the app in Applications that starts this copy
+        app = launcher.shown(HERE)
+        return (app["path"], None) if app else (None, "The app isn't in Applications.")
     if b.get("past"):       # a scans or results folder from the list of past scans, and nothing else
         f = b["past"]
         if f not in {x for r in config["recent"] + [config] for x in (r["input"], r["output"]) if x} or not os.path.isdir(f):
@@ -1566,7 +1569,7 @@ def to_reveal(b):
 def show_in_finder(f):
     """A file selected in its folder, or a folder opened (Finder, Explorer, or the file manager)."""
     if platform.system() == "Darwin":
-        subprocess.run(["open", "-R", f] if os.path.isfile(f) else ["open", f])
+        subprocess.run(["open", "-R", f] if os.path.isfile(f) or f.endswith(".app") else ["open", f])   # "open" would start an app
     elif platform.system() == "Windows":
         os.startfile(f)
     else:
@@ -1850,7 +1853,7 @@ class Handler(BaseHTTPRequestHandler):
                                            **about_scans(),
                                            figure=load_figure() if config["output"] else {},
                                            results_home=RESULTS_HOME,
-                                           java=java_available(), job=j, platform=platform.system()))
+                                           java=java_available(), job=j, platform=platform.system(), launcher=launcher.shown(HERE)))
             if p == "/api/recent":
                 return self.send(200, recent_experiments(0, history=True) if q.get("all") else recent_experiments(4))
             if p == "/api/far":         # asked while an experiment is being opened: how many scans are read
@@ -2026,7 +2029,7 @@ class Handler(BaseHTTPRequestHandler):
             b = self.body()
             if self.elsewhere():
                 return
-            if results_gone() and p not in ("/api/config", "/api/update", "/api/recent", "/api/cancel", "/api/pick"):
+            if results_gone() and p not in ("/api/config", "/api/update", "/api/recent", "/api/cancel", "/api/pick", "/api/quit"):
                 return self.fail(409, GONE)
             if p == "/api/update":
                 # JSON only: a page from another site can't send that to this app
@@ -2047,6 +2050,17 @@ class Handler(BaseHTTPRequestHandler):
                     self.server.code = updates.RESTART
                 threading.Timer(0.4, self.server.shutdown).start()   # start.py installs it and starts again
                 return self.send(200, {"to": v})
+            if p == "/api/quit":
+                # JSON only, as for /api/update. While processing, only when the page asked first (force).
+                if "application/json" not in (self.headers.get("Content-Type") or ""):
+                    return self.fail(400, "not allowed")
+                with lock:
+                    if job["running"] and not b.get("force"):
+                        return self.send(409, {"error": "Processing is still running.", "running": True})
+                    self.server.code = 0
+                print("Stopped from the page (Quit).", flush=True)
+                threading.Timer(0.3, self.server.shutdown).start()
+                return self.send(200, {"ok": True})
             if p == "/api/config":
                 asked[0] += 1
                 mine = asked[0]
@@ -2448,7 +2462,8 @@ def main():
         if "--no-browser" not in sys.argv:
             webbrowser.open(url)
         return
-    print(f"Microscopy Image Processing is running at {url}\nKeep this window open while you use it. Press Ctrl+C to stop.", flush=True)
+    print(f"Microscopy Image Processing is running at {url}\n" + ("Quit in the page's top bar stops it." if os.environ.get("CELLPIPE_FROM_APP")
+          else "Keep this window open while you use it. Quit in the page, Ctrl+C or closing this window stops it."), flush=True)
     srv.code = 0
 
     def warm():   # load matplotlib early; a new version counts as working once this and the page are up
@@ -2462,6 +2477,8 @@ def main():
             return
         updates.confirm()
     threading.Thread(target=warm, daemon=True).start()
+    if launcher.ensure(HERE, updates.VERSION) == "made":      # the app in Applications, on a Mac started with Start.command
+        print(f"Next time, open it from Applications: {launcher.where()}", flush=True)
     threading.Thread(target=lambda: thumbs.cleanup(), daemon=True).start()     # old small copies; never holds up the start
     move_old_thumbs()
     if "--no-browser" not in sys.argv:

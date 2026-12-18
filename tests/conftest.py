@@ -25,6 +25,8 @@ SCAN = os.path.join(ROOT, "sample_image", "origin_scan", "A3_P1")
 MANUAL = os.path.join(ROOT, "sample_image", "processed", "A2_P1")
 # small copies of pictures go to the app's cache: in tests, never the one on this computer
 os.environ.setdefault("CELLPIPE_CACHE", tempfile.mkdtemp(prefix="cellpipe-cache-"))
+# the app in Applications and its log (cellpipe/launcher.py): in tests, never in the real home folder
+os.environ.setdefault("CELLPIPE_MAC_HOME", tempfile.mkdtemp(prefix="cellpipe-home-"))
 
 
 def pytest_addoption(parser):

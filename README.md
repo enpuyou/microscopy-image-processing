@@ -41,9 +41,15 @@ connection the first time. Nothing else: the app uses
 
 The first start takes a minute or two while it sets up. Later starts take a few seconds.
 
+On a Mac, the first start also puts **Microscopy Image Processing** in your Applications folder (on a standard account,
+which can't write there: the Applications folder in your home folder), with its icon, a white ring on black. From then
+on, open it from there, Launchpad or Spotlight, or drag it to the Dock: no Terminal window, and no folder to find. It was made on your Mac, so macOS doesn't ask again. It only starts the app in the folder
+you unzipped, so keep that folder where it is; if you move it, double-click `Start.command` in the new place once.
+
 ## Update
 
-When there's a new version, **Update available** appears at the top of the page. Click it to see what's new, then
+When there's a new version, **Update available** appears at the top of the page. Click it to see what's new: if you
+are several versions behind, it lists every version since yours, newest first, each with what it changed. Then click
 **Update**: the app downloads the new version, restarts, and the page reloads. You can also look yourself with *Check
 for updates* at the bottom of the page. Scans, results and the folders you chose aren't touched. If the new version
 doesn't start, the app goes back to the one you had.
@@ -56,25 +62,34 @@ The app asks GitHub for the newest version number when you open it, and sends no
 *Check for updates* in Settings looks again at any time. Changes
 you made to the app's own code are replaced by an update. A `git clone` doesn't update itself; use `git pull`.
 
+**Updating to 1.7.0 or later from an earlier version, on a Mac:** after the update restarts the app, it is in your
+Applications folder too. Next time open it from there instead of `Start.command`, and stop it with **Quit** at the top
+right of the page. Copies installed as *THB Confocal Process* (before 1.6.2) update the same way; their folder keeps its
+name.
+
 Copies downloaded before version 1.0.0 don't have the button: download the app once more with the link above. To keep
 the folders you chose, copy `app_config.json` from the old app folder to the new one.
 
 ## Remove it
 
-Delete the app's folder. Your scans and results stay where they are. `uv` and what it downloaded are in your home folder:
+Delete the app's folder, and on a Mac *Microscopy Image Processing* in Applications and its log in
+`~/Library/Logs/Microscopy Image Processing`. Your scans and results stay where they are. `uv` and what it downloaded are in your home folder:
 `uv cache clean` in a terminal removes the downloads.
 
 ## Use it
 
-1. Double-click `Start.command` (Mac) or `Start.bat` (Windows). A page opens in your browser at
-   http://127.0.0.1:8765 (or 8766, 8767, … if another program uses that address). **Keep the terminal window open** while you use it; close it (or press Ctrl+C) to stop.
+1. On a Mac, open **Microscopy Image Processing** from Applications (the first time: double-click `Start.command`, see
+   Install). On Windows, double-click `Start.bat`. A page opens in your browser at
+   http://127.0.0.1:8765 (or 8766, 8767, … if another program uses that address). Opening the app again while it runs
+   just opens the page. **Quit** (top right) stops it. Started with `Start.command` or `Start.bat`, keep its terminal
+   window open while you use it; closing it (or Ctrl+C) stops the app too.
 2. Go through the five steps at the top of the page:
 
 | Step | What you do |
 |---|---|
 | 1 Choose folders | Pick the experiment folder with the scan folders (for example `Experiment 1`, holding `A3_P1`, `A3_P2`, …), and a **separate, empty** results folder. The top of the page says what to do next. Below it are the folders, laid out by condition and day (or sample), and what looks unusual. Then **Process all**. |
-| 2 Check positions | For each cut of the tube: where the scans were taken and each one after turning. The tube center should be on the left in every image. Folders of separate places with nothing odd about them can be marked as right together. If such a folder has a stitched overview (`Large Image`), it is shown with a box where each scan was taken; a click on a box or image opens it on step 3. |
-| 3 Check images and counts | Each capture large, with the counted colonies outlined. Switch layers with the buttons (outlines, what is counted, composite, green, red, brightfield, as scanned). On the right: live and dead area, colonies, thresholds and quality flags. Adjust **Brightness** and **Contrast** for green or red if a capture needs it; the counts update when you let go of the slider. A z-stack has the same sliders for brightfield too. |
+| 2 Check positions | For each cut of the tube: where the scans were taken and each one after turning. The tube center should be on the left in every image. Folders of separate places with nothing odd about them can be marked as right together. If such a folder has a stitched overview (`Large Image`), it is shown with a box where each scan was taken; a click on a box or image opens it on step 3. Z-stacks are listed below the scans, turned like the scan at the same spot; turn one here if it is wrong. |
+| 3 Check images and counts | Each capture large, with the counted colonies outlined. Switch layers with the buttons (outlines, what is counted, composite, green, red, brightfield, as scanned). On the right: live and dead area, colonies, thresholds and quality flags. Adjust **Brightness** and **Contrast** for green or red if a capture needs it; the counts update when you let go of the slider. A z-stack shows its sum (with or without brightfield) and green and red alone, and has the same sliders for brightfield too. |
 | 4 Save the results | Nothing is written to the results folder until you save here. **Save** puts each folder in the results folder and updates `experiment_summary.csv`. A folder saved before is updated with only the images that changed; the others stay as saved. Click a folder to see which images changed since you saved, and what changed (brightness, counts, turned, left out); a brightness change can be undone there. Only the earlier saved version is replaced: files you added to a saved folder stay, and a folder with scans, or one the app didn't make, is never replaced. |
 | 5 Plots | Compare conditions, follow them over the days, see live and dead area from the tube center to the outer layer, or each colony's position and size. **Save…** asks for a name and the formats (PNG at 500 dpi, SVG, PDF; each panel on its own if you like) and writes them, with a CSV of the numbers, to `<results>/plots/`. The list at the bottom shows every saved plot. |
 
@@ -249,7 +264,10 @@ Send the whole results folder; it holds the results, settings, checks, adjustmen
   says what it is doing and for how long; the page opens by itself.
 - **"The results folder isn't there":** it was moved, renamed, or its drive isn't connected. Connect the drive, or choose the
   folder again on step 1. Nothing is written until then.
-- **"The app isn't running":** the window that Start opened was closed. Start the app again; the page continues by itself.
+- **"The app isn't running":** the app was quit, or the window that Start opened was closed. Start the app again; the page continues by itself.
+- **Opening it from Applications does nothing:** what it did is in `~/Library/Logs/Microscopy Image Processing/app.log`
+  (open it with Console, or from Finder with Go > Go to Folder). If the app's folder was moved or deleted, a message
+  says where it was: double-click `Start.command` in its new place once, and the app in Applications opens it from there.
 - **Opening takes long:** the page says which scan it is reading. On a slow drive, the first time can take minutes. *Choose
   another folder* stops it; nothing is changed, and the experiment stays in Past scans.
 - **"Scans not found":** the drive with the scans isn't connected. Connect it, or choose the scan folder again. If the
@@ -336,6 +354,7 @@ In the results folder itself: `experiment_summary.csv` (all saved folders' summa
 | `cellpipe/plots.py` | the plots (matplotlib) |
 | `cellpipe/methods.py` | the methods text on step 4 |
 | `start.py` | starts the app and installs updates (`Start.command` and `Start.bat` run it) |
+| `cellpipe/launcher.py` | makes the app in `/Applications` on a Mac (`~/Applications` on a standard account) (Info.plist, icon `web/AppIcon.icns`, a script that runs `start.py`); not in a `git clone` |
 | `cellpipe/report.py` | the text for *Report a problem* |
 | `cellpipe/updates.py` | looks for a new release and downloads it |
 | `release.py` | makes a release (only in a `git clone`) |

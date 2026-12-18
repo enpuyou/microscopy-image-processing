@@ -46,10 +46,11 @@ def copy(tmp_path, monkeypatch):
         return web[name]
     monkeypatch.setattr(updates, "_get", get)
 
-    def release(files, version="9.0.0", sha=None, **kw):
+    def release(files, version="9.0.0", sha=None, history=None, **kw):
         web[updates.ZIP] = make_zip(files, version, **kw)
         web[updates.INFO] = json.dumps({"version": version, "notes": ["Better"], "sha256":
-                                        sha or hashlib.sha256(web[updates.ZIP]).hexdigest()}).encode()
+                                        sha or hashlib.sha256(web[updates.ZIP]).hexdigest(),
+                                        **({"history": history} if history is not None else {})}).encode()
     tmp_path_release = type("Copy", (), {"dir": tmp_path, "release": staticmethod(release)})
     return tmp_path_release
 
@@ -65,6 +66,29 @@ def test_versions_compare_as_numbers(copy):
     assert updates.status()["newer"]
     updates.VERSION = "1.0.10"
     assert not updates.status()["newer"]
+
+
+def test_a_copy_several_versions_behind_gets_what_is_new_in_each(copy):
+    history = [{"version": v, "notes": [f"new in {v}"]} for v in ("1.2.0", "1.1.1", "1.1.0", "1.0.0", "0.9.0")]
+    copy.release(NEED, "1.2.0", history=history[::-1])         # in any order: newest first comes out
+    updates.VERSION = "1.0.0"
+    s = updates.status()
+    assert [v["version"] for v in s["versions"]] == ["1.2.0", "1.1.1", "1.1.0"]
+    assert s["versions"][1]["notes"] == ["new in 1.1.1"] and s["notes"] == ["Better"]
+    updates.VERSION = "1.1.1"
+    assert [v["version"] for v in updates.status(now=True)["versions"]] == ["1.2.0"]
+
+
+def test_a_release_without_history_shows_its_own_notes(copy):
+    copy.release(NEED, "1.2.0")
+    assert updates.status()["versions"] == [{"version": "1.2.0", "notes": ["Better"]}]
+    copy.release(NEED, "1.3.0", history="not a list")
+    assert updates.status(now=True)["versions"] == [{"version": "1.3.0", "notes": ["Better"]}]
+
+
+def test_nothing_newer_lists_no_versions(copy):
+    copy.release(NEED, "1.0.0", history=[{"version": "1.0.0", "notes": ["x"]}])
+    assert updates.status()["versions"] == []
 
 
 def test_offline_is_not_an_error_for_the_user(copy):
