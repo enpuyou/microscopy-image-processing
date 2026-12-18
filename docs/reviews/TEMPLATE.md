@@ -11,25 +11,17 @@ Reviewed commit <hash>: passed
 
 Since the last release: `git log --oneline v<last>..<hash>`
 
-## The workflow, end to end (each: works / what failed)
+<!-- The workflow itself (steps 1–4, saving, results only, old results, install and update) is checked by
+     `tests/run.py release`, which --publish requires; don't check it again by hand. Read only what tests can't judge,
+     and keep the review as short as the change allows. Anything you would check by hand becomes a test instead. -->
 
-- [ ] Step 1: choose the scan folder and the results folder; past scans list; opening one again
-- [ ] Processing: a new folder, and one processed before
-- [ ] Step 2: positions, turning a scan, the check
-- [ ] Step 3: images, one brightness adjustment, undo, the check
-- [ ] Save: the first time everything, after an adjustment only the changed images
-- [ ] Step 4: plots, the plot over days, the methods text
-- [ ] Results only (scans not connected)
-- [ ] Update from the version that is out now, and a new install (`tests/run.py release` does both through `release.py --check`)
+## Read
 
-## Tests
-
+- [ ] New or changed code that deletes, renames or replaces results or scans: safe, and has a test
+- [ ] New endpoints: they stay inside the folders they are for
+- [ ] Release scripts and workflows, if changed: nothing untested can be published
 - [ ] Every change since the last release has a test; missing ones were added (list them)
-- [ ] `tests/run.py release` passed (with `sample_image/`); its time
-- [ ] New end-to-end steps were added to `tests/test_workflow.py` where the workflow changed
-
-## Docs
-
+- [ ] Wording and look of what changed: plain, consistent with the rest of the app
 - [ ] README and docs/RELEASES.md say what the release changes
 
 ## What this release contains

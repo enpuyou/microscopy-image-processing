@@ -17,8 +17,10 @@ gh auth login
 ## Each release, in this order
 
 1. **Review.** Someone who didn't make the changes (with Claude: a fresh agent with no context from the work) reviews
-   the commit on main. It checks the whole workflow end to end, adds missing tests (the long ones go in
-   `tests/test_workflow.py`), and writes `docs/reviews/<version>.md` from `docs/reviews/TEMPLATE.md`. Its first line
+   the commit on main. The tests check the workflow (step 3 runs them all); the reviewer reads only what tests can't
+   judge: code that deletes or replaces results, new endpoints, the release scripts, wording, and whether each change
+   has a test. Anything it would check by hand becomes a test (the long ones go in `tests/test_workflow.py`). It writes
+   `docs/reviews/<version>.md` from `docs/reviews/TEMPLATE.md`, as short as the change allows. Its first line
    is `Reviewed commit <hash>: passed`. Commit it.
 2. **Docs.** README and these notes updated where the release changes what they say. Notes may change after the review.
 3. **Build and release tests, on the Mac** (the full set, with the private scans):
