@@ -353,11 +353,11 @@ def test_an_accepted_suggestion_neither_counts_on_the_line_nor_is_learned_from(t
     assert learn.gaps(learn.load(p)["experiments"]["E"], "FITC", "A") == [0] * 3 + [2]
 
 
-# ---------- the simulation that chose the rule (docs/ideas/scripts/suggestion_rule.py), smaller
+# ---------- the simulation that chose the rule (tests/suggestion_sim.py), smaller
 
 def _sim():
     import importlib.util
-    f = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "docs", "ideas", "scripts", "suggestion_rule.py")
+    f = os.path.join(os.path.dirname(os.path.abspath(__file__)), "suggestion_sim.py")
     spec = importlib.util.spec_from_file_location("suggestion_rule", f)
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
@@ -379,7 +379,7 @@ def test_the_rule_suggests_early_for_consistent_people_and_never_for_random_or_s
 
 
 def test_the_owners_first_experiment_would_get_suggestions_sooner():
-    """The owner's real choices (docs/ideas/owner_learned_example.json, 8 captures): green never came on under the old
+    """A person's real choices (docs/ideas/owner_learned_example.json, 8 captures): green never came on under the old
     rule; now after 6 choices, red after 7 (8 before)."""
     sim = _sim()
     f = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "docs", "ideas", "owner_learned_example.json")
