@@ -139,3 +139,20 @@ def test_undo_on_step_4_puts_the_image_back_and_says_so(app, page):
     assert r["trouble"] == [] and "1 image changed" in r["was"]
     assert "Nothing changed since you saved" in r["now"] and "Processed again" not in r["now"] + r["row"]
     assert app.get("/api/folder/A3_P1")["adjusted"] == 0
+
+
+def test_a_z_stack_is_turned_on_step_2_and_shown_by_channel_on_step_3(app, page):
+    """Step 2 lists the z-stacks with Turn, like the captures; step 3 has no Turn, and shows green and red alone."""
+    r = page("""
+        const turn='[data-hand="turn"][data-id="SUM_ND Acquisition"]';
+        await go('positions-A3_P1',turn);await click(turn);
+        await until('the turn',async()=>(await api('/api/folder/A3_P1')).zstacks[0].by_hand);
+        await go('images-A3_P1/SUM_ND%20Acquisition','[data-layer="zC1"]');
+        const layers=$$('[data-layer]').map(b=>b.dataset.layer),turns=$$('.look [data-hand]').length;
+        await click('[data-layer="zC2"]');
+        await until('the red sum',()=>$('#view img').src.includes('_red.png')&&$('#view img').naturalWidth>0);
+        return {layers,turns,trouble:trouble()}""")
+    assert r["trouble"] == [] and r["turns"] == 0 and {"zC1", "zC2"} <= set(r["layers"])
+    with open(os.path.join(app.out, ".cellpipe_work", "A3_P1", "run_info.json")) as fh:
+        e = json.load(fh)["zstacks"][0]
+    assert e["by_hand"] and e["rotation_ccw_deg"] == 0      # was 270, turned by 90

@@ -3,6 +3,7 @@
 For each z-stack in a scan folder (found by its slices, not its name), in <dest>/:
     images/SUM_<name>_composite.png             green + red (or the one that was recorded)
     images/SUM_<name>_composite_brightfield.png the same over brightfield
+    images/SUM_<name>_green.png, _red.png       each channel alone, as for a capture (red only if it was recorded)
     (before 1.6: SUM_<name>.png and SUM_<name>_composite.png, see core.RENAMED)
     raw_oriented/SUM_<name>.tif       the turned sums, 32-bit, to measure or reopen in Fiji
 and one entry in run_info.json's "zstacks". Nothing is counted on them: cells at different depths
@@ -149,11 +150,30 @@ def _replace(path, write):
     os.replace(tmp, path)
 
 
+def channel(sums, ranges, c):
+    """One channel of a sum alone, as RGB: green (FITC) or red (TRITC), as a capture's _green and _red."""
+    v = to8(sums[c], *ranges[c]).astype(np.uint8)
+    zero = np.zeros_like(v)
+    return np.dstack([zero, v, zero] if c == "FITC" else [v, zero, zero])
+
+
+def channel_png(dest, entry, c):
+    """The PNG of one channel of a sum made before 1.6.1, which has none saved: drawn from its sums, not written."""
+    b = io.BytesIO()
+    Image.fromarray(channel(load_sums(dest, entry), entry["display"], c)).save(b, "PNG")
+    return b.getvalue()
+
+
 def _images(dest, stem, sums, ranges):
+    """The sum's pictures. Returns True: the entry's "split", that it has the green and red alone (since 1.6.1)."""
     img = os.path.join(dest, "images")
     for im, end in zip(render(sums, ranges), ("_composite", "_composite_brightfield")):
         if im is not None:
             _replace(os.path.join(img, f"{stem}{end}.png"), Image.fromarray(im).save)
+    for c, end in (("FITC", "_green"), ("TRITC", "_red")):
+        if c in sums:
+            _replace(os.path.join(img, f"{stem}{end}.png"), Image.fromarray(channel(sums, ranges, c)).save)
+    return True
 
 
 def _write_sums(dest, stem, sums, um):
@@ -178,12 +198,12 @@ def process(path, dest, positions, orientations, ranges=None, progress=None, tub
     std = standard(info["slices"], [c for c in sums if c in DISPLAY], display)
     use = {c: list((ranges or {}).get(c, std.get(c, TD_STANDARD))) for c in [*std, *(["TD"] if "TD" in sums else [])]}
     changed = adjusted(use, std)
-    _images(dest, f"SUM_{name}", sums, use)
+    split = _images(dest, f"SUM_{name}", sums, use)
     um = info["um_per_px"]
     _write_sums(dest, f"SUM_{name}", sums, um)
     return dict(file=f"SUM_{name}", source=signature(path), channels=list(sums), rotation_ccw_deg=rot, like=like,
                 **({"cut": cut} if cut is not None and tube else {}), **({"by_hand": True} if hand else {}),
-                **info, display=use, standard=std, adjusted=changed,
+                **info, display=use, standard=std, adjusted=changed, split=split,
                 note="" if like or hand or cut is not None or not tube else "no capture at this stage position, so it wasn't turned")
 
 
@@ -216,8 +236,7 @@ def adjust(dest, file, ranges):
     std = e["standard"]
     use = {c: list((ranges or {}).get(c, std.get(c, TD_STANDARD))) for c in [*std, *(["TD"] if "TD" in e["channels"] else [])]}
     changed = adjusted(use, std)
-    _images(dest, file, load_sums(dest, e), use)
-    e.update(display=use, adjusted=changed)
+    e.update(display=use, adjusted=changed, split=_images(dest, file, load_sums(dest, e), use))
     info.update(edited=datetime.now().isoformat(timespec="seconds"), edits=info.get("edits", 0) + 1)
     _write_info(dest, info)
     return e
@@ -235,7 +254,7 @@ def turn_by_hand(dest, file, rot, hand=True):
     sums = {c: core.rotate(a, (rot - e["rotation_ccw_deg"]) % 360) for c, a in load_sums(dest, e).items()}
     um = e["um_per_px"]
     _write_sums(dest, file, sums, um)
-    _images(dest, file, sums, e["display"])
+    e["split"] = _images(dest, file, sums, e["display"])
     if e.pop("colonies", None):       # their outlines are drawn on the sum as it was turned: to be found again
         for p in core.matching(os.path.join(dest, "colonies"), f"{file}.*"):
             os.remove(p)

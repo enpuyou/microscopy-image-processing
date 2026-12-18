@@ -1121,6 +1121,19 @@ def image_names(d):
     return names | {z["file"] for z in (read_info(d) or {}).get("zstacks") or [] if z.get("file")}
 
 
+def stack_channel(base, rest):
+    """images/SUM_x_green.png or _red.png of a z-stack sum made before 1.6.1, drawn from its sums; else None."""
+    m = re.fullmatch(r"images/(SUM_.+)_(green|red)\.png", rest)
+    entry = m and next((z for z in (read_info(base) or {}).get("zstacks") or [] if z.get("file") == m[1] and not z.get("error")), None)
+    c = m and {"green": "FITC", "red": "TRITC"}[m[2]]
+    if not entry or c not in entry.get("channels", ()) or c not in (entry.get("display") or {}):
+        return None
+    try:
+        return zstack.channel_png(base, entry, c)
+    except (OSError, ValueError):
+        return None
+
+
 def image_of(path, names):
     """Which image a file of a results folder belongs to, or None for the tables."""
     stem = os.path.splitext(os.path.basename(path))[0]
@@ -1943,8 +1956,11 @@ class Handler(BaseHTTPRequestHandler):
                 name, _, rest = p[5:].partition("/")
                 base = review_dir(name) if config["output"] and name in scan_folders() else None
                 f = core.result_file(os.path.join(base or "", rest))
-                if not base or not inside(f, base) or not os.path.isfile(f):
+                if not base or not inside(f, base):
                     return self.fail(404, "not found")
+                if not os.path.isfile(f):
+                    png = stack_channel(base, rest)
+                    return self.send(200, png, "image/png") if png else self.fail(404, "not found")
                 return self.send(200, open(f, "rb").read(), mimetypes.guess_type(f)[0] or "application/octet-stream")
             if p == "/api/counted":
                 name, file = q.get("folder", ""), q.get("file", "")

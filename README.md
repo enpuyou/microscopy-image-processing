@@ -302,6 +302,7 @@ Each saved scan folder has its own complete set in `<results>/<folder>/`:
 | `images/<name>_outlines.png` | green + red with counted particles outlined (white = green channel, magenta = red) |
 | `images/SUM_<stack>_composite.png` | z-stack: all slices added up (Fiji's *Sum Slices*), green + red |
 | `images/SUM_<stack>_composite_brightfield.png` | the same over brightfield |
+| `images/SUM_<stack>_green.png`, `_red.png` | each channel of the sum alone, as for a capture; `_red` only if red was recorded (since 1.6.1; earlier sums get them when adjusted, turned or processed again) |
 | `colonies/SUM_<stack>.csv` | after *Find colonies*: one row per colony with its place, depth, size across, volume, dead share, whether it is complete, and `length_to_width` |
 | `colonies/SUM_<stack>.jpg`, `.json` | every colony from above and from the side (8 per row, in the order of the table), and the outlines the app draws |
 | `raw_oriented/<name>.tif` | oriented raw 16-bit channels, to reopen in Fiji |

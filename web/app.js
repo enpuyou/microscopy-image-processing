@@ -114,7 +114,7 @@ const thumb=(f,file,kind)=>{const r=row(f);return r&&r.status==='done'&&!D[f]?.l
 // Scans without a red channel: stained area and colonies, no live and dead, one brightness range for all images
 const green=()=>S?.red===false,fixedCut=()=>S.settings.threshold==='fixed',   // what counts: from a level the user set, or Fiji's method
   cutAt=([lo,hi],p)=>Math.max(0,Math.round((lo+p/100*(hi-lo))*10)/10);
-const LAYERS={outlines:['Outlines','_outlines'],counted:['Counted',''],comp:['Composite','_composite'],C1:['Green (all stained)','_green'],C2:['Red (dead)','_red'],TD:['Brightfield','_brightfield'],orig:['As scanned','_composite'],zcomp:['Sum + brightfield','_composite_brightfield'],zsum:['Sum','_composite'],slover:['Slices + brightfield',''],slice:['Slices','']};
+const LAYERS={outlines:['Outlines','_outlines'],counted:['Counted',''],comp:['Composite','_composite'],C1:['Green (all stained)','_green'],C2:['Red (dead)','_red'],TD:['Brightfield','_brightfield'],orig:['As scanned','_composite'],zcomp:['Sum + brightfield','_composite_brightfield'],zsum:['Sum','_composite'],zC1:['Green','_green'],zC2:['Red','_red'],slover:['Slices + brightfield',''],slice:['Slices','']};
 const layerSrc=(name,file,f)=>layer==='counted'?`/api/counted?folder=${encodeURIComponent(name)}&file=${encodeURIComponent(file)}&v=${encodeURIComponent(f.version||'')}`:`/rev/${enc(name)}/images/${enc(file+LAYERS[layer][1])}.png?v=${encodeURIComponent(f.version||'')}`;
 // Image viewer. Two-finger scroll (or pinch) over the image zooms at the cursor, drag moves,
 // a click opens a large view. The zoom is kept per page, so the next capture shows the same spot.
@@ -248,7 +248,7 @@ function showLive(views,cv){const r={w:cv.width,h:cv.height};
 // A z-stack sum: channels as recorded, brightfield (in standard greys) added in the composite.
 async function previewStack(){const a=adj,r=await rawData(a.name,a.file).catch(e=>{say(e.message,5000)});if(!r||adj!==a)return;
   const views=[...document.querySelectorAll('#view,#bigview')];if(!views.length)return;
-  const n=r.w*r.h,ch=c=>{const i=a.channels.indexOf(c);return i<0?null:r.d.subarray(i*n,(i+1)*n)},G=ch('FITC'),R=ch('TRITC'),T=layer==='zcomp'?ch('TD'):null;
+  const n=r.w*r.h,ch=c=>{const i=a.channels.indexOf(c);return i<0?null:r.d.subarray(i*n,(i+1)*n)},G=layer==='zC2'?null:ch('FITC'),R=layer==='zC1'?null:ch('TRITC'),T=layer==='zcomp'?ch('TD'):null;
   const v8=(A,c,i)=>A?Math.max(0,Math.min(255,(A[i]-a[c][0])*255/(a[c][1]-a[c][0]))):0;
   const cv=document.createElement('canvas');cv.width=r.w;cv.height=r.h;const ctx=cv.getContext('2d'),im=ctx.createImageData(r.w,r.h),o=im.data;
   for(let i=0,j=0;i<n;i++,j+=4){const t=T?Math.max(0,Math.min(255,Math.round((T[i]-a.TD[0])*255/(a.TD[1]-a.TD[0])))):0;o[j]=v8(R,'TRITC',i)+t;o[j+1]=v8(G,'FITC',i)+t;o[j+2]=t;o[j+3]=255}
@@ -380,14 +380,14 @@ const views={
     <p class="lede">These scans are separate places on the sample, so they aren't turned. <a href="#folders">Not right?</a></p>
     ${calm().length>1&&!RO()?`<div class="pnote"><p><b>${plural(calm().length,'folder')} ${calm().length===F.length?'all ':''}have the usual number of places and nothing odd about them.</b> You can look at each one, or mark them together.</p><button class="btn" data-checkall>Mark these ${calm().length} as right</button></div>`:''}
     ${findingList(name)}
-    <div class="part" style="margin-top:28px">${d.overviews?.length?sampleMap(name,f,d):`<section class="cut"><div><h2>${term('Where they are','Where the stage was for each scan. Drawn as the raw images face: stage x and y are mirrored in them.')}</h2>${stage(d.captures,1)}</div><div class="pairs">${d.captures.map(c=>pair(name,c,1)).join('')}</div></section>`}${leftPairs(name,d,1)}</div>
+    <div class="part" style="margin-top:28px">${d.overviews?.length?sampleMap(name,f,d):`<section class="cut"><div><h2>${term('Where they are','Where the stage was for each scan. Drawn as the raw images face: stage x and y are mirrored in them.')}</h2>${stage(d.captures,1)}</div><div class="pairs">${d.captures.map(c=>pair(name,c,1)).join('')}</div></section>`}${stackPairs(name,f,d,1)}${leftPairs(name,d,1)}</div>
     ${markBar('positions',f,'positions')}${againNote(f)}`;
     const cuts=[...new Set(d.captures.map(c=>c.cut))].sort();
     return `${folderNav('positions',name)}<h1 class="say"><span>Is the tube center on the left of every scan?</span>${esc(name)}: ${cutsText(d)}${f.retakes?`, ${plural(f.retakes,'retake')} not used`:''}.</h1>
     <p class="lede">Look at the brightfield: the center side should be on the left, the outer layer on the right.${canHand()?' If one isn\'t, turn it.':''}</p>
     ${f.layout_warnings.length?`<div class="part" style="margin-top:24px"><h3 class="warn">Layout problems</h3><ul class="warn">${f.layout_warnings.map(w=>`<li>${esc(human(w))}</li>`).join('')}</ul></div>`:''}
     ${findingList(name)}
-    <div class="part" style="margin-top:28px">${cuts.map((k,i)=>{const cs=d.captures.filter(c=>c.cut===k);const own=cs.every(c=>c.alone);return `<section class="cut"><div><h2>${own?'On no cut':i?`Cut ${k+1}`:term(`Cut ${k+1}`,'Where the stage was for each scan. This decides how far each one is turned, in steps of 90°.\nDrawn as the raw images face: stage x and y are mirrored in them.')}</h2>${own?'<p class="small soft">Too far from the other scans to tell which side it shows. Not used unless you say so: turn it so the tube center is on the left, or choose “Use it”.</p>':stage(cs)}</div><div class="pairs">${cs.map(c=>pair(name,c)).join('')}</div></section>`}).join('')}${leftPairs(name,d)}</div>
+    <div class="part" style="margin-top:28px">${cuts.map((k,i)=>{const cs=d.captures.filter(c=>c.cut===k);const own=cs.every(c=>c.alone);return `<section class="cut"><div><h2>${own?'On no cut':i?`Cut ${k+1}`:term(`Cut ${k+1}`,'Where the stage was for each scan. This decides how far each one is turned, in steps of 90°.\nDrawn as the raw images face: stage x and y are mirrored in them.')}</h2>${own?'<p class="small soft">Too far from the other scans to tell which side it shows. Not used unless you say so: turn it so the tube center is on the left, or choose “Use it”.</p>':stage(cs)}</div><div class="pairs">${cs.map(c=>pair(name,c)).join('')}</div></section>`}).join('')}${stackPairs(name,f,d)}${leftPairs(name,d)}</div>
     ${markBar('positions',f,'positions')}${againNote(f)}`;
   },
   images(arg){
@@ -746,14 +746,14 @@ function stackNotes(name,f,d){const bad=(d.zstacks||[]).filter(z=>z.error),miss=
   return `${bad.map(z=>`<p class="small warn">${esc(z.file.slice(4))} ${esc(z.error)}</p>`).join('')}${miss.length&&!RO()?`<p class="small">${busy?'<span class="live">Z-stacks are being added up</span>':`<button class="text" data-stacks="${esc(name)}">Add up ${miss.length>1?miss.length+' z-stacks':esc(miss[0])}</button>`}</p>`:''}`}
 const CHCOLS='<colgroup><col style="width:96px"><col><col></colgroup>';
 function stackView(name,f,d,z){
-  const td=z.channels.includes('TD'),live=!!z.depth_factor&&!RO(),sl=[...(td?['slover']:[]),'slice'],keys=[...(td?['zcomp']:[]),'zsum',...(spots()?[]:['orig']),...(live?sl:[])];
+  const td=z.channels.includes('TD'),live=!!z.depth_factor&&!RO(),sl=[...(td?['slover']:[]),'slice'],keys=[...(td?['zcomp']:[]),'zsum',...(z.channels.includes('FITC')?['zC1']:[]),...(z.channels.includes('TRITC')?['zC2']:[]),...(spots()?[]:['orig']),...(live?sl:[])];
   if(!keys.includes(layer))layer=keys[0];const on=onSlices();
   adj=withHeld(on?{name,file:z.file,slice:true,std:sliceStd(z),channels:z.channels,...sliceRanges(name,z)}:{name,file:z.file,std:withTD(z,z.standard),channels:z.channels,...withTD(z,z.display)});
   const cols=Object.keys(z.standard).map(c=>c==='FITC'?'green':'red').join(' and ');
   const depth=z.step_um?` over ${Math.round((z.slices-1)*z.step_um)} µm`:'';
   V=viewer(name,f,z,keys,'',live?[]:sl,on?depthBar(name,z):'');
   return `    <section class="part look"><div class="viewer">${V.bar}
-      <div class="vhead"><h2>${esc(name)} · ${esc(z.file)}</h2><p class="small soft">${spots()?z.like?`Same spot as ${esc(z.like)}.`:'Not turned.':`${z.like?`Same spot as ${esc(z.like)}, turned`:z.cut!=null?`On cut ${z.cut+1}, turned`:z.note&&!z.by_hand?`<span class="warn">${esc(cap(z.note))}.</span> Turned`:'Turned'} ${z.rotation_ccw_deg}° ${z.by_hand?'by hand':'counterclockwise'}. <span class="hand">${canHand()&&f.status==='done'?`${turnBtn(name,z.file,z.rotation_ccw_deg)}${z.by_hand?undoBtn(name,z.file):''}`:''}</span>`}</p>${strip(name,z.file)}${(watchSeen(name,z.file),'')}${stackNotes(name,f,d)}</div>
+      <div class="vhead"><h2>${esc(name)} · ${esc(z.file)}</h2><p class="small soft">${spots()?z.like?`Same spot as ${esc(z.like)}.`:'Not turned.':`${z.like?`Same spot as ${esc(z.like)}, turned`:z.cut!=null?`On cut ${z.cut+1}, turned`:z.note&&!z.by_hand?`<span class="warn">${esc(cap(z.note))}.</span> Turned`:'Turned'} ${z.rotation_ccw_deg}° ${z.by_hand?'by hand':'counterclockwise'}.`}</p>${strip(name,z.file)}${(watchSeen(name,z.file),'')}${stackNotes(name,f,d)}</div>
       <div class="vimg">${V.img}${V.note}</div>
       <div class="facts side"><div><h3>${on?term('Single slices',`One slice of the z-stack at a time, as recorded, turned like the sum.\nShown with the standard brightness of the single images. Read from the scan when you look at it; nothing is saved.`):term('Z-stack sum',`All slices added up, as Fiji's “Z Project, Sum Slices” does. Cells at different depths overlap, so nothing is counted.\nThe standard brightness is ${green()?'the range chosen on step 1':"the range from the lab's A2_P1 image"}, scaled to the number of slices.`)} <span class="soft" style="font-weight:400;margin-left:6px">not counted</span></h3><dl><dt>Slices</dt><dd>${z.slices}${on&&z.step_um?` over ${depthUm(z,z.slices-1)} µm of gel`:depth}</dd><dt>Channels</dt><dd>${cols}${td?', brightfield':''}</dd><dt>Files</dt><dd><button class="text" data-reveal="${esc(d.rel)}/images/${esc(z.file)}_composite.png">Show images</button></dd></dl></div>${on?colPanel(name,f,z):''}
       <table class="ch">${CHCOLS}${f.status==='done'?adjRows({...z,display:on?sliceRanges(name,z):withTD(z,z.display)}):''}</table></div></div>${V.big}</section>`}
@@ -799,6 +799,14 @@ function pair(name,c,flat){const hand=/turned/.test(c.by_hand)?' by hand':'';
   <figcaption><b>${esc(c.file)}</b><span class="soft">${c.use?flat?'':`turned ${c.rot}°${hand}`:'not used'}</span></figcaption>${!c.use&&c.retake_of?`<p class="small soft" style="margin:2px 0 0">Replaced by ${esc(c.retake_of)}, taken later at the same spot.</p>`:''}${c.flags&&!/^retake of [^;]*$/.test(c.flags)?`<p class="small warn" style="margin:2px 0 0">${esc(cap(human(c.flags)))}</p>`:''}${handRow(name,c,flat)}</figure>`;
 }
 // The scans that were left out, so leaving one out can be seen and taken back
+// Z-stacks on step 2: turned like the capture at their spot, and turned here by hand like a capture.
+function stackPairs(name,f,d,flat){const zs=(d.zstacks||[]).filter(z=>!z.error);if(!zs.length||f.status!=='done')return '';
+  const one=z=>{const td=z.channels.includes('TD'),hand=z.by_hand?' by hand':'',im=e=>`<img src="${thumbUrl(name,z.file+e,f.version)}" alt="${esc(z.file)}${e==='_composite'?'':' over brightfield'}" loading="lazy">`;
+    return `<figure class="pair"><div class="imgs">${td?im('_composite_brightfield'):'<span class="notd small soft">No brightfield</span>'}${im('_composite')}${flat?'':'<div class="side"><span>center</span><span>outer</span></div>'}</div>
+    <figcaption><b>${esc(z.file.slice(4))}</b><span class="soft">${flat?'':`turned ${z.rotation_ccw_deg}°${hand}`}</span></figcaption>
+    <p class="small soft" style="margin:2px 0 0">${z.like?`Same spot as ${esc(z.like)}`:z.cut!=null?`On cut ${z.cut+1}`:esc(cap(z.note||'z-stack'))}</p>
+    ${!flat&&canHand()?`<p class="hand">${turnBtn(name,z.file,z.rotation_ccw_deg)}${z.by_hand?undoBtn(name,z.file):''}</p>`:''}</figure>`};
+  return `<section class="cut"><div><h2>${term('Z-stacks','All slices added up. Turned like the scan taken at the same spot; turn one here if it is wrong.')}</h2></div><div class="pairs">${zs.map(one).join('')}</div></section>`}
 function leftPairs(name,d,flat){return d.left_out?.length?`<section class="cut"><div><h2>Left out</h2><p class="small soft">Not used anywhere, and not counted.</p></div><div class="pairs">${d.left_out.map(n=>`<figure class="pair off">${imgsOf(name,n,1)}
   <figcaption><b>${esc(n)}</b><span class="soft">left out</span></figcaption><p class="hand">${canHand()?`<button class="act" data-ignore="0" data-f="${esc(name)}" data-id="${esc(n)}">Use it again</button>`:''}</p></figure>`).join('')}</div></section>`:''}
 const againNote=f=>f.status!=='outdated'||RO()||job.current===f.name||(job.queue||[]).includes(f.name)?'':`<div class="pnote"><p><b>${esc(f.name)} needs processing again.</b> ${whyOld([f])}</p>${againBtn([f])}</div>`;

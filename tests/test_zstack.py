@@ -72,6 +72,17 @@ def test_green_only_stack_has_no_red():
     assert plain[0, 0].tolist() == [0, 255, 0] and over is None
 
 
+def test_sum_saves_green_and_red_alone_like_a_capture(tmp_path):
+    os.makedirs(tmp_path / "images")
+    both = {"FITC": np.full((4, 4), 200000.0), "TRITC": np.full((4, 4), 200000.0)}
+    assert zstack._images(str(tmp_path), "SUM_x", both, zstack.standard(60, ["FITC", "TRITC"]))
+    pix = lambda end: np.asarray(Image.open(tmp_path / "images" / f"SUM_x{end}.png").convert("RGB"))[0, 0].tolist()
+    assert (pix("_green"), pix("_red"), pix("_composite")) == ([0, 255, 0], [255, 0, 0], [255, 255, 0])
+    os.remove(tmp_path / "images" / "SUM_x_red.png")
+    zstack._images(str(tmp_path), "SUM_x", {"FITC": both["FITC"]}, zstack.standard(60, ["FITC"]))
+    assert pix("_green") == [0, 255, 0] and not os.path.exists(tmp_path / "images" / "SUM_x_red.png")   # green only: no red
+
+
 def test_capture_without_signal_is_flagged_and_counts_nothing(tmp_path):
     """Dimmer than the display range starts: black on screen, so 0 particles, not 1 of the whole image."""
     for d in ("images/thumbs", "particles"):
@@ -95,10 +106,11 @@ def entry(d):
 
 def test_processing_makes_the_stack_images(app):
     d = os.path.join(app.out, "A3_P1")
-    for f in (f"images/{STACK}_composite.png", f"images/{STACK}_composite_brightfield.png", f"raw_oriented/{STACK}.tif"):
+    for f in (f"images/{STACK}_composite.png", f"images/{STACK}_composite_brightfield.png", f"images/{STACK}_green.png",
+              f"images/{STACK}_red.png", f"raw_oriented/{STACK}.tif"):
         assert os.path.exists(os.path.join(d, f)), f
     e = entry(d)
-    assert (e["slices"], e["rotation_ccw_deg"], e["like"], e["adjusted"]) == (60, 270, "Captured", False)
+    assert (e["slices"], e["rotation_ccw_deg"], e["like"], e["adjusted"], e["split"]) == (60, 270, "Captured", False, True)
     assert len(pd.read_csv(os.path.join(d, "summary.csv"))) == 8      # never counted as a capture
     sums, _ = zstack.add_slices(os.path.join(app.scans, "A3_P1", "ND Acquisition.nd2"))
     assert (tifffile.imread(os.path.join(d, "raw_oriented", STACK + ".tif"))[0] == core.rotate(sums["FITC"], 270)).all()
@@ -136,6 +148,8 @@ def test_stack_brightness_is_adjusted_kept_and_reset(app):
     assert open(path, "rb").read() == saved                           # only the working copy changed
     work = os.path.join(app.out, ".cellpipe_work", "A3_P1")
     assert open(os.path.join(work, "images", STACK + "_composite.png"), "rb").read() != saved
+    green = os.path.join(work, "images", STACK + "_green.png")
+    assert open(green, "rb").read() != open(os.path.join(d, "images", STACK + "_green.png"), "rb").read()   # alone, adjusted too
     app.post("/api/process", folders=["A3_P1"])                       # processing again keeps the adjustment
     app.wait()
     assert entry(work)["display"] == new
@@ -220,3 +234,17 @@ def test_brightfield_of_a_slice(app):
     q = dict(folder="A3_P1", file=STACK, z=30, over=1, FITC="500,3600", TRITC="1000,3100")
     get = lambda **kw: np.asarray(Image.open(io.BytesIO(urllib.request.urlopen(f"http://127.0.0.1:{app.port}/api/slice?" + urllib.parse.urlencode({**q, **kw})).read()))).astype(int)
     assert (get() == get(TD="0,255")).all() and get(TD="0,100").mean() > get().mean() + 20 and get(over=0, TD="0,100").mean() < get().mean()
+
+
+def test_a_sum_from_before_1_6_1_shows_green_and_red_without_writing_them(app):
+    d = os.path.join(app.out, "A3_P1")
+    green = os.path.join(d, "images", STACK + "_green.png")
+    made = open(green, "rb").read()
+    os.remove(green)
+    os.remove(os.path.join(d, "images", STACK + "_red.png"))
+    get = lambda end: urllib.request.urlopen(f"http://127.0.0.1:{app.port}/rev/A3_P1/images/{urllib.parse.quote(STACK)}{end}.png").read()
+    assert np.array_equal(np.asarray(Image.open(io.BytesIO(get("_green")))), np.asarray(Image.open(io.BytesIO(made))))
+    assert np.asarray(Image.open(io.BytesIO(get("_red"))))[..., 1:].max() == 0      # red only
+    assert not os.path.exists(green)                                                  # drawn, not written
+    with pytest.raises(urllib.error.HTTPError):
+        get("_blue")
