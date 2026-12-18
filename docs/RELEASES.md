@@ -14,31 +14,49 @@ ln -s /path/to/your/sample_image sample_image     # the private scans: the relea
 gh auth login
 ```
 
+## Three kinds of release
+
+The version says the kind, compared with the last tag (`git describe --tags --abbrev=0`): after 1.6.0 come 1.6.1
+(patch), 1.7.0 (minor) or 2.0.0 (major); any other number is refused. `release.py --kind X.Y.Z` says which kind a version
+is, and when building a patch `release.py` says if the change looks bigger than one (new files in `cellpipe/`, new
+endpoints, other result file names or `run_info.json`, or more than 400 changed lines of the app's code). You decide.
+
+| Kind | When | Tests (`tests/run.py release`) | Review | About (measured) |
+|---|---|---|---|---|
+| patch X.Y.Z+1 | fixes, wording, small changes; nothing new to learn, results saved as before | those of the files changed since the last tag (the table in `tests/run.py`), Safari only if `web/` changed, then `--check` | none needed (the tests carry it) | 10 min: tests 1–2, GitHub 5 |
+| minor X.Y+1.0 | new features, steps, endpoints or result files | every test, the end-to-end ones, Chrome and Safari, then `--check` | `TEMPLATE.md` without its Major section | 10–20 min: tests 2, review 3–15, GitHub 5 |
+| major X+1.0.0 | the workflow or saved results change in a way people must relearn or migrate | as minor | `TEMPLATE.md` with its **Major** section: every step walked through in a real browser by someone else, every changed page read as a whole, results of the last major opened, README rewritten | 30–45 min: as minor, plus the walk-through |
+
+`--check` (a new install and an update from the version that is out now) runs for every kind. `tests/run.py release --full`
+runs every test for a patch too. `release.py --publish` refuses if the level that ran is weaker than the kind needs, a
+minor or major without its review, or a major without the Major section ticked. GitHub's CI and publishing are the same
+for every kind.
+
 ## Each release, in this order
 
-1. **Review.** Someone who didn't make the changes (with Claude: a fresh agent with no context from the work) reviews
+1. **Review** (minor and major; a patch skips this step). Someone who didn't make the changes (with Claude: a fresh agent with no context from the work) reviews
    the commit on main. The tests check the workflow (step 3 runs them all); the reviewer reads only what tests can't
    judge: code that deletes or replaces results, new endpoints, the release scripts, wording, and whether each change
    has a test. Anything it would check by hand becomes a test (the long ones go in `tests/test_workflow.py`). It writes
-   `docs/reviews/<version>.md` from `docs/reviews/TEMPLATE.md`, as short as the change allows. Its first line
-   is `Reviewed commit <hash>: passed`. Commit it.
+   `docs/reviews/<version>.md` from `docs/reviews/TEMPLATE.md`, as short as the change allows, with the Major section
+   only for a major. Its first line is `Reviewed commit <hash>: passed`. Commit it.
 2. **Docs.** README and these notes updated where the release changes what they say. Notes may change after the review.
-3. **Build and release tests, on the Mac** (the full set, with the private scans):
+3. **Build and release tests, on the Mac** (as many as the kind needs, with the private scans):
    ```
    uv run --no-project python release.py 1.6.0 "What's new, in a short line" "Another line"
    .venv/bin/python tests/run.py release
    ```
-   The first sets the version, runs the tests and builds `dist/`. The second runs every test, the end-to-end ones too,
-   the pages in Chrome and Safari's engine, then `release.py --check`: a new install and an update from the version
-   that is out now. If all pass, it records the commit and the ZIP in `dist/release-tests.json`.
+   The first sets the version, runs the quick tests and builds `dist/`. The second runs the
+   tests of the kind (see the table above), then `release.py --check`: a new install and an update from the version
+   that is out now. If all pass, it records the commit, the ZIP, the kind and the level in `dist/release-tests.json`.
 4. **Overview.** A short summary of what the release contains, for whoever publishes it.
 5. **Publish:**
    ```
    uv run --no-project python release.py --publish
    ```
    It refuses, with the reason and the command that fixes it, unless: the ZIP is exactly what's committed; the release
-   tests and `--check` passed for this commit and ZIP; the review is committed, passed, and nothing but notes and the
-   version number changed since the commit it reviewed; gh is logged in. Then it pushes main, makes a **draft** release
+   tests the kind needs and `--check` passed for this commit and ZIP; the review (minor and major) is committed, passed,
+   and nothing but notes and the version number changed since the commit it reviewed; gh is logged in. Then it pushes main, makes a **draft** release
    with the ZIP (the app's Update button doesn't see drafts), and pushes the tag.
 6. **GitHub runs its tests on a clean Mac** (`.github/workflows/release.yml` on the tag: the tests in `ci.yml`, on Apple
    Silicon and Intel). If they pass and the draft's files are exactly the tagged commit (`.github/release_check.py`),
@@ -52,7 +70,7 @@ gh auth login
 | each commit | your Mac (`.githooks/pre-commit`) | `tests/run.py quick`, none if only notes are staged |
 | each push | your Mac (`.githooks/pre-push`) | `tests/run.py change` for what is pushed |
 | push to main, pull request | GitHub (`ci.yml`) | `tests/run.py ci`: every test that needs no scans |
-| a release | your Mac | `tests/run.py release`: everything, with the scans, install and update |
+| a release | your Mac | `tests/run.py release`: by kind (above), with the scans, install and update |
 | a version tag | GitHub (`release.yml`) | `ci.yml` again, then publishes the draft |
 
 GitHub can't run the tests that need `sample_image/` (it's private): those run only on the Mac, in step 3.

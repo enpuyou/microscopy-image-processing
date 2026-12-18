@@ -26,17 +26,27 @@ _HASH = re.compile(r"^[0-9a-f]{16}$")
 _touched = {}
 
 
+def _base(name, short):
+    if sys.platform == "darwin":
+        return os.path.expanduser(f"~/Library/Caches/{name}")
+    if os.name == "nt":
+        return os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~\\AppData\\Local"), name, "Cache")
+    return os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), short)
+
+
 def root():
-    """The cache folder of thumbs on this computer."""
+    """The cache folder of thumbs on this computer. The cache of the app's name before 1.6.2 is moved here once."""
     own = os.environ.get("CELLPIPE_CACHE")
     if own:
-        base = own
-    elif sys.platform == "darwin":
-        base = os.path.expanduser("~/Library/Caches/THB Confocal Process")
-    elif os.name == "nt":
-        base = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~\\AppData\\Local"), "THB Confocal Process", "Cache")
-    else:
-        base = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "thb-confocal-process")
+        return os.path.join(os.path.abspath(own), "thumbs")
+    base = _base("Microscopy Image Processing", "microscopy-image-processing")
+    old = _base("THB Confocal Process", "thb-confocal-process")
+    if os.path.isdir(old) and not os.path.exists(base):
+        try:
+            os.makedirs(os.path.dirname(base), exist_ok=True)
+            os.rename(old, base)        # only small copies, made again when missing: nothing to lose if this fails
+        except OSError:
+            pass
     return os.path.join(os.path.abspath(base), "thumbs")
 
 

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Double-click to start THB Confocal Process. Keep this window open while you use the page.
+# Double-click to start Microscopy Image Processing. Keep this window open while you use the page.
 cd "$(dirname "$0")"
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
 finish() { echo; echo "$1"; read -r -p "Press Enter to close."; exit "${2:-1}"; }

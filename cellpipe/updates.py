@@ -18,8 +18,10 @@ import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 URL = os.environ.get("CELLPIPE_UPDATE_URL") or \
-    "https://github.com/enpuyou/thb-confocal-process/releases/latest/download"
-ZIP, INFO, MANIFEST, STAGE = "thb-confocal-process.zip", "version.json", "files.json", ".update"
+    "https://github.com/enpuyou/microscopy-image-processing/releases/latest/download"
+# Before 1.6.2 the app was "THB Confocal Process": copies from then ask the old address (GitHub forwards it) for
+# thb-confocal-process.zip, so every release has that file too (release.py OLD_NAME).
+ZIP, INFO, MANIFEST, STAGE = "microscopy-image-processing.zip", "version.json", "files.json", ".update"
 RESTART = 75          # exit code that asks start.py to install the downloaded update
 KEEP = (".venv", STAGE, ".git", "app_config.json", "scan_facts.json")   # never part of an update
 _seen = {"at": 0.0, "info": None, "error": None}
@@ -47,7 +49,7 @@ def can_update():
 
 
 def _get(name, timeout):
-    req = urllib.request.Request(f"{URL}/{name}", headers={"User-Agent": "thb-confocal-process"})
+    req = urllib.request.Request(f"{URL}/{name}", headers={"User-Agent": "microscopy-image-processing"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.read()
 

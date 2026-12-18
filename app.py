@@ -1,4 +1,4 @@
-"""THB Confocal Process web app: a local page to choose, check and process scan folders.
+"""Microscopy Image Processing web app: a local page to choose, check and process scan folders.
 
 Start:   uv run app.py            (or double-click Start.command on a Mac)
 Then open http://127.0.0.1:8765 (it opens by itself).
@@ -61,7 +61,15 @@ FIGURE = "cellpipe_figure.json"                    # plot names, order, left-out
 FACTS = "scan_facts.json"                         # what was read from the scans before, next to the settings of this computer
 ADJUST = "cellpipe_adjustments.json"               # per-capture display ranges, per folder
 WORK = ".cellpipe_work"                            # working copies, inside the output folder
-RESULTS_HOME = os.environ.get("CELLPIPE_RESULTS_HOME") or os.path.join(os.path.expanduser("~"), "Documents", "THB Confocal Process results")
+def _results_home():
+    """Where results go when none was chosen. Before 1.6.2 the app was "THB Confocal Process": a folder of that name
+    stays in use, so results are never split over two folders or moved."""
+    docs = os.path.join(os.path.expanduser("~"), "Documents")
+    old = os.path.join(docs, "THB Confocal Process results")
+    return old if os.path.isdir(old) else os.path.join(docs, "Microscopy Image Processing results")
+
+
+RESULTS_HOME = os.environ.get("CELLPIPE_RESULTS_HOME") or _results_home()
 PORT = int(os.environ.get("CELLPIPE_PORT", 8765))
 
 lock = threading.Lock()
@@ -2440,7 +2448,7 @@ def main():
         if "--no-browser" not in sys.argv:
             webbrowser.open(url)
         return
-    print(f"THB Confocal Process is running at {url}\nKeep this window open while you use it. Press Ctrl+C to stop.", flush=True)
+    print(f"Microscopy Image Processing is running at {url}\nKeep this window open while you use it. Press Ctrl+C to stop.", flush=True)
     srv.code = 0
 
     def warm():   # load matplotlib early; a new version counts as working once this and the page are up

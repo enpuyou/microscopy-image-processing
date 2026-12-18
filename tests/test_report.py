@@ -21,7 +21,7 @@ def test_errors_say_where_they_happened():
 
 def test_in_the_app(app):
     r = app.post("/api/report", page={"step": "Step 3", "layer": "Outlines"}, problems=["/api/adjust: A3_P1 is gone"])
-    assert r["url"].endswith("/thb-confocal-process/issues/new")
+    assert r["url"].endswith("/microscopy-image-processing/issues/new")
     assert "Step 3" in r["text"] and "1 scan folder, tube cuts, green and red" in r["text"] and "(folder) is gone" in r["text"]
     assert "A3_P1" not in r["text"] and str(app.out) not in r["text"] and "scans" not in r["text"].replace("scan folder", "")
 

@@ -110,8 +110,8 @@ def write(out_root, folders):
          + (f" {_n(sideless, 'image')} that belonged to no cross-section {'was' if sideless == 1 else 'were'} not used." if sideless else "")
          + (f" By hand, {_join(hands)}." if (hands := [f"{_n(k, 'image')} {'was' if k == 1 else 'were'} {what}" for k, what in (
              (turned, "turned"), (kept, "kept that the rules would have left out"), (dropped, "left out")) if k]) else "")]
-    s.append("Images were processed with a custom Python pipeline (THB Confocal Process, "
-             f"{'versions' if len(apps) > 1 else 'version'} {_join(a or '[version]' for a in apps)}; https://github.com/enpuyou/thb-confocal-process)."
+    s.append("Images were processed with a custom Python pipeline (Microscopy Image Processing, "
+             f"{'versions' if len(apps) > 1 else 'version'} {_join(a or '[version]' for a in apps)}; https://github.com/enpuyou/microscopy-image-processing)."
              + (" Scans were grouped into tube cross-sections by stage position and rotated in steps of 90° so that the "
                 "tube center was on the left of every image." if layouts == {"tube"} else ""))
     ranges = ((f"Fixed display ranges were applied to all images (green {g[0]}–{g[1]}, red {r[0]}–{r[1]})" if red

@@ -1,6 +1,10 @@
 Reviewed commit <hash>: passed
 
-<!-- Copy this file to docs/reviews/<version>.md (e.g. 1.6.0.md) and commit it. release.py --publish reads the first line:
+<!-- Which kind of release this is: uv run --no-project python release.py --kind <version>
+       patch (X.Y.Z+1): no review needed; the tests of what changed carry it. If you write one, it is checked like a minor's.
+       minor (X.Y+1.0): this file without the section "Major" (it is left out of the check; delete it or leave it).
+       major (X+1.0.0): this file with the section "Major" done and ticked.
+     Copy this file to docs/reviews/<version>.md (e.g. 1.6.0.md) and commit it. release.py --publish reads the first line:
      the full or short hash of the commit on main that was reviewed, and "passed" or "failed". After that commit only notes
      (README.md, docs/RELEASES.md, docs/reviews/) and the version lines of pyproject.toml and uv.lock may change, else
      --publish asks for a new review. --publish also refuses while a box below is unticked ("- [ ]"; tick with "- [x]",
@@ -23,6 +27,15 @@ Since the last release: `git log --oneline v<last>..<hash>`
 - [ ] Every change since the last release has a test; missing ones were added (list them)
 - [ ] Wording and look of what changed: plain, consistent with the rest of the app
 - [ ] README and docs/RELEASES.md say what the release changes
+
+## Major (major only)
+
+<!-- Only for a major release (X+1.0.0); release.py --publish ignores this section for the others. -->
+
+- [ ] Every step walked through in a real browser by someone who didn't make the change, on real scans
+- [ ] Design and wording of every page that changed, read as a whole and not only the changed lines
+- [ ] Results saved by the last major version (vX.0.0 or later) open, show and process again as before (name the folder tried)
+- [ ] README rewritten where it changed, not only patched
 
 ## What this release contains
 

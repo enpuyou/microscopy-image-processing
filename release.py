@@ -1,16 +1,22 @@
 """Make a release that the app's Update button offers to everyone.
 
+    uv run --no-project python release.py --kind 1.1.0
+        says what kind of release 1.1.0 is (patch, minor or major, from the last tag vX.Y.Z) and whether the changes
+        since that tag look bigger than a patch. Changes nothing.
     uv run --no-project python release.py 1.1.0 "Legend can go on the side" "Plot titles are centered"
         sets the version, runs the tests, commits, and builds the two files in dist/. Nothing leaves
-        this computer.
+        this computer. The version must be the next patch (X.Y.Z+1), minor (X.Y+1.0) or major (X+1.0.0) of the last tag.
     uv run --no-project python release.py --check
         installs the built ZIP as a new user would (Start.command, nothing downloaded before), and updates
         the version that is out now to it with the Update button's way. Says how long each took.
     .venv/bin/python tests/run.py release
-        every test, the end-to-end ones too, and --check; records in dist/release-tests.json that they passed for this commit and ZIP.
+        the tests the kind of release needs (a patch: those of the files changed since the last tag; a minor or major:
+        every test, the end-to-end ones too, Safari), then --check; records in dist/release-tests.json that they passed
+        for this commit and ZIP, and which level ran.
     uv run --no-project python release.py --publish
-        refuses unless: the ZIP is exactly what's committed, tests/run.py release and --check passed for it, docs/reviews/<version>.md
-        is committed and nothing but notes changed since the commit it reviewed, and gh is logged in. Then pushes main, makes a
+        refuses unless: the ZIP is exactly what's committed, tests/run.py release (at the level the kind needs) and --check
+        passed for it, docs/reviews/<version>.md (optional for a patch; with a "## Major" section for a major) is committed
+        and nothing but notes changed since the commit it reviewed, and gh is logged in. Then pushes main, makes a
         DRAFT release with dist/ (the app's Update button doesn't see drafts), and pushes the tag. GitHub then runs its tests on the
         tag (.github/workflows/release.yml) and publishes the draft only if they pass and the draft is exactly that commit.
 
@@ -36,7 +42,8 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 DIST = os.path.join(ROOT, "dist")
-NAME = "thb-confocal-process"
+NAME = "microscopy-image-processing"
+OLD_NAME = "thb-confocal-process"      # the ZIP copies from before 1.6.2 ask for: every release has it too
 
 
 def sh(*cmd, out=False):
@@ -45,7 +52,8 @@ def sh(*cmd, out=False):
 
 
 def build(version, notes, dist=DIST, ref="HEAD"):
-    """dist/thb-confocal-process.zip (the app plus files.json) and dist/version.json."""
+    """dist/microscopy-image-processing.zip (the app plus files.json), the same as thb-confocal-process.zip for copies
+    from before 1.6.2, and dist/version.json."""
     raw = subprocess.run(["git", "archive", "--format=zip", f"--prefix={NAME}/", ref], cwd=ROOT, check=True,
                          stdout=subprocess.PIPE).stdout
     shutil.rmtree(dist, ignore_errors=True)
@@ -59,11 +67,92 @@ def build(version, notes, dist=DIST, ref="HEAD"):
             files[i.filename[len(NAME) + 1:]] = hashlib.sha256(body).hexdigest()
             z.writestr(i, body, zipfile.ZIP_DEFLATED)      # i keeps Start.command runnable
         z.writestr(f"{NAME}/files.json", json.dumps({"version": version, "files": files}, indent=1))
+    shutil.copyfile(path, os.path.join(dist, OLD_NAME + ".zip"))
     with open(path, "rb") as fh:
         sha = hashlib.sha256(fh.read()).hexdigest()
     with open(os.path.join(dist, "version.json"), "w") as fh:
         json.dump({"version": version, "notes": list(notes), "sha256": sha}, fh, indent=1)
     return files
+
+
+def numbers(version):
+    return tuple(map(int, version.split(".")))
+
+
+def last_release(version):
+    """The version of the last tag vX.Y.Z before this one in HEAD's history, or None if there is none."""
+    r = subprocess.run(["git", "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", "--exclude", f"v{version}", "HEAD"],
+                       cwd=ROOT, capture_output=True, text=True)
+    last = r.stdout.strip()[1:]
+    return last if r.returncode == 0 and re.fullmatch(r"\d+\.\d+\.\d+", last) else None
+
+
+def kind(version, last):
+    """('patch', 'minor' or 'major', '') for a version that follows the last release, else (None, why not).
+    With no release before it, a version counts as a minor: everything is tested, and there is nothing to migrate from."""
+    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        return None, f"{version!r} isn't a version like 1.6.1."
+    if last is None:
+        return "minor", ""
+    x, y, z = numbers(last)
+    nxt = {"patch": f"{x}.{y}.{z + 1}", "minor": f"{x}.{y + 1}.0", "major": f"{x + 1}.0.0"}
+    for k, v in nxt.items():
+        if version == v:
+            return k, ""
+    return None, (f"{version} doesn't follow the last release {last}: choose {nxt['patch']} (patch), {nxt['minor']} (minor) "
+                  f"or {nxt['major']} (major).")
+
+
+def kind_of(version):
+    """(kind, last release, why not) for this version, from the last tag."""
+    last = last_release(version)
+    k, why = kind(version, last)
+    return k, last, why
+
+
+SHIPPED_CODE = ("app.py", "start.py", "process.py", "cellpipe/", "web/", "Start.")
+BIG = 400          # changed lines of the app's code above which a release isn't a patch any more
+RESULT_NAMES = re.compile(r"""run_info|["'][\w.-]*\.(?:csv|json|tif|xlsx)["']""")
+
+
+def bigger_than_patch(last):
+    """Why the changes since the tag v<last> look bigger than a patch ([] if they don't). A patch fixes things; new files in
+    cellpipe/, new endpoints, other result file names or run_info.json, or a large change are a minor."""
+    tag, why = f"v{last}", []
+    new = sh("git", "diff", "--name-only", "--diff-filter=A", tag, "HEAD", "--", "cellpipe/", out=True).split()
+    if new:
+        why.append("new files in cellpipe/ (" + ", ".join(new) + ")")
+    api = re.compile(r'"(/api/[\w/.-]*)"')
+    was = subprocess.run(["git", "show", f"{tag}:app.py"], cwd=ROOT, capture_output=True, text=True).stdout
+    added = sorted(set(api.findall(sh("git", "show", "HEAD:app.py", out=True))) - set(api.findall(was)))
+    if added:
+        why.append("new endpoints (" + ", ".join(added) + ")")
+    lines = [ln[1:].strip() for ln in sh("git", "diff", "-U0", tag, "HEAD", "--", "cellpipe/", "app.py", out=True).splitlines()
+             if ln[:1] in "+-" and not ln.startswith(("+++", "---"))]
+    if any(RESULT_NAMES.search(ln) for ln in lines if not ln.startswith("#")):
+        why.append("lines naming result files or run_info.json changed")
+    n = 0
+    for row in sh("git", "diff", "--numstat", tag, "HEAD", out=True).splitlines():
+        plus, minus, f = row.split("\t", 2)
+        if f.startswith(SHIPPED_CODE) and not f.startswith("web/fonts/") and plus != "-":
+            n += int(plus) + int(minus)
+    if n > BIG:
+        why.append(f"{n} lines of the app's code changed")
+    return why
+
+
+def advice(version):
+    """What kind this version is, in a line, and a warning if a patch looks bigger than one. Exits if it doesn't follow."""
+    k, last, why = kind_of(version)
+    if not k:
+        sys.exit(why)
+    says = f"Version {version} is a {k} release" + (f" after {last}." if last else " (the first).")
+    big = bigger_than_patch(last) if k == "patch" else []
+    if big:
+        x, y, _ = numbers(last)
+        says += (f"\nBut since v{last}: {'; '.join(big)}. A patch is for fixes; this looks like a minor ({x}.{y + 1}.0), "
+                 "which gets every test and a review. You decide.")
+    return k, says
 
 
 def prepare(version, notes):
@@ -76,27 +165,31 @@ def prepare(version, notes):
     tags = [t[1:] for t in sh("git", "tag", "--list", "v*", out=True).split()]
     if any(tuple(map(int, t.split("."))) >= tuple(map(int, version.split("."))) for t in tags):
         sys.exit(f"Choose a version above {max(tags, key=lambda t: tuple(map(int, t.split('.'))))}.")
+    k, says = advice(version)
+    print(says, flush=True)
     p = os.path.join(ROOT, "pyproject.toml")
     with open(p) as fh:
         s = fh.read()
     with open(p, "w") as fh:
         fh.write(re.sub(r'(?m)^version = ".*"', f'version = "{version}"', s, count=1))
     sh("uv", "lock", "--quiet")
-    sh("uv", "run", "--group", "dev", "pytest", "-q")
+    # only the quick tests here: tests/run.py release runs those the kind needs right after, in parallel
+    sh("uv", "run", "--group", "dev", "python", "tests/run.py", "quick")
     if sh("git", "status", "--porcelain", out=True):
         sh("git", "commit", "-qam", f"Version {version}")
     files = build(version, notes)
-    print(f"Built version {version}: {len(files)} files in dist/. Now run every test, a new install and the update with:  "
-          ".venv/bin/python tests/run.py release")
+    print(f"Built version {version}: {len(files)} files in dist/.\n{says}\nNow run the tests a {k} release needs, a new install "
+          "and the update with:  .venv/bin/python tests/run.py release")
 
 
 class Copy:
     """One unpacked copy of the app, started with Start.command. No page is opened: what the app would open is noted."""
 
     def __init__(self, home, zipped, port, **env):
-        self.port, self.app, self.log = port, os.path.join(home, NAME), os.path.join(home, "log.txt")
+        self.port, self.log = port, os.path.join(home, "log.txt")
         with zipfile.ZipFile(zipped) as z:
             z.extractall(home)
+            self.app = os.path.join(home, z.namelist()[0].split("/")[0])        # the folder it unpacks to, of either name
             for i in z.infolist():
                 os.chmod(os.path.join(home, i.filename), (i.external_attr >> 16) & 0o777 or 0o644)
         shown = os.path.join(home, "browser.sh")
@@ -176,10 +269,11 @@ def check():
 
         old = os.path.join(top, "old")
         os.makedirs(old)
-        sh("gh", "release", "download", "--pattern", NAME + ".zip", "--dir", old)
-        with zipfile.ZipFile(os.path.join(old, NAME + ".zip")) as was:
-            before = json.loads(was.read(f"{NAME}/files.json"))["version"]
-        c = Copy(old, os.path.join(old, NAME + ".zip"), 8952, CELLPIPE_UPDATE_URL=f"http://127.0.0.1:{srv.server_port}")
+        sh("gh", "release", "download", "--pattern", OLD_NAME + ".zip", "--dir", old)    # every release has it
+        with zipfile.ZipFile(os.path.join(old, OLD_NAME + ".zip")) as was:
+            top = next(n for n in was.namelist() if n.endswith("/files.json") and n.count("/") == 1)
+            before = json.loads(was.read(top))["version"]
+        c = Copy(old, os.path.join(old, OLD_NAME + ".zip"), 8952, CELLPIPE_UPDATE_URL=f"http://127.0.0.1:{srv.server_port}")
         copies.append(c)
         c.wait(before)
         c.ask("/api/config", {"output": os.path.join(old, "mine")})
@@ -209,6 +303,9 @@ NOTES = ("docs/reviews/", "docs/RELEASES.md", "README.md")
 VERSION_ONLY = ("pyproject.toml", "uv.lock")
 REVIEWED = re.compile(r"Reviewed commit ([0-9a-f]{7,40}): (passed|failed)\b")
 RUN_TESTS = "Run:  .venv/bin/python tests/run.py release"
+# the levels of tests/run.py release each kind accepts: "patch" (the tests of what changed since the last tag) or "full"
+LEVELS = {"patch": ("patch", "full"), "minor": ("full",), "major": ("full",)}
+MAJOR = re.compile(r"(?ms)^## Major\b[^\n]*$(.*?)(?=^## |\Z)")
 
 
 def git_ok(*cmd):
@@ -246,11 +343,15 @@ def read(path):
         return {}
 
 
-def review(version):
-    """'' if docs/reviews/<version>.md is committed, says passed, and the code is still what was reviewed; else why not."""
+def review(version, k="minor"):
+    """'' if docs/reviews/<version>.md is committed, says passed, and the code is still what was reviewed; else why not.
+    A patch needs none (its tests suffice), but one that is there must be right. A major needs the "## Major" section too;
+    for the others that section is left out of the check."""
     path = f"docs/reviews/{version}.md"
     r = subprocess.run(["git", "show", f"HEAD:{path}"], cwd=ROOT, capture_output=True, text=True)
     if r.returncode:
+        if k == "patch":
+            return ""
         return f"{path} isn't committed. A fresh review writes it from docs/reviews/TEMPLATE.md; commit it, then run this again."
     m = REVIEWED.match(r.stdout)
     if not m:
@@ -261,6 +362,12 @@ def review(version):
     if why:
         return f"The review isn't for this code: {why}. Review again and update {path}."
     text = re.sub(r"<!--.*?-->", "", r.stdout, flags=re.S)
+    major = MAJOR.search(text)
+    if k == "major" and (not major or not re.search(r"(?m)^\s*- \[[ x]\]", major[1])):
+        return (f"Version {version} is a major release: {path} needs the section  ## Major  of docs/reviews/TEMPLATE.md, "
+                "with its steps done and ticked. Add it, commit, then run this again.")
+    if k != "major" and major:
+        text = text.replace(major[0], "")
     if re.search(r"(?m)^\s*- \[ \]", text):
         return f"{path} has steps that aren't ticked. Do them, tick them (- [x]), commit, then run this again."
     overview = re.search(r"(?ms)^## What this release contains\s*$(.*?)(?=^## |\Z)", text)
@@ -286,15 +393,21 @@ def publish():
         body = subprocess.run(["git", "show", f"HEAD:{f}"], cwd=ROOT, check=True, stdout=subprocess.PIPE).stdout
         if hashlib.sha256(body).hexdigest() != sha:
             sys.exit(f"{f} changed since the release was built. Build it again.")
+    k, last, why = kind_of(info["version"])
+    if not k:
+        sys.exit(why)
     tested = read(os.path.join(DIST, "release-tests.json"))
     if tested.get("sha256") != info["sha256"] or not tested.get("commit"):
         sys.exit(f"The release tests haven't passed for this build. {RUN_TESTS}")
     why = covers(tested["commit"])
     if why:
         sys.exit(f"The release tests passed for another commit ({why}). {RUN_TESTS}")
+    if tested.get("level") not in LEVELS[k]:
+        sys.exit(f"Version {info['version']} is a {k} release and needs the full release tests, but the {tested.get('level') or 'unknown'} "
+                 f"level ran. {RUN_TESTS} --full")
     if read(os.path.join(DIST, "checked.json")).get("sha256") != info["sha256"]:
         sys.exit("This build hasn't been installed yet. Run:  uv run --no-project python release.py --check")
-    why = review(info["version"])
+    why = review(info["version"], k)
     if why:
         sys.exit(why)
     if sh("git", "branch", "--show-current", out=True) != "main":
@@ -308,7 +421,7 @@ def publish():
     # --no-verify: the pre-push hook's tests are a part of what passed above
     sh("git", "push", "--no-verify", "origin", "main")
     # a draft first, then the tag: the tag starts GitHub's tests, and their last step publishes this draft
-    sh("gh", "release", "create", tag, os.path.join(DIST, NAME + ".zip"), os.path.join(DIST, "version.json"), "--draft",
+    sh("gh", "release", "create", tag, os.path.join(DIST, NAME + ".zip"), os.path.join(DIST, OLD_NAME + ".zip"), os.path.join(DIST, "version.json"), "--draft",
        "--target", head, "--title", f"Version {info['version']}", "--notes", "\n".join(f"- {n}" for n in info["notes"]))
     if not tagged:
         sh("git", "tag", tag)
@@ -318,4 +431,7 @@ def publish():
 
 
 if __name__ == "__main__":
-    check() if sys.argv[1:] == ["--check"] else publish() if sys.argv[1:] == ["--publish"] else prepare((sys.argv[1:] or [""])[0], sys.argv[2:])
+    if sys.argv[1:2] == ["--kind"] and len(sys.argv) == 3:
+        print(advice(sys.argv[2])[1])
+    else:
+        check() if sys.argv[1:] == ["--check"] else publish() if sys.argv[1:] == ["--publish"] else prepare((sys.argv[1:] or [""])[0], sys.argv[2:])

@@ -1,4 +1,6 @@
-# THB Confocal Process
+# Microscopy Image Processing
+
+*Called THB Confocal Process before version 1.6.2. Copies installed under that name keep updating as before.*
 
 An app for people who image stained bacterial colonies on a Nikon confocal. It opens the `.nd2` scans of an
 experiment, finds the colonies, counts them, measures the stained area, and compares your conditions in plots. With a
@@ -27,7 +29,7 @@ You need a Mac (macOS 13 or newer with an Apple chip, macOS 14 or newer with Int
 connection the first time. Nothing else: the app uses
 [uv](https://docs.astral.sh/uv/), which installs the right Python and libraries inside this folder only.
 
-1. **[Download the app](https://github.com/enpuyou/thb-confocal-process/releases/latest/download/thb-confocal-process.zip)**
+1. **[Download the app](https://github.com/enpuyou/microscopy-image-processing/releases/latest/download/microscopy-image-processing.zip)**
    and unzip it somewhere you'll find it again (for example `Documents`).
 2. **Mac:** double-click **`Start.command`**. The first time, macOS blocks it because it doesn't come from the App Store:
    close that message, open **System Settings > Privacy & Security**, scroll down, and click **Open Anyway** beside
@@ -110,7 +112,7 @@ Tips:
   another scan folder and leave the results folder as it was, the app switches to that scan folder's own results
   folder: the one it used last time (see *Past scans*), or a new one next to the scans, named after them (`JZ2_017_processed` beside
   `JZ2_017`; made when there is something to save). Where nothing can be saved, for example on a read-only drive, it uses
-  `Documents/THB Confocal Process results` and says so. If you point a scan folder at a
+  `Documents/Microscopy Image Processing results` (or `Documents/THB Confocal Process results`, if that folder is there from before the app was renamed in 1.6.2) and says so. If you point a scan folder at a
   results folder that holds another experiment's results, a note on step 1 asks first (use a new
   folder, use it anyway, or cancel), because the two would be mixed and folders
   with the same names would be replaced. The results folder records its scan folder in `cellpipe_source.json`.
@@ -310,7 +312,7 @@ Each saved scan folder has its own complete set in `<results>/<folder>/`:
 | `warnings.txt` | layout and quality problems, and retakes (empty if none) |
 | `run_info.json` | settings, versions, input files; written last, so a folder without it is unfinished |
 
-Small copies of the pictures, for showing the pages quickly, are not in the results folder: the app keeps them in its own cache on each computer (on a Mac `~/Library/Caches/THB Confocal Process/thumbs/`, on Windows `%LOCALAPPDATA%\THB Confocal Process\Cache\thumbs`) and makes them when a page first needs them. Copies for results not opened in 60 days are removed when the app starts, and the oldest ones go when the cache passes 1 GB. Results saved by earlier versions may still have an `images/thumbs/` folder: the first time version 1.6 or later opens a results folder, it moves those copies into the cache once (or deletes the ones of no use), and removes the folder if nothing else is in it. A results folder that is not connected or read-only is tried again the next time; one that is done is never looked at for this again.
+Small copies of the pictures, for showing the pages quickly, are not in the results folder: the app keeps them in its own cache on each computer (on a Mac `~/Library/Caches/Microscopy Image Processing/thumbs/`, on Windows `%LOCALAPPDATA%\Microscopy Image Processing\Cache\thumbs`; the cache of the app's name before 1.6.2 is moved there once) and makes them when a page first needs them. Copies for results not opened in 60 days are removed when the app starts, and the oldest ones go when the cache passes 1 GB. Results saved by earlier versions may still have an `images/thumbs/` folder: the first time version 1.6 or later opens a results folder, it moves those copies into the cache once (or deletes the ones of no use), and removes the folder if nothing else is in it. A results folder that is not connected or read-only is tried again the next time; one that is done is never looked at for this again.
 
 Versions before 1.6 named the files by channel: `<name>.png` (green + red), `_C1` (green), `_C2` (red), `_TD` (brightfield), and for a z-stack `SUM_<stack>.png` (green + red) and `SUM_<stack>_composite.png` (over brightfield). `run_info.json` says which names a folder has (`"file_names": 2` for the names above). The app reads both; adjusting such a folder renames its files, and the next save gives the saved folder the new names, without the old files.
 
@@ -355,8 +357,9 @@ git config core.hooksPath .githooks         # once per clone: tests before each 
 ```
 
 *quick* (about 20 seconds) after each edit, *change* with the changed files (up to about 80 seconds) before handing a change over,
-*ci* what GitHub runs, and *release* before a release: everything, also the long end-to-end tests in `tests/test_workflow.py`
-(marked `release`), the pages also in Safari's engine, and a new install and update. Which file needs which tests is in the table at
+*ci* what GitHub runs, and *release* before a release: for a minor or major everything, also the long end-to-end tests in
+`tests/test_workflow.py` (marked `release`) and the pages in Safari's engine; for a patch only the tests of what changed
+since the last release; always a new install and update (see [docs/RELEASES.md](docs/RELEASES.md)). Which file needs which tests is in the table at
 the top of `tests/run.py`. `uv run --group dev pytest` runs all tests but the release ones one after the other (`--release` adds them).
 
 With the hooks on, a commit runs *quick* (nothing if only notes are staged) and a push runs *change* for what is pushed.

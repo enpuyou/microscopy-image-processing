@@ -1,5 +1,5 @@
 @echo off
-rem Double-click to start THB Confocal Process on Windows. Keep this window open while you use the page.
+rem Double-click to start Microscopy Image Processing on Windows. Keep this window open while you use the page.
 cd /d "%~dp0"
 where uv >nul 2>nul || (
   echo This app needs 'uv'. Install it from https://docs.astral.sh/uv/ then double-click this file again.

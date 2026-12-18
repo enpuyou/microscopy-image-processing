@@ -2,7 +2,7 @@
 
     python3 .github/release_check.py FOLDER TAG
 
-FOLDER has the draft's thb-confocal-process.zip and version.json; the commit is the one checked out in the current folder (the tag's).
+FOLDER has the draft's microscopy-image-processing.zip, thb-confocal-process.zip and version.json; the commit is the one checked out in the current folder (the tag's).
 Exits with the reason if anything differs. Python's standard library only, so it runs before anything is installed."""
 import hashlib
 import io
@@ -12,7 +12,8 @@ import subprocess
 import sys
 import zipfile
 
-NAME = "thb-confocal-process"
+NAME = "microscopy-image-processing"
+OLD_NAME = "thb-confocal-process"      # for copies from before 1.6.2: must be the very same file
 
 
 def committed(root):
@@ -30,9 +31,11 @@ def problems(folder, tag, root):
             info = json.load(fh)
         with open(os.path.join(folder, NAME + ".zip"), "rb") as fh:
             body = fh.read()
+        with open(os.path.join(folder, OLD_NAME + ".zip"), "rb") as fh:
+            same = fh.read() == body
     except (OSError, ValueError) as e:
         return [f"the draft's files can't be read: {e}"]
-    bad = []
+    bad = [] if same else [f"{OLD_NAME}.zip isn't the same file as {NAME}.zip"]
     if info.get("version") != version:
         bad.append(f"version.json says {info.get('version')}, the tag {tag}")
     if hashlib.sha256(body).hexdigest() != info.get("sha256"):

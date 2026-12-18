@@ -16,7 +16,7 @@ jobs:
 
   publish:
     needs: tests
-    if: github.repository == 'enpuyou/thb-confocal-process' && github.ref_type == 'tag'
+    if: github.repository == 'enpuyou/microscopy-image-processing' && github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -29,7 +29,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Download the draft's files
-        run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/draft" --pattern thb-confocal-process.zip --pattern version.json
+        run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/draft" --pattern microscopy-image-processing.zip --pattern thb-confocal-process.zip --pattern version.json
       - name: Check they are exactly the tagged commit
         run: python3 .github/release_check.py "$RUNNER_TEMP/draft" "$TAG"
       - name: Publish the draft

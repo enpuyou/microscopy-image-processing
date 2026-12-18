@@ -11,7 +11,7 @@ import traceback
 
 from . import updates
 
-REPO = "https://github.com/enpuyou/thb-confocal-process"
+REPO = "https://github.com/enpuyou/microscopy-image-processing"
 errors = collections.deque(maxlen=3)        # the last ones of this run, newest last
 PATH = re.compile(r"(?:[A-Za-z]:\\|(?<![\w:/.])/)[^\n'\"]*[^\n'\" .,;:)]")
 

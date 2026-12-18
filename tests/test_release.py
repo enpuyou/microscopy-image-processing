@@ -6,6 +6,7 @@ import glob
 import hashlib
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -187,18 +188,18 @@ class Project:
         self.git("commit", "-qm", message)
         return self.git("rev-parse", "HEAD")
 
-    def review(self, commit=None, result="passed"):
-        return self.commit("review", {"docs/reviews/1.0.0.md": f"Reviewed commit {commit or self.reviewed}: {result}\n\n- [x] all steps\n\n"
-                                                           "## What this release contains\n\nA new plot.\n"})
+    def review(self, commit=None, result="passed", version="1.0.0", more=""):
+        return self.commit("review", {f"docs/reviews/{version}.md": f"Reviewed commit {commit or self.reviewed}: {result}\n\n- [x] all steps\n\n"
+                                                                    f"{more}## What this release contains\n\nA new plot.\n"})
 
-    def build(self, tested=True):
-        """dist/ for HEAD, installed (--check) and, if tested, with the release tests passed for HEAD."""
+    def build(self, tested=True, version="1.0.0", level="full"):
+        """dist/ for HEAD, installed (--check) and, if tested, with the release tests (of this level) passed for HEAD."""
         dist = self.dir / "dist"
-        self.r.build("1.0.0", ["new"], dist=str(dist))
+        self.r.build(version, ["new"], dist=str(dist))
         sha = json.loads((dist / "version.json").read_text())["sha256"]
         (dist / "checked.json").write_text(json.dumps({"sha256": sha}))
         if tested:
-            (dist / "release-tests.json").write_text(json.dumps({"commit": self.git("rev-parse", "HEAD"), "sha256": sha}))
+            (dist / "release-tests.json").write_text(json.dumps({"commit": self.git("rev-parse", "HEAD"), "sha256": sha, "level": level}))
 
     def publish(self):
         """What publish stopped with ('' if it went through), and what was pushed to the stand-in GitHub."""
@@ -210,9 +211,9 @@ class Project:
         refs = subprocess.run(["git", "for-each-ref", "--format=%(refname)"], cwd=self.origin, capture_output=True, text=True).stdout.split()
         return why, refs
 
-    def released(self):
+    def released(self, version="1.0.0"):
         """The gh release create line, if one was made."""
-        return next((ln for ln in (self.log.read_text().splitlines() if self.log.exists() else []) if ln.startswith("release create v1.0.0")), "")
+        return next((ln for ln in (self.log.read_text().splitlines() if self.log.exists() else []) if ln.startswith(f"release create v{version}")), "")
 
 
 @pytest.fixture
@@ -332,6 +333,10 @@ def test_github_publishes_only_a_draft_that_is_exactly_the_tagged_commit(proj, t
     r = subprocess.run([sys.executable, os.path.join(ROOT, ".github", "release_check.py"), str(dist), "v1.0.0"],
                        cwd=root, capture_output=True, text=True)
     assert r.returncode == 1 and r.stderr.startswith("Not published")
+    (dist / "version.json").write_text(json.dumps(info))
+    assert (dist / "thb-confocal-process.zip").read_bytes() == (dist / "microscopy-image-processing.zip").read_bytes()
+    (dist / "thb-confocal-process.zip").write_bytes(b"other")      # what copies from before 1.6.2 download
+    assert check.problems(str(dist), "v1.0.0", root) == ["thb-confocal-process.zip isn't the same file as microscopy-image-processing.zip"]
 
 
 def test_the_release_tests_are_recorded_only_for_a_clean_commit(proj, monkeypatch):
@@ -344,11 +349,13 @@ def test_the_release_tests_are_recorded_only_for_a_clean_commit(proj, monkeypatc
     assert head == proj.git("rev-parse", "HEAD")
     proj.write({"app.py": "print(3)\n"})                     # changed while the tests ran
     assert run.clean_commit() is None
-    run.record(head)
+    run.record(head, "full")
     assert not rec.exists()
     proj.write({"app.py": "print(1)\n"})
-    run.record(head)
-    assert json.loads(rec.read_text())["commit"] == head
+    run.record(head, "full")
+    assert {k: v for k, v in json.loads(rec.read_text()).items() if k != "at"} == \
+        {"commit": head, "sha256": json.loads((proj.dir / "dist" / "version.json").read_text())["sha256"], "version": "1.0.0",
+         "kind": "minor", "level": "full"}
     proj.review()
     assert proj.publish()[0] == ""                           # only the review came after: still these tests
 
@@ -360,3 +367,126 @@ def test_hooks_and_ci_files_need_no_tests_and_stay_out_of_the_zip():
     assert not [f for f in shipped() if f.startswith((".github", ".githooks", "docs"))]
     with open(os.path.join(ROOT, ".gitattributes")) as fh:
         assert {"/.github", "/.githooks", "/docs", "/tests"} <= {ln.split()[0] for ln in fh if "export-ignore" in ln}
+
+
+# ---------- the kind of a release (patch, minor, major) and what each needs
+
+@pytest.mark.parametrize("version, last, kind", [("1.6.1", "1.6.0", "patch"), ("1.7.0", "1.6.0", "minor"), ("2.0.0", "1.6.9", "major"),
+                                                  ("1.0.0", None, "minor"), ("1.6.10", "1.6.9", "patch")])
+def test_the_kind_follows_from_the_version(version, last, kind):
+    import release
+    assert release.kind(version, last) == (kind, "")
+
+
+@pytest.mark.parametrize("version", ["1.6.2", "1.8.0", "3.0.0", "1.6.0", "1.5.9", "1.7.1", "2.1.0", "1.6", "v1.6.1"])
+def test_a_version_that_skips_or_goes_back_is_refused(version):
+    import release
+    k, why = release.kind(version, "1.6.0")
+    assert k is None and "\n" not in why
+    assert "1.6.1 (patch), 1.7.0 (minor) or 2.0.0 (major)" in why or "isn't a version" in why
+
+
+def test_the_kind_is_from_the_last_tag_and_a_big_patch_is_pointed_out(proj):
+    proj.git("tag", "v1.0.0")
+    assert proj.r.kind_of("1.0.1") == ("patch", "1.0.0", "")
+    proj.git("tag", "v1.0.1")
+    assert proj.r.kind_of("1.0.1")[:2] == ("patch", "1.0.0")         # its own tag doesn't count
+    assert proj.r.kind_of("1.0.3")[0] is None
+    proj.git("tag", "-d", "v1.0.1")
+    proj.commit("a fix", {"app.py": "print(2)\n"})
+    assert proj.r.bigger_than_patch("1.0.0") == []
+    assert "\nBut" not in proj.r.advice("1.0.1")[1]
+    proj.commit("more", {"cellpipe/new.py": "x = 1\n", "app.py": 'if p == "/api/new":\n    pass\nopen("run_info.json")\n',
+                         "web/app.js": "x;\n" * 500})
+    big = proj.r.bigger_than_patch("1.0.0")
+    assert big[:3] == ["new files in cellpipe/ (cellpipe/new.py)", "new endpoints (/api/new)", "lines naming result files or run_info.json changed"]
+    assert re.fullmatch(r"(\d+) lines of the app's code changed", big[3]) and int(big[3].split()[0]) > 500
+    k, says = proj.r.advice("1.0.1")
+    assert k == "patch" and "looks like a minor (1.1.0)" in says
+    assert proj.r.advice("1.1.0") == ("minor", "Version 1.1.0 is a minor release after 1.0.0.")
+
+
+@pytest.fixture
+def runner(proj, monkeypatch):
+    sys.path.insert(0, os.path.join(ROOT, "tests"))
+    import run
+    monkeypatch.setattr(run, "ROOT", str(proj.dir))
+    monkeypatch.setattr(run, "names", lambda: ["app", "page", "report", "sharing", "release", "updates"])
+    proj.git("tag", "v1.0.0")
+    return run
+
+
+def test_a_patch_runs_the_tests_of_what_changed_and_safari_only_for_the_pages(proj, runner):
+    proj.commit("Version 1.0.1", {"pyproject.toml": (proj.dir / "pyproject.toml").read_text().replace("1.0.0", "1.0.1"),
+                                  "cellpipe/report.py": "x = 1\n", "README.md": "new\n"})
+    proj.build(tested=False, version="1.0.1")
+    level, tests, more, _ = runner.plan()
+    assert (level, tests, more) == ("patch", {"report", "sharing"}, ["--release"])       # the version line and notes need none
+    proj.commit("the page", {"web/app.js": "x;\n"})
+    level, tests, more, _ = runner.plan()
+    assert (level, tests, more) == ("patch", {"report", "sharing", "page"}, ["--release", "--safari"])
+    assert runner.plan(full=True)[:3] == ("full", runner.names(), ["--safari", "--release"])
+    proj.build(tested=False, version="1.1.0")
+    assert runner.plan()[:3] == ("full", runner.names(), ["--safari", "--release"])
+    proj.build(tested=False, version="1.2.0")
+    with pytest.raises(SystemExit, match="doesn't follow the last release 1.0.0"):
+        runner.plan()
+
+
+def test_a_patch_publishes_without_a_review_when_its_tests_passed(proj):
+    proj.git("tag", "v1.0.0")
+    proj.commit("a fix", {"app.py": "print(2)\n"})
+    proj.build(version="1.0.1", level="patch")
+    why, refs = proj.publish()
+    assert why == "" and refs == ["refs/heads/main", "refs/tags/v1.0.1"] and proj.released("1.0.1")
+
+
+def test_a_patch_still_needs_its_tests_of_this_commit(proj):
+    proj.git("tag", "v1.0.0")
+    proj.build(version="1.0.1", level="patch")
+    proj.commit("a test after the tests", {"tests/test_x.py": "def test_x(): assert 1\n"})
+    assert "release tests passed for another commit" in proj.publish()[0]
+    proj.build(version="1.0.1", tested=False)
+    assert "release tests haven't passed" in proj.publish()[0]
+
+
+def test_a_minor_needs_a_review_and_the_full_tests(proj):
+    proj.git("tag", "v1.0.0")
+    proj.build(version="1.1.0")
+    assert "docs/reviews/1.1.0.md isn't committed" in proj.publish()[0]
+    proj.review(version="1.1.0")
+    proj.build(version="1.1.0", level="patch")
+    why, refs = proj.publish()
+    assert "is a minor release and needs the full release tests, but the patch level ran" in why and "--full" in why and refs == []
+    proj.build(version="1.1.0")
+    assert proj.publish()[0] == ""
+
+
+def test_a_release_whose_tests_have_no_level_is_refused(proj):
+    proj.git("tag", "v1.0.0")
+    proj.commit("a fix", {"app.py": "print(2)\n"})
+    proj.build(version="1.0.1", level=None)          # recorded before there were levels
+    assert "but the unknown level ran" in proj.publish()[0]
+
+
+def test_a_major_needs_the_major_section_ticked(proj):
+    proj.git("tag", "v1.0.0")
+    proj.review(version="2.0.0")
+    proj.build(version="2.0.0")
+    assert "needs the section  ## Major" in proj.publish()[0]
+    proj.review(version="2.0.0", more="## Major (major only)\n\n- [ ] walked through every step\n\n")
+    assert "aren't ticked" in proj.publish()[0]
+    proj.review(version="2.0.0", more="## Major (major only)\n\n- [x] walked through every step\n\n")
+    proj.build(version="2.0.0")
+    assert proj.publish()[0] == ""
+
+
+def test_a_minor_review_may_keep_the_untouched_major_section(proj):
+    t = open(os.path.join(ROOT, "docs", "reviews", "TEMPLATE.md")).read()
+    filled = re.sub(r"- \[ \]", "- [x]", t.split("## Major")[0]) + "## Major" + t.split("## Major")[1]
+    filled = filled.replace("<hash>", proj.reviewed).replace("<!-- A short overview", "Plots and fixes.\n<!--")
+    assert "## Major (major only)" in filled and "- [ ]" in filled
+    proj.git("tag", "v1.0.0")
+    proj.commit("review", {"docs/reviews/1.1.0.md": filled})
+    proj.build(version="1.1.0")
+    assert proj.publish()[0] == ""

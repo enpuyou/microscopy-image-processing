@@ -6,10 +6,16 @@
     tests/run.py change --since REVISION        the same, compared with a git commit (e.g. origin/main)
     tests/run.py ci                             what GitHub runs (.github/workflows/ci.yml): every test except the release ones;
                                                 without sample_image/ those that need scans are skipped
-    tests/run.py release                        before a release: every test, also the end-to-end ones marked release, the
-                                                pages also in Safari's engine, and then release.py --check (new install and
-                                                update) with the build in dist/. If all pass in a clean git clone, it writes
-                                                dist/release-tests.json, which release.py --publish asks for.
+    tests/run.py release                        before a release, as much as its kind needs (the version built in dist/
+                                                compared with the last tag vX.Y.Z), then release.py --check (new install and
+                                                update) with the build in dist/, for every kind:
+                                                  a patch (X.Y.Z+1): the tests of the files changed since the last tag (as
+                                                    change does, with their end-to-end ones); Safari only if web/ changed
+                                                  a minor or major: every test, also the end-to-end ones marked release,
+                                                    the pages also in Safari's engine
+                                                If all pass in a clean git clone, it writes dist/release-tests.json (with the
+                                                kind and the level that ran), which release.py --publish asks for.
+    tests/run.py release --full                 the same with every test, whatever the kind
     tests/run.py commit                         the git hook before a commit (.githooks): quick, unless only notes are staged
     tests/run.py push                           the git hook before a push: change, for what is pushed (git gives it the commits)
 """
@@ -28,6 +34,8 @@ import tomllib
 from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+import release      # noqa: E402  the kind of a release, and what changed since the last one
 AT_ONCE = 4         # pytests side by side
 ALL = "*"
 
@@ -46,8 +54,8 @@ TABLE = [
     ("cellpipe/methods.py",                  "app green by_hand sharing", ""),
     ("cellpipe/overview.py",                 "overview page", "One picture of an overview, if it looks different."),
     ("cellpipe/report.py",                   "report sharing", ""),
-    ("cellpipe/thumbs.py cellpipe/old_thumbs.py",                   "thumbs differences page", "One screenshot of steps 2 and 3: the pictures still show."),
-    ("cellpipe/updates.py start.py Start.* .gitattributes release.py", "updates release sharing page",
+    ("cellpipe/thumbs.py cellpipe/old_thumbs.py",                   "thumbs differences renamed page", "One screenshot of steps 2 and 3: the pictures still show."),
+    ("cellpipe/updates.py start.py Start.* .gitattributes release.py", "updates release sharing renamed page",
                                              "Start.bat and the first installation are only tried by the release level: run it before the next release."),
     ("pyproject.toml uv.lock .python-version", ALL,
                                              "A library was added or changed: don't wait for the release. Build, then run the release level now, because only that installs it."),
@@ -154,6 +162,31 @@ def run(tests, more=()):
     return [out for ok, out in done if not ok], [ln for _, out in done for ln in out.splitlines() if ln.startswith("SKIPPED")]
 
 
+def built():
+    """The version in dist/version.json, or None."""
+    return release.read(os.path.join(ROOT, "dist", "version.json")).get("version")
+
+
+def plan(full=False):
+    """(level, tests, pytest options, says) for tests/run.py release: 'patch' runs the tests of what changed since the last
+    tag, 'full' every test. Exits if the version built doesn't follow the last release."""
+    version = built()
+    if not version:         # nothing built: everything runs, and install() says it isn't finished
+        return "full", names(), ["--safari", "--release"], "Nothing is built yet: every test."
+    k, last, why = release.kind_of(version)
+    if not k:
+        sys.exit(why)
+    head = f"Version {version}, a {k} release" + (f" after {last}" if last else "")
+    if full or k != "patch":
+        return "full", names(), ["--safari", "--release"], f"{head}: every test, the end-to-end ones and Safari too."
+    changed = release.changed_since(f"v{last}")
+    tests = needed(changed)[0]
+    safari = any(f.startswith("web/") for f in changed)
+    return ("patch", tests, ["--release", *(["--safari"] if safari else [])],
+            f"{head}: the tests of what changed since v{last} ({len(changed)} files){', Safari too' if safari else ''}, "
+            "the quick ones of the rest.")
+
+
 def main(level="", *args):
     t, also, skipped, start = time.time(), [], [], None
     if level == "commit" and not args:
@@ -179,11 +212,15 @@ def main(level="", *args):
         bad, skipped = run(tests)
     elif level == "ci" and not args:
         bad, skipped = run(names())
-    elif level == "release" and not args:
+    elif level == "release" and args in ((), ("--full",)):
         start = clean_commit()
         if not start:
             print("There are uncommitted changes (or this isn't a git clone): the tests run, but release.py --publish won't accept them.", flush=True)
-        bad, skipped = run(names(), more=["--safari", "--release"])
+        ran, tests, more, says = plan(full=bool(args))
+        print(says, flush=True)
+        bad, skipped = run(tests, more=more)
+        if "--safari" not in more:      # Safari is left out on purpose
+            skipped = [s for s in skipped if "--safari" not in s]
         if skipped:         # before a release nothing may be left out quietly
             bad.append("These tests didn't run:\n" + "\n".join(skipped))
     else:
@@ -199,7 +236,7 @@ def main(level="", *args):
     if bad:
         sys.exit(1)
     if level == "release":
-        install(start)
+        install(start, ran)
 
 
 def clean_commit():
@@ -209,19 +246,22 @@ def clean_commit():
     return (git("rev-parse", "HEAD") or "").strip() or None
 
 
-def record(start):
-    """dist/release-tests.json: the commit and the build these release tests passed for. release.py --publish needs it."""
+def record(start, ran):
+    """dist/release-tests.json: the commit and the build these release tests passed for, the kind of the release and the level
+    that ran (patch or full). release.py --publish needs it."""
     if not start or clean_commit() != start:
         return print("Not recorded for release.py --publish: something was changed or committed while the tests ran, "
                      "or there were uncommitted changes. Commit, build again, and run this again.")
-    with open(os.path.join(ROOT, "dist", "thb-confocal-process.zip"), "rb") as fh:
+    with open(os.path.join(ROOT, "dist", "microscopy-image-processing.zip"), "rb") as fh:
         sha = hashlib.sha256(fh.read()).hexdigest()
+    version = built()
     with open(os.path.join(ROOT, "dist", "release-tests.json"), "w") as fh:
-        json.dump({"commit": start, "sha256": sha, "at": time.strftime("%Y-%m-%dT%H:%M:%S")}, fh)
-    print(f"Recorded in dist/release-tests.json: the release tests passed for commit {start[:7]} and this build.")
+        json.dump({"commit": start, "sha256": sha, "version": version, "kind": release.kind_of(version)[0] if version else None,
+                   "level": ran, "at": time.strftime("%Y-%m-%dT%H:%M:%S")}, fh)
+    print(f"Recorded in dist/release-tests.json: the {ran} release tests passed for commit {start[:7]} and this build.")
 
 
-def install(start=None):
+def install(start=None, ran="full"):
     with open(os.path.join(ROOT, "pyproject.toml"), "rb") as fh:
         version = tomllib.load(fh)["project"]["version"]
     try:
@@ -233,7 +273,7 @@ def install(start=None):
         sys.exit(f"Not finished: version {version} isn't built, so a new install and the update were not tried. Build it with release.py, then run this again.")
     code = subprocess.call([sys.executable, "release.py", "--check"], cwd=ROOT)
     if code == 0:
-        record(start)
+        record(start, ran)
     sys.exit(code)
 
 
