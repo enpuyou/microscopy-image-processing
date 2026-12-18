@@ -841,6 +841,10 @@ Automates the lab's manual Fiji processing of Nikon confocal `.nd2` scans (tube 
 - **Fix:** Kept main's wording and the measured 15 s times; removed the second marker
 - **Result:** faster-tests is 2 commits on 1.9.0 (a28b740, 67c3a13); change against origin/main passes in 52 s. Not pushed.
 
+### 2026-12-17 · Test and release changes pushed to main
+- **Asked:** Push to main.
+- **Result:** Pushed 234d641..bf11425 after the push hook's change tests passed (51 s); GitHub ci run 50249801832 started. Local main moved from 1.1.0 to origin/main and checked out; faster-tests is the same commit. The tag run reusing ci is first exercised at the next release.
+
 ## Known issues
 - [ ] Plots: with one plot per condition, a Top legend covers the panel titles
 - [x] Release flow runs tests up to 5 times (reviewer, build quick, release level, pre-push change, GitHub ci twice); trim proposed

@@ -159,10 +159,31 @@ def _fit_labels(fig, axes):
         fig.tight_layout()
 
 
-def _grid(n, w):
-    """n panels of width w beside each other, or below each other when they are very wide."""
-    down = w > 9 and n > 1
-    return plt.subplots(n if down else 1, 1 if down else n, figsize=(w * (1 if down else n), size()[1] * (n if down else 1)), squeeze=False)
+ROW = 18      # inches: a row of panels no wider than this; more panels go on the next row
+
+
+def _cols(n, w=0):
+    """Panels in a row: as many as chosen under Per row (cols); else all of them up to 4, else 3 or 4, whichever leaves
+    fewer empty places, and fewer when the panels are wide, so the row stays within ROW (one per row when a panel alone
+    is that wide)."""
+    try:
+        chosen = int(float((CTX.get("p") or {}).get("cols") or 0))
+    except (TypeError, ValueError):
+        chosen = 0
+    if chosen > 0:
+        return max(1, min(n, chosen))
+    c = n if n <= 4 else 3 if -n % 3 <= -n % 4 else 4
+    return max(1, min(c, int(ROW // w))) if w else c
+
+
+def _grid(n, w, **kw):
+    """n panels of width w in rows of _cols; the places left empty in the last row are hidden."""
+    ncol = _cols(n, w)
+    nrow = -(-n // ncol)
+    fig, axes = plt.subplots(nrow, ncol, figsize=(w * ncol, size()[1] * nrow), squeeze=False, **kw)
+    for ax in axes.flat[n:]:
+        ax.set_visible(False)
+    return fig, axes
 
 
 def _yaxis(ax):
@@ -208,12 +229,14 @@ def _legend_top(fig, ax, h, lab, **kw):
             break
 
 
-def _legend_side(fig, ax, h, lab, **kw):
+def _legend_side(fig, ax, h, lab, widen=True, **kw):
     """Legend in a column to the right of the panel. The figure is widened by the legend's
-    width, so the panels keep their size. Call before _note, which wraps to the figure's width."""
+    width, so the panels keep their size (once per column: widen=False for the panels below the first row).
+    Call before _note, which wraps to the figure's width."""
     leg = ax.legend(h, lab, loc="upper left", bbox_to_anchor=(1.03, 1), ncol=1, borderaxespad=0, **kw)
-    w = leg.get_window_extent(fig.canvas.get_renderer()).width / fig.dpi + 0.15
-    fig.set_figwidth(fig.get_figwidth() + w)
+    if widen:
+        w = leg.get_window_extent(fig.canvas.get_renderer()).width / fig.dpi + 0.15
+        fig.set_figwidth(fig.get_figwidth() + w)
 
 
 LS_WORDS = {"-": "solid line", "--": "dashed line", ":": "dotted line"}
@@ -649,8 +672,10 @@ def over_days(rows, measures="area", panels=None, style="lines", value="mean", p
         if start:
             h.append(key("", SHARED if bars else "white", L("Shared start", "Legend, start")))
         if h and legend_at(len(h)) != "off":
-            (_legend_side if legend_at(len(h)) == "side" else _legend_top)(fig, ax, h, [x.get_label() for x in h],
-                                                                    handlelength=1.2 if bars else 2.2)
+            if legend_at(len(h)) == "side":
+                _legend_side(fig, ax, h, [x.get_label() for x in h], widen=pi < axes.shape[1], handlelength=1.2 if bars else 2.2)
+            else:
+                _legend_top(fig, ax, h, [x.get_label() for x in h], handlelength=1.2 if bars else 2.2)
     fig.tight_layout()
     _note(fig, f"Each dot is one sample ({'median' if value == 'median' else 'mean'} of its captures). "
           + ("Bar: mean of the samples. " if bars else "Line: through the mean of each day; samples aren't followed from day to day. ")
@@ -813,11 +838,11 @@ def profile(out_root, rows, bands=8, units="um", unit="sample", panels=None, gro
     both = group != "channel" and not green          # live and dead share a plot
     LK = look()
     n_p = len(plots_)
-    fig, axes = plt.subplots(1, n_p, figsize=(panel_w(PANEL[0]) * n_p, size()[1]), squeeze=False,
-                             sharey=group == "condition" and n_p > 1)
+    fig, axes = _grid(n_p, panel_w(PANEL[0]), sharey=group == "condition" and n_p > 1)
+    ncol = axes.shape[1]
     rows_t, varied = {}, False        # varied: markers tell apart the groups that share a plot's live and dead lines
     ux = "µm" if units == "um" else "px"
-    for pi, (ax, (key, lines)) in enumerate(zip(axes[0], plots_)):
+    for pi, (ax, (key, lines)) in enumerate(zip(axes.flat, plots_)):
         shapes = []
         for k, chan in lines:
             c = cond_of(k)
@@ -878,11 +903,16 @@ def profile(out_root, rows, bands=8, units="um", unit="sample", panels=None, gro
         elif legend_at(len(h), many) == "top":
             _legend_top(fig, ax, h, lab, handlelength=2.4)
         elif legend_at(len(h), many) == "side":
-            _legend_side(fig, ax, h, lab, handlelength=2.4)   # each panel has its own, and widens the figure
+            _legend_side(fig, ax, h, lab, widen=pi < ncol, handlelength=2.4)   # each panel has its own; each column widens
         else:
             ax.legend(h, lab, loc="upper right", handlelength=2.4)
     if group == "condition" and n_p > 1:
-        for ax in axes[0][1:]:
+        first = axes.flat[0]            # the shared y axis: from the lines of every plot, not the first one's
+        first.set_autoscaley_on(True)
+        first.relim()
+        first.autoscale_view(scalex=False)
+        _yaxis(first)
+        for ax in axes.flat[1:n_p]:
             ax.tick_params(labelleft=True)        # each panel can be read on its own
     fig.tight_layout()
     order = {"live": 0, "dead": 1}               # the same table in every grouping
@@ -931,8 +961,8 @@ def scatter(out_root, rows, by="condition", folder=None, units="px", fixed=True,
         keys, pick = corder(cells["condition"].unique()), (lambda df, k: df[df["condition"] == k])
     keys = [k for k in keys if panels is None or _pkey(k, split) in panels]
     gname = lambda k: _gname(k, split) if by == "condition" else k
-    n = len(keys)                                     # 3 or 4 beside each other, whichever leaves fewer empty places
-    ncol = n if n <= 4 else 3 if -n % 3 <= -n % 4 else 4
+    n = len(keys)
+    ncol = _cols(n)                                   # 3 or 4 beside each other, whichever leaves fewer empty places
     nrow = int(np.ceil(len(keys) / ncol))
     fig, axes = plt.subplots(nrow, ncol, figsize=(panel_w(PANEL[0]) * ncol, size()[1] * nrow), squeeze=False,
                              sharex=True, sharey=True)

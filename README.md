@@ -130,6 +130,10 @@ Tips:
 - The options stand left of the plot. *This plot*: what it shows, axes, legend, size and text, kept per kind of plot. *All plots*:
   colors, names, labels and what is left out. *Saved*: the saved plots. A wide plot is shown smaller to fit; *Print size* shows it as printed.
   *Hide options* (or the key O) gives the plot the whole width.
+- Many panels go in rows: up to four side by side, else three or four a row, fewer when they are wide. *Per row* (under
+  *Axes and size*) sets how many. Plots of one figure that share a y axis are scaled to fit every one of them.
+- Pinch over a plot, or hold ⌘ and scroll, to zoom in where the pointer is; drag to move it. A double click or *Reset* shows
+  the whole plot. Plain scrolling scrolls the page. Pointing at a dot and clicking it work as before.
 - **One results folder per experiment.** Everything the app knows (what's processed, saved, checked, settings,
   plot choices) lives in the results folder, so choosing an old one picks up where you left off. When you choose
   another scan folder and leave the results folder as it was, the app switches to that scan folder's own results

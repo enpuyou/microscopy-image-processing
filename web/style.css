@@ -104,6 +104,9 @@ input,select{min-height:38px;padding:7px 12px;background:var(--tint);border:1px 
 input:hover,select:hover{border-color:var(--edge)}
 input[type=checkbox]{width:16px;height:16px;min-height:0;accent-color:var(--ink);margin:0;cursor:pointer}
 input::placeholder{color:var(--soft);opacity:1}
+/* no focus ring on a field: its cursor shows where typing goes */
+input:not([type=checkbox]):not([type=range]):focus-visible,select:focus-visible{outline:none}
+.pset .seg button:focus-visible{outline-width:1.5px;outline-offset:0}
 label.f{display:grid;gap:5px;font-size:13.5px;color:var(--soft)}
 
 /* tables */
@@ -363,6 +366,7 @@ td b{white-space:nowrap}
 .psize{margin-left:auto;display:grid;justify-items:end;white-space:nowrap}
 .psize>*{grid-area:1/1;transition:opacity .15s}
 .psize .now,.drawing .psize .drawn{opacity:0}
+.psize .now{pointer-events:none}
 .drawing .psize .now{opacity:1}
 /* the old plot stays as it is; only when the new one takes long does it fade and say so */
 .drawing .psize>*,.drawing .figs{transition-delay:.5s}
@@ -859,3 +863,7 @@ span.pp{opacity:.7}
 .gapc polyline{fill:none;stroke:var(--ink);stroke-width:1.5;stroke-linejoin:round}
 .gapc.on polyline{stroke:var(--live)}
 @media(max-width:720px){.learn .lrow{grid-template-columns:52px minmax(0,1fr)}.learn .lrow p{grid-column:1/-1}}
+.figure.pzoomed{overflow:hidden;cursor:grab}
+.figure.pzoomed.pzdrag{cursor:grabbing;user-select:none}
+.pzoom:empty{display:none}
+.pzoom .text{font-size:inherit}

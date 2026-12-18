@@ -36,7 +36,7 @@ let P={kind:'compare',measures:'area',unit:'sample',split:false,style:'dots',dst
   oldRes=null;  // the plot before this one: shown faded while the new one is drawn, so the page keeps its height and place
 try{Object.assign(P,JSON.parse(localStorage.getItem('plot2')||'{}'))}catch(e){}
 // Axes, legend, size and text belong to one kind of plot (what is measured, how it is drawn) of one experiment
-const AX0={ymode:'zero',ymin:'',ymax:'',w:'',h:'',font:'',legend:'',ls_live:'',ls_dead:'',mk_live:'',mk_dead:'',lw:'',ms:'',spread:'',err:''};
+const AX0={ymode:'zero',ymin:'',ymax:'',w:'',h:'',cols:'',font:'',legend:'',ls_live:'',ls_dead:'',mk_live:'',mk_dead:'',lw:'',ms:'',spread:'',err:''};
 // How the line plots draw their lines ('' is the plot's standard look)
 const LOOK={profile:['ls_live','ls_dead','mk_live','mk_dead','lw','ms','spread','err'],days:['lw','err']};let AX={};
 try{AX=JSON.parse(localStorage.getItem('plotaxes')||'{}')}catch(e){}
@@ -54,7 +54,7 @@ function plotOpts(kind){
   if(kind==='profile'&&P.psplit)o.split=P.psplit;if(kind==='scatter'&&P.by==='condition'&&P.ssplit)o.split=P.ssplit;   // a line or panel per condition unless chosen
   if(kind==='scatter'&&P.by==='capture'&&!o.folder)o.folder=P.folder=(F.find(f=>f.plots)||{}).name;
   const a=axes(kind);if(kind!=='scatter'&&a.ymode!=='zero'){if(a.ymode!=='fixed')o.ymode=a.ymode;else if(+a.ymin||+a.ymax){o.ymode='fixed';o.ymin=+a.ymin||0;if(+a.ymax)o.ymax=+a.ymax}}
-  ['w','h','font'].forEach(k=>{if(a[k]!==''&&a[k]!=null&&+a[k]>0)o[k]=+a[k]});(LOOK[kind]||[]).forEach(k=>{if(a[k])o[k]=a[k]});
+  ['w','h','font','cols'].forEach(k=>{if(a[k]!==''&&a[k]!=null&&+a[k]>0)o[k]=+a[k]});(LOOK[kind]||[]).forEach(k=>{if(a[k])o[k]=a[k]});
   if(a.legend&&(kind!=='compare'||P.style==='paired'))o.legend=a.legend;
   return o}
 // Which plots have a legend, and where it can go ('' is the plot's standard place).
@@ -623,7 +623,7 @@ const views={
     <div class="ptop"><nav class="tabs" aria-label="Plot">${ask.map(([k,t,w])=>`<a href="#plots" data-p="kind" data-v='"${k}"' data-tip="${w}" ${P.kind===k?'aria-current="page"':''}>${t}</a>`).join('')}</nav><button class="text" id="popts" data-popts aria-pressed="${!!openP('noopts')}" data-tip="${openP('noopts')?'Show the options beside the plot':'More room for the plot'}" data-key="O">${openP('noopts')?'Show':'Hide'} options</button></div>
     <div class="pwork${openP('noopts')?' full':''}">${plotPanel(done,r,wait)}
     <section class="pout${wait?' drawing':''}" aria-label="Plot" aria-busy="${wait}"><div class="phead small">${(r?.cautions||[]).map(c=>{const by={};c.images.forEach(([n,f])=>(by[n]||=[]).push(f));return `<details class="which left warn"><summary>${esc(c.text)}</summary><div><p>${esc(c.why)}</p>${Object.entries(by).map(([n,a])=>`<p>${esc(n)}: ${a.map(f=>`<a class="act" href="#${to('images',n,f)}">${esc(f)}</a>`).join(', ')}</p>`).join('')}</div></details>`}).join('')}${leftOut()?`<button class="text soft" data-pt="all" data-tip="Left out of all plots: ${esc(leftOut())}">${leftOut().split(', ').reduce((n,x)=>n+parseInt(x),0)} left out</button>`:''}
-      <span class="psize"><span class="drawn"><button class="text" data-print>Print size</button><span class="soft num"><span id="pinch"></span><span id="pscale"></span></span></span><span class="soft now" aria-hidden="${!wait}">Drawing…</span></span></div>
+      <span class="psize"><span class="drawn"><button class="text" data-print>Print size</button><span class="soft num"><span id="pinch"></span><span id="pscale"></span></span><span class="pzoom soft" id="pzoom"></span></span><span class="soft now" aria-hidden="${!wait}">Drawing…</span></span></div>
     ${r?.error?`<p class="warn">${esc(r.error)}</p>`:!r?'':`<div class="figs" ${wait?'inert':''}><figure class="figure">${r.svg}</figure>${numbersBox(r)}</div>`}</section></div>`;
   },
   settings(){
@@ -1430,6 +1430,7 @@ function thisOptions(done,r,wait){
     ${P.kind!=='scatter'?seg('ymode',[['zero','From 0'],['fit','Fit'],['log','Log'],['fixed','Fixed']],'Y axis',A.ymode)+prow('Range',`<span class="pnum">${num('ymin','Y axis from','0','any')}<span>to</span>${num('ymax','Y axis to','auto','any')}</span>`,A.ymode==='fixed'?'':'idle'):''}
     ${seg('legend',places||[['top','Top'],['side','Side']],'Legend',legendNow(),!places)}
     ${prow('Panel size',`<span class="pnum">${num('w','Panel width in inches','auto','0.1')}<span>×</span>${num('h','Panel height in inches','4.8','0.1')}<span>in</span></span>`)}
+    ${P.kind==='compare'&&P.style==='paired'?'':prow('Per row',`<span class="pnum">${num('cols','Plots per row','auto','1')}<span>plots</span></span>`)}
     ${prow('Text size',`<span class="pnum">${num('font','Text size in points','14','1')}<span>pt</span></span>`)}
     ${prow('Title',`<input data-fg="title" data-s="${esc(r?.stem||'')}" value="${esc((f=>f[r?.stem]||'')(FG().titles||{}))}" placeholder="None" aria-label="Title of this plot" ${r?.stem&&!other?'':'inert'}>`)}`}
 function allOptions(done,r){
@@ -1511,15 +1512,40 @@ function methodsBox(){const m=MT&&MT.key===mtKey()?MT:null;
 main.addEventListener('click',async e=>{const b=e.target.closest('[data-mt]');if(!b)return;
   try{if(b.dataset.mt==='copy'){await navigator.clipboard.writeText(MT.text);return say('Methods text copied')}
     const key=mtKey();MT={...await api('/api/methods'),key};draw()}catch(err){say(err.message,5000)}});
-function hookFigure(fig=$('.pout .figure')){const r=plotRes;plotScale();if(fig)fig.onpointermove=fig.onpointerleave=fig.onclick=null;if(!fig||!r?.marks?.length)return;
+function hookFigure(fig=$('.pout .figure')){const r=plotRes;plotScale();if(fig&&fig===$('.pout .figure')){if(r!==pzFor){PZ={s:1,x:0,y:0};pzFor=r}pzApply()}if(fig)fig.onpointermove=fig.onpointerleave=fig.onclick=null;if(!fig||!r?.marks?.length)return;
   const ms=r.marks.map(m=>({...m,el:fig.querySelector('#'+CSS.escape(m.id))})).filter(m=>m.el),t=TIP;let cur=null;
   const find=(x,y)=>{let best=null,bd=12;for(const m of ms)if(m.kind==='dot'){const b=m.el.getBoundingClientRect(),dd=Math.hypot(x-b.left-b.width/2,y-b.top-b.height/2);if(dd<bd){bd=dd;best=m}}
     if(best)return best;for(const m of ms)if(m.kind==='bar'){const b=m.el.getBoundingClientRect();if(x>=b.left-3&&x<=b.right+3&&y>=b.top-5&&y<=b.bottom+5)return m}return null};
-  fig.onpointermove=e=>{const m=find(e.clientX,e.clientY);if(m!==cur){cur=m;ms.forEach(x=>x.el.classList.toggle('hot',x===m));fig.style.cursor=m?.open?'pointer':''}
+  fig.onpointermove=e=>{if(pzDrag?.moved)return;const m=find(e.clientX,e.clientY);if(m!==cur){cur=m;ms.forEach(x=>x.el.classList.toggle('hot',x===m));fig.style.cursor=m?.open?'pointer':''}
     if(!m){t.hidden=true;return}t.textContent=m.tip+(m.open?`\nClick to open ${m.open} on step 3`:'');t.hidden=false;
     const b=m.el.getBoundingClientRect(),w=t.offsetWidth,h=t.offsetHeight;t.style.left=Math.max(8,Math.min(innerWidth-w-8,b.left+b.width/2-w/2))+'px';t.style.top=(b.top-h-10<8?b.bottom+10:b.top-h-10)+'px'};
   fig.onpointerleave=()=>{cur=null;t.hidden=true;fig.style.cursor='';ms.forEach(x=>x.el.classList.remove('hot'))};
-  fig.onclick=()=>{if(cur?.open){t.hidden=true;location.hash=to('images',cur.open)}}}
+  fig.onclick=()=>{if(pzDragged)return;if(cur?.open){t.hidden=true;location.hash=to('images',cur.open)}}}
+
+// Zoom into the plot on step 5: pinch, or ⌘ (Ctrl) and scroll, at the pointer; drag moves it when zoomed in; a double
+// click or Reset shows it whole. Plain scrolling still scrolls the page. Tooltips and clicks on dots work as before:
+// they find the dots where they are drawn, and a drag is never taken for a click.
+let PZ={s:1,x:0,y:0},pzFor=null,pzDrag=null,pzDragged=false,pzPinch=1;
+const pzSvg=()=>$('.pout .figure svg');
+function pzApply(){const g=pzSvg(),f=g?.closest('.figure');if(!g)return;const w=g.clientWidth,h=g.clientHeight;
+  PZ.s=Math.min(8,Math.max(1,PZ.s));PZ.x=Math.min(0,Math.max(1-PZ.s,PZ.x));PZ.y=Math.min(0,Math.max((1-PZ.s)*h/w,PZ.y));
+  const on=PZ.s>1.01;g.style.transformOrigin='0 0';g.style.transform=on?`translate(${PZ.x*w}px,${PZ.y*w}px) scale(${PZ.s})`:'';
+  f.classList.toggle('pzoomed',on);const o=$('#pzoom');if(o)o.innerHTML=on?`${PZ.s.toFixed(1)}× <button class="text" data-pzreset data-tip="The whole plot">Reset</button>`:''}
+function pzAt(f,cx,cy){const g=pzSvg();if(!g)return;const w=g.clientWidth,b=g.getBoundingClientRect(),left=b.left-PZ.x*w,top=b.top-PZ.y*w,
+  px=(cx-left)/w,py=(cy-top)/w,s2=Math.min(8,Math.max(1,PZ.s*f)),k=s2/PZ.s;PZ.x=px-(px-PZ.x)*k;PZ.y=py-(py-PZ.y)*k;PZ.s=s2;TIP.hidden=true;pzApply()}
+main.addEventListener('wheel',e=>{if(!(e.ctrlKey||e.metaKey)||!e.target.closest('.pout .figure'))return;e.preventDefault();
+  pzAt(Math.exp(-e.deltaY*(e.ctrlKey&&!e.metaKey?0.012:0.003)),e.clientX,e.clientY)},{passive:false});      // a trackpad pinch comes as Ctrl and scroll
+main.addEventListener('gesturestart',e=>{if(e.target.closest?.('.pout .figure')){e.preventDefault();pzPinch=1}});     // Safari's pinch
+main.addEventListener('gesturechange',e=>{if(!e.target.closest?.('.pout .figure'))return;e.preventDefault();pzAt(e.scale/pzPinch,e.clientX,e.clientY);pzPinch=e.scale});
+main.addEventListener('pointerdown',e=>{const f=e.target.closest('.pout .figure');pzDragged=false;if(!f||PZ.s<=1.01||e.button)return;
+  pzDrag={x:e.clientX,y:e.clientY,px:PZ.x,py:PZ.y,moved:false,id:e.pointerId}});
+addEventListener('pointermove',e=>{const d=pzDrag;if(!d||e.pointerId!==d.id)return;const g=pzSvg();if(!g)return;
+  if(!d.moved&&Math.hypot(e.clientX-d.x,e.clientY-d.y)<4)return;d.moved=true;TIP.hidden=true;g.closest('.figure').classList.add('pzdrag');
+  const w=g.clientWidth;PZ.x=d.px+(e.clientX-d.x)/w;PZ.y=d.py+(e.clientY-d.y)/w;pzApply()});
+addEventListener('pointerup',e=>{if(!pzDrag)return;pzDragged=pzDrag.moved;pzDrag=null;$('.pout .figure')?.classList.remove('pzdrag')});
+main.addEventListener('dblclick',e=>{if(e.target.closest('.pout .figure')&&PZ.s>1.01){PZ={s:1,x:0,y:0};pzApply()}});
+main.addEventListener('click',e=>{if(e.target.closest('[data-pzreset]')){PZ={s:1,x:0,y:0};pzApply()}});
+addEventListener('resize',()=>requestAnimationFrame(pzApply));
 
 
 // What was done lately, for a report: pages opened, buttons and sliders by their own names. Never what was typed

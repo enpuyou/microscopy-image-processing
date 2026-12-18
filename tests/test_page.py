@@ -368,3 +368,23 @@ def test_lines_and_panels_for_a_sample_are_kept_saved_and_put_back(app, page):
     assert r == {"choices": ["Condition", "Position", "Sample"], "start": "false", "kept": "sample", "split": "sample",
                  "spread": "bars", "err": "sem", "back": '"sample"', "reset": '"band"', "scatter": "sample", "trouble": [],
                  "name": "Center to outer - 8 bands - lines for sample - µm - error bars - SEM"}
+
+
+def test_a_plot_zooms_with_a_pinch_and_not_with_plain_scrolling(app, page):
+    """Pinch (Ctrl and scroll) zooms at the pointer; plain scrolling is left to the page; a drag moves the zoomed plot and
+    is no click; Reset shows the whole plot."""
+    r = page("""
+        await go('plots','.figure svg');
+        const f=$('.pout .figure'),g=f.querySelector('svg'),b=g.getBoundingClientRect(),at={clientX:b.left+b.width/3,clientY:b.top+b.height/2};
+        const wheel=o=>{const e=new WheelEvent('wheel',{deltaY:-20,bubbles:true,cancelable:true,...at,...o});f.dispatchEvent(e);return e.defaultPrevented};
+        const plain=wheel({}),still=g.style.transform;
+        const pinch=wheel({ctrlKey:true});wheel({ctrlKey:true});
+        const zoomed={t:g.style.transform,label:$('#pzoom').innerText};
+        const p=(t,x,y,on=window)=>on.dispatchEvent(new PointerEvent(t,{bubbles:true,pointerId:1,button:0,clientX:x,clientY:y}));
+        p('pointerdown',at.clientX,at.clientY,f);p('pointermove',at.clientX+60,at.clientY+30);p('pointerup',at.clientX+60,at.clientY+30);
+        const moved=g.style.transform!==zoomed.t;
+        $('[data-pzreset]').click();
+        return {plain,still,pinch,zoomed,moved,after:g.style.transform,label:$('#pzoom').innerText,trouble:trouble()}""")
+    assert r["trouble"] == [] and r["plain"] is False and r["still"] == "" and r["pinch"] is True
+    assert "scale(" in r["zoomed"]["t"] and r["zoomed"]["label"].endswith("× Reset") and r["moved"]
+    assert r["after"] == "" and r["label"] == ""
