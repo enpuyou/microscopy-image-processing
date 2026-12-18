@@ -89,7 +89,7 @@ Delete the app's folder, and on a Mac *Microscopy Image Processing* in Applicati
 |---|---|
 | 1 Choose folders | Pick the experiment folder with the scan folders (for example `Experiment 1`, holding `A3_P1`, `A3_P2`, …), and a **separate, empty** results folder. The top of the page says what to do next. Below it are the folders, laid out by condition and day (or sample), and what looks unusual. Then **Process all**. |
 | 2 Check positions | For each cut of the tube: where the scans were taken and each one after turning. The tube center should be on the left in every image. Folders of separate places with nothing odd about them can be marked as right together. If such a folder has a stitched overview (`Large Image`), it is shown with a box where each scan was taken; a click on a box or image opens it on step 3. Z-stacks are listed below the scans, turned like the scan at the same spot; turn one here if it is wrong. |
-| 3 Check images and counts | Each capture large, with the counted colonies outlined. Switch layers with the buttons (outlines, what is counted, composite, green, red, brightfield, as scanned). On the right: live and dead area, colonies, thresholds and quality flags. Adjust **Brightness** and **Contrast** for green or red if a capture needs it; the counts update when you let go of the slider. A z-stack shows its sum (with or without brightfield) and green and red alone, and has the same sliders for brightfield too. |
+| 3 Check images and counts | Each capture large, with the counted colonies outlined. Switch layers with the buttons (outlines, what is counted, composite, green, red, brightfield, as scanned). On the right: live and dead area, colonies, thresholds and quality flags. Adjust **Brightness** and **Contrast** for green or red if a capture needs it; the counts update when you let go of the slider. Once the app has learned how you set them, *Suggested look* appears in the corner of the image (once suggestions are turned on in Settings): press S (or click it) to see the suggested setting and again to go back, *Use* to take it (see [Brightness suggestions](#brightness-suggestions)). A z-stack shows its sum (with or without brightfield) and green and red alone, and has the same sliders for brightfield too. |
 | 4 Save the results | Nothing is written to the results folder until you save here. **Save** puts each folder in the results folder and updates `experiment_summary.csv`. A folder saved before is updated with only the images that changed; the others stay as saved. Click a folder to see which images changed since you saved, and what changed (brightness, counts, turned, left out); a brightness change can be undone there. Only the earlier saved version is replaced: files you added to a saved folder stay, and a folder with scans, or one the app didn't make, is never replaced. |
 | 5 Plots | Compare conditions, follow them over the days, see live and dead area from the tube center to the outer layer, or each colony's position and size. **Save…** asks for a name and the formats (PNG at 500 dpi, SVG, PDF; each panel on its own if you like) and writes them, with a CSV of the numbers, to `<results>/plots/`. The list at the bottom shows every saved plot. |
 
@@ -106,10 +106,18 @@ Tips:
 - *Find colonies* (step 3, with *Slices* chosen) traces the colonies of a z-stack through its slices and outlines them.
   Click one, or go through them by size, to see it from above and from the side, with its size, depth and dead share.
   See [Colonies in a z-stack](#colonies-in-a-z-stack).
-- Keys: ← → folders, Enter mark checked and go to the next folder, U undo. On step 3: ↑ ↓ images, 1–7 layers, [ ] slices of a z-stack, C colony outlines,
+- Keys: ← → folders, Enter mark checked and go to the next folder, U undo. On step 3: ↑ ↓ images, 1–7 layers, [ ] slices of a z-stack
+  (Shift [ ] 5 slices), C colony outlines, S the suggested look (tap to switch it on and off, or hold to peek),
   two-finger scroll over the image to zoom, drag to move, click or Space for a large view, 0 resets the zoom.
+- Brightness and contrast from the keyboard (step 3): pick a color, then Shift + arrows. G, R and B choose which color's
+  sliders the keys change (B only for a z-stack with brightfield); a light blue band behind its sliders shows it. Clicking a
+  slider, or showing a one-color layer, chooses its color too. Shift ↑ ↓ brightness, Shift ← → contrast, by 5; with
+  Option by 1; held, they repeat. The image changes at once, and the counts are redone once you stop pressing, as after
+  a slider drag. Shift 0 resets the capture (Use for all captures has no key: click it),
+  L leaves the capture out of the plots (or puts it back). Keys never act while you type in a field.
 - Settings (smallest particle size, standard brightness/contrast) are saved in the results folder, so everyone who
-  opens that results folder uses the same ones. Leave the engine on **Python**.
+  opens that results folder uses the same ones. Leave the engine on **Python**. *Brightness suggestions* on the same page
+  belong to this Mac, not to the results folder.
 - If you change a setting, folders processed before show "Process again" on step 1, and steps 3 to 5 have a button for it. Then check and save.
 - If you add, remove, rename or replace scans, the open page notices within about 15 seconds, and the folders concerned show "Process again" too.
   *Process again* (or *Process some again*) beside the main button processes any folders you tick, whether something changed or not.
@@ -195,6 +203,63 @@ Without red there is no live and dead, so the app gives the stained area (% of t
 - Changing any of this means processing the folders again. Areas counted in different ways can't be compared: the plots say so if the
   folders differ, and the methods text says which way was used.
 - Colonies in z-stacks (*Find colonies*) always use Fiji's method.
+
+### Brightness suggestions
+
+The app learns how you set brightness and contrast on step 3, so that after a while the images already look the way you
+want them without small adjustments. It never changes an image by itself.
+
+- **What it learns from:** only what you do on step 3 from this version on: a slider let go, *Reset*, and the captures you
+  looked at and left as they were, counted when you mark the folder checked. Nothing from before, and no z-stacks.
+- **What it learns:** for each experiment (results folder) and each color, how far you move brightness and contrast
+  from the standard, in slider steps. Two ways run side by side: your average correction, and a fit that also looks at
+  the image (how bright its background and its brightest pixels are, and how much of it is above black), so a dim image
+  can get more than a bright one. With few adjustments the fit says the same as the average. Earlier experiments help a
+  new one get started, the more the more alike they are: the same layout (tube cuts or separate places), the same
+  detector gain and laser power, scanned close in time. Another gain counts for nothing.
+- **Off until you turn it on.** Suggestions are off at first (Settings > Brightness suggestions). While off, the app
+  still learns quietly from how you set images, so suggestions are ready as soon as you turn them on; nothing is
+  suggested and nothing leaves the Mac.
+- **When it suggests:** for every capture it makes its guess when you open it, before you change anything, and then
+  sees how many slider steps your setting is from it (the larger of brightness and contrast), and how far it is from
+  the standard. Only guesses made from at least 3 of your settings count (an alike earlier experiment's count too); the
+  first ones say little. It suggests when, over the last 6 of these (at least 3), the middle gap is within the
+  threshold and at most half of what leaving the standard would have missed by (which must be more than 5 steps). So
+  someone who keeps the standard, or sets images with no pattern, gets no suggestions. Once on, it stays on until the
+  middle gap rises above 1.5 times the threshold, the guesses are no closer than the standard, or 3 guesses in a row are
+  that far (a change of mind); it doesn't flicker on and off. Whichever of the two ways has been closer suggests. The
+  threshold is your own precision: for each of your settings, how far it is from the one on the image that measures
+  most nearly the same (the middle of all these pairs), at least 5 steps (brightness 2% of the range, about the
+  smallest change people see) and at most 15. A guess can't be expected to be closer to you than you are to yourself.
+  Someone consistent gets suggestions after about 7 images. A guess equal to the standard isn't shown. The rule was
+  chosen by simulation (`docs/ideas/scripts/suggestion_rule.py`).
+- **A suggestion** is a quiet *Suggested look* label in the top-left corner of the image (it lies over the image, so
+  nothing moves when it comes or goes; none once the sliders are at the suggestion). Press **S**, or click the label, and
+  the image is drawn with the suggested setting, just as while you move a slider, and the sliders and their values show
+  it in blue; **S** or a click again, or **Esc**, goes back. Meanwhile a bar at the bottom of the image says what it is (*Green brightness +12, contrast +6*) with
+  **Use** (or **Enter**). Use works like moving the sliders: the counts are done again, the image loses its check mark,
+  and step 4 shows it as changed, with *Undo*. The label then reads *Suggested · Undo · Use for more captures…*; *Undo*
+  puts the capture back as it was, and it is suggested again. A small blue dot under a capture in the strip marks each
+  capture that took a suggestion. The first time a suggestion appears, a note explains this once (*Got it*). The label
+  is a button for the keyboard and screen readers, and says the suggestion and where it comes from.
+  A suggestion you apply and leave is not learned from, so suggestions never confirm themselves; moving the sliders
+  afterwards makes it your own choice again.
+- **Use for more captures…** gives each capture its own suggestion, in one go: the rest of the folder, every capture in
+  folders not checked yet (the default), or the whole experiment (checked folders then need checking again), with how
+  many captures each has and about how long redoing their counts takes. Captures you set yourself, or that took a
+  suggestion already, are left as they are; the app's guess for captures never opened is made first, as opening them
+  would. It runs as one job with its progress shown, never while folders are processed (and processing waits for it).
+  Each is recorded as suggested, marked by the blue dot, and can be undone on step 3 or, if the folder was saved before,
+  on step 4.
+- **The record:** a range taken from a suggestion is saved in `run_info.json` under `adjusted` with
+  `"source": "suggested"`, the way it was guessed (`method` A: your average, B: the fit) and its numbers. The methods
+  text says how many images had their range set by hand and how many of them from a suggestion.
+- **Settings > Brightness suggestions:** turn it on or off (off, the default: no suggestions, but it still learns), see
+  per color a small line of how close the guesses have been for the open experiment, also while off ("My guesses were
+  within 5 steps of yours for the last 8 images; leaving the standard would have been 12 steps off", or "Still
+  learning: 3 adjustments so far"), and *Forget what was learned*, which asks first.
+- Everything learned is kept in one file on this Mac, `learned_brightness.json` in the app folder next to `app_config.json`
+ . Updates keep it, and nothing of it leaves the Mac. Learning never runs while folders are processed.
 
 ### What step 1 checks
 
@@ -353,6 +418,7 @@ In the results folder itself: `experiment_summary.csv` (all saved folders' summa
 | `cellpipe/particles_ij.py` | the same through real Fiji (pyimagej) |
 | `cellpipe/plots.py` | the plots (matplotlib) |
 | `cellpipe/methods.py` | the methods text on step 4 |
+| `cellpipe/learn.py` | learns how the person on this Mac sets brightness and contrast, and suggests it (`learned_brightness.json`) |
 | `start.py` | starts the app and installs updates (`Start.command` and `Start.bat` run it) |
 | `cellpipe/launcher.py` | makes the app in `/Applications` on a Mac (`~/Applications` on a standard account) (Info.plist, icon `web/AppIcon.icns`, a script that runs `start.py`); not in a `git clone` |
 | `cellpipe/report.py` | the text for *Report a problem* |

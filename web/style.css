@@ -257,6 +257,16 @@ td b{white-space:nowrap}
 .ch .adj .acts>*{padding-top:6px;vertical-align:baseline}
 .ch .adj .acts th{font-weight:400}
 .ch .adj .acts div{display:flex;flex-wrap:wrap;gap:2px 16px}
+/* the color the slider keys change: a soft band behind its name and sliders, a little wider than them (as a
+   selected group in a Mac sidebar); opaque, so where the edges overlap the next row nothing gets darker */
+.ch .adj tr[data-kch]:not(.grp)+tr[data-kch]>*{padding-bottom:5px}   /* contrast: room under the sliders, kept for every color so nothing moves */
+/* The color the keys change: a small blue dot before its name. It sits in the margin, so nothing moves when the
+   choice changes. */
+.ch .adj tr.grp>td{position:relative}
+.ch .adj tr.grp.kon>td::before{content:"";position:absolute;left:-11px;top:calc(50% + 3px);width:5px;height:5px;margin-top:-2.5px;border-radius:50%;background:var(--live)}
+.loask kbd{font-size:11px;padding:0 4px}
+.ch .adj .ask{margin:6px 0 2px;padding:7px 10px;border:1px solid var(--live);border-radius:8px;color:var(--ink);line-height:1.7}
+.ch .adj .ask span{white-space:nowrap}
 
 /* step 3: one dot per capture */
 .strip{display:grid;grid-template-columns:60px minmax(0,1fr);gap:0 12px;align-items:center;margin-top:8px;font-size:13.5px;line-height:21px}
@@ -624,8 +634,15 @@ span.pp{opacity:.7}
 .keyl>span{white-space:nowrap}
 .keyl b{font-weight:400;color:var(--ink)}
 .keyl .end{margin-left:auto}
-.keyson{padding-bottom:42px}
-.keyson #say{bottom:60px}
+.keyson{padding-bottom:var(--keysh,42px)}
+.keyson #say{bottom:calc(var(--keysh,42px) + 18px)}
+/* step 3: the key list in three columns */
+.kcols{display:flex;flex-wrap:wrap;gap:4px 48px;width:100%}
+.kcols h4{margin:2px 0 4px;font-size:13px;font-weight:500;color:var(--ink)}
+.kcols table{width:auto;border-collapse:collapse}
+.kcols td{padding:1px 18px 1px 0;border:0;vertical-align:baseline;white-space:nowrap}
+.kcols td:last-child{color:var(--ink)}
+.keyl:has(.kcols){align-items:flex-start;flex-wrap:nowrap}
 .nextf{margin-left:auto}
 @media(hover:none) and (pointer:coarse){.kh,#keysbtn{display:none}}
 /* one line of folders, for experiments with many */
@@ -783,3 +800,54 @@ span.pp{opacity:.7}
 .fgl dd{font-variant-numeric:normal}
 .fg .tree{margin-top:6px}
 @media(max-width:700px){.fchg{grid-template-columns:auto minmax(0,1fr)}.fchg .do{grid-column:2;justify-self:start;text-align:left}.fg{grid-template-columns:minmax(0,1fr)}}
+
+/* brightness suggestions (option A): a quiet "Suggested look" label in the top-left corner of the image, a bar at its
+   bottom while the suggestion is shown, and after it was used "Suggested · Undo · Use for more captures…". All of it
+   lies over the image, so nothing moves when it comes or goes. The image is always dark: the same in both modes. */
+#sugbox{position:absolute;inset:0;pointer-events:none;z-index:2;font-size:12.5px;line-height:1.4;color:#ededee}
+#sugbox>*{pointer-events:auto}
+#sugbox .vh{pointer-events:none}
+.sugl,.sugbar,.sugnote{position:absolute;background:rgb(18 19 20 / .72);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);border:1px solid rgb(255 255 255 / .16);border-radius:6px;cursor:default}
+.sugl{top:10px;left:10px;padding:2px 8px;color:#c9ccd1;letter-spacing:.01em;cursor:pointer;user-select:none;-webkit-user-select:none;touch-action:none}
+.sugl:hover{color:#ededee;border-color:rgb(255 255 255 / .3)}
+.sugl.on{color:#8ba4ff;border-color:rgb(139 164 255 / .55)}
+.sugl.done{display:flex;align-items:center;gap:6px;cursor:default;color:#c9ccd1}
+.sugl.done button{color:#8ba4ff;text-decoration:underline;text-decoration-color:rgb(139 164 255 / .45);text-underline-offset:3px}
+.sugbar{left:10px;bottom:10px;max-width:calc(100% - 20px);display:flex;align-items:center;gap:12px;padding:6px 6px 6px 11px;border-radius:9px;font-size:13px}
+.sugbar .sgd{display:inline-block;width:8px;height:8px;border-radius:50%;background:#8ba4ff;margin-right:7px;vertical-align:0}
+.sgs{color:#9da1a7;font-size:12px}
+.sgu{background:#ededee;color:#111213;border-radius:6px;padding:2px 12px;font-size:13px;font-weight:500}
+.sgu:hover{background:#fff}
+.sugnote{top:40px;left:10px;width:min(330px,calc(100% - 20px));padding:11px 13px;border-radius:9px;color:#c9ccd1;line-height:1.5}
+.sugnote b{display:block;color:#ededee;font-weight:500}
+.sugnote kbd{background:#2a2d31;color:#ededee;box-shadow:inset 0 -1px #4b4f55}
+.sugnote span{display:block;text-align:right;margin-top:8px}
+/* while it is shown: the sliders and values it would set, in blue */
+.ch .adj input.sv{accent-color:var(--live)}
+.ch .adj output.sv,.ch .adj td.sv{color:var(--live)!important}
+/* the strip: a small blue dot under each capture that took a suggestion */
+.cdots .cd.sg{position:relative}
+.cdots .cd.sg::after{content:"";position:absolute;left:50%;top:calc(100% + 6px);width:4px;height:4px;margin-left:-2px;border-radius:50%;background:var(--live)}
+/* Use for more captures */
+#sugmore{width:min(520px,calc(100vw - 32px))}
+#sugmore h2{margin:0 0 4px;font-size:17px}
+.sgopts{margin:12px 0 0}
+.sgopt{display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:2px 8px;padding:9px 0;border-top:1px solid var(--line);align-items:center;cursor:pointer}
+.sgopt:first-child{border-top:0}
+.sgopt input{margin:0;width:15px;height:15px;min-height:0;accent-color:var(--ink)}
+.sgopt:has(input:disabled){color:var(--soft);cursor:default}
+.sgopt .n{font-variant-numeric:tabular-nums;color:var(--soft)}
+.sgopt .d{grid-column:2/4;font-size:12.5px;color:var(--soft)}
+.sgsum{background:var(--tint);border-radius:8px;padding:10px 12px;margin:12px 0 16px;line-height:1.55;min-height:4.65em}
+.sgfoot{display:flex;justify-content:flex-end;align-items:center;gap:8px;margin:0}
+#sugmore .prog{margin-top:14px}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.learn .lrows{display:grid;gap:10px;margin:12px 0}
+.learn .lrow{display:grid;grid-template-columns:52px 200px minmax(0,1fr);gap:14px;align-items:center}
+.learn .lrow p{margin:0;max-width:44ch}
+.gapc circle.over{fill:none;stroke:var(--soft);stroke-width:1}
+.gapc .thr{stroke:var(--edge);stroke-dasharray:3 3}
+.gapc circle{fill:var(--soft)}
+.gapc polyline{fill:none;stroke:var(--ink);stroke-width:1.5;stroke-linejoin:round}
+.gapc.on polyline{stroke:var(--live)}
+@media(max-width:720px){.learn .lrow{grid-template-columns:52px minmax(0,1fr)}.learn .lrow p{grid-column:1/-1}}

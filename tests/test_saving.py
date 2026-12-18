@@ -161,3 +161,55 @@ def test_choices_for_single_scans_still_keep_the_same_files(tmp_path):
     final, _ = first_save(tmp_path)
     r = pipeline.save_folder(results(tmp_path / "w2" / "A", settings={"scans": {"A": {"Captured 9": {"turn": 90}}}, "ignore": {"A": ["x"]}}), final, "2")
     assert "images/Captured_composite.png" in r["kept"]
+
+
+def test_an_earlier_save_is_never_lost_when_the_swap_and_its_undo_fail(tmp_path, monkeypatch):
+    """Windows: another program holds a file, so moving the new save in fails, and so does putting the earlier one
+    back. The earlier save is then only beside the results; the next save must put it back, never delete it."""
+    final, _ = first_save(tmp_path)
+    was = contents(final)
+    work = results(tmp_path / "w2" / "A", b="green")
+    want, old = contents(work), os.path.join(os.path.dirname(work), ".A.old")
+    real, held = os.rename, [True]
+
+    def rename(a, b):
+        if held[0] and os.path.abspath(b) == os.path.abspath(final):
+            raise PermissionError("in use")
+        return real(a, b)
+    monkeypatch.setattr(pipeline.os, "rename", rename)
+    monkeypatch.setattr(pipeline.time, "sleep", lambda s: None)
+    with pytest.raises(OSError, match="safe in"):
+        pipeline.save_folder(work, final, "2")
+    assert not os.path.exists(final) and contents(old) == was and os.path.exists(os.path.join(work, "summary.csv"))
+    held[0] = False                                         # the other program let go
+    pipeline.save_folder(work, final, "2")                  # puts the earlier save back first, then saves
+    assert contents(final) == want and not os.path.exists(old)
+    assert json.load(open(os.path.join(final, "run_info.json")))["saved_token"] == "2"
+
+
+def test_while_the_earlier_save_cant_be_put_back_nothing_is_deleted(tmp_path, monkeypatch):
+    final, _ = first_save(tmp_path)
+    was = contents(final)
+    old = os.path.join(str(tmp_path / "w2"), ".A.old")
+    os.makedirs(os.path.dirname(old))
+    os.rename(final, old)                                    # as a failed swap leaves it
+    work = results(tmp_path / "w2" / "A", b="green")
+    monkeypatch.setattr(pipeline, "_rename", lambda a, b, tries=5: (_ for _ in ()).throw(PermissionError("in use")))
+    with pytest.raises(OSError, match="couldn't be put back"):
+        pipeline.save_folder(work, final, "2")
+    assert contents(old) == was                              # still there, untouched
+
+
+def test_a_held_file_is_tried_again(tmp_path, monkeypatch):
+    real, n = os.rename, []
+
+    def rename(a, b):
+        n.append(1)
+        if len(n) < 3:
+            raise PermissionError("in use")
+        return real(a, b)
+    monkeypatch.setattr(pipeline.os, "rename", rename)
+    monkeypatch.setattr(pipeline.time, "sleep", lambda s: None)
+    (tmp_path / "a").mkdir()
+    pipeline._rename(str(tmp_path / "a"), str(tmp_path / "b"))
+    assert len(n) == 3 and (tmp_path / "b").is_dir()

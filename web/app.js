@@ -119,11 +119,11 @@ const layerSrc=(name,file,f)=>layer==='counted'?`/api/counted?folder=${encodeURI
 // Image viewer. Two-finger scroll (or pinch) over the image zooms at the cursor, drag moves,
 // a click opens a large view. The zoom is kept per page, so the next capture shows the same spot.
 let Z={s:1,x:0,y:0},big=false,V;   // scale, and offset as a fraction of the image width
-function viewer(name,f,cur,keys,note,off=[],depth=''){
+function viewer(name,f,cur,keys,note,off=[],depth='',over=''){
   if(!keys.includes(layer))layer=keys[0];
   const src=onSlices()?sliceSrc(name,cur):layerSrc(name,cur.file,f);
   return {bar:`<nav class="seg vbar" aria-label="Layer">${keys.map((k,i)=>`<button data-layer="${k}" aria-pressed="${k===layer}" data-tip="Key" data-key="${i+1}">${LAYERS[k][0]}</button>`).join('')}${off.map(k=>`<button class="noscan" aria-disabled="true" data-tip="Slices are read from the scans. ${RO()?getScans():cur.away?'This one is offloaded: download the scans on step 1.':'This z-stack has changed or is gone.'}">${LAYERS[k][0]}</button>`).join('')}</nav>`,
-    img:`<div class="view" id="view"><img src="${src}" alt="${esc(cur.file)}, ${LAYERS[layer][0]}" draggable="false" decoding="sync" data-rot="${layer==='orig'?cur.rotation_ccw_deg||0:0}">${colSvg(name,cur)}</div>`,
+    img:`<div class="view" id="view"><img src="${src}" alt="${esc(cur.file)}, ${LAYERS[layer][0]}" draggable="false" decoding="sync" data-rot="${layer==='orig'?cur.rotation_ccw_deg||0:0}">${colSvg(name,cur)}${over}</div>`,
     note:`<div class="vnotes">${depth||''}${note?`<p class="small soft vnote">${note.trim()}</p>`:''}<span class="small soft zinfo">${zoomed()}</span><button class="icon" data-large aria-label="Large view" data-tip="Large view" data-key="Space"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9" fill="none" stroke="currentColor" stroke-width="1.4"/></svg></button></div>`,
     big:big?`<div class="big-view" id="bigwrap"><div class="big-top"><b>${esc(cur.file)}</b><span class="soft"> ${LAYERS[layer][0]}${Z.s>1.01?`, ${Z.s.toFixed(1)}×`:''}</span>${depth}<span class="small soft keyl">${keysOn?keyList(true):''}</span><button class="text" data-large>Close</button><kbd class="kh">Esc</kbd></div><div class="view" id="bigview"><img src="${src}" alt="" draggable="false" decoding="sync" data-rot="${layer==='orig'?cur.rotation_ccw_deg||0:0}">${colSvg(name,cur)}</div></div>`:''};
 }
@@ -224,15 +224,144 @@ async function download(){const o=begin(base(S.config.input));draw();say('');let
   if(await refresh(o)&&bad)say(bad,9000)}
 function adjRows(cur){if(RO())return `<tr><td colspan="3">${roNote('adjusting brightness and contrast')}</td></tr>`;const z=adj?.std,chs=z?Object.keys(z):green()?['FITC']:['FITC','TRITC'],r=adj,changed=chs.some(c=>r[c][0]!==std(c)[0]||r[c][1]!==std(c)[1]);
   const bc=Object.fromEntries(chs.map(c=>[c,toBC(c,r[c])]));
-  const cell=(ch,k,lab)=>{const off=ch==='TD'&&noTD,v=bc[ch][k==='b'?0:1];return `<td colspan="2"><div class="sl"><input type="range" min="-100" max="100" step="1" value="${Math.max(-100,Math.min(100,v))}" data-bc="${ch}" data-k="${k}" aria-label="${lab}" ${off?'disabled':''}><output>${sgn(v)}</output></div></td>`};
+  const sv=ch=>!z&&SP&&sugNow()?.[ch]?' class="sv"':'';      // a suggestion being looked at: its values in blue
+  const cell=(ch,k,lab)=>{const off=ch==='TD'&&noTD,v=bc[ch][k==='b'?0:1];return `<td colspan="2"><div class="sl"><input type="range" min="-100" max="100" step="1" value="${Math.max(-100,Math.min(100,v))}" data-bc="${ch}" data-k="${k}" aria-label="${lab}" ${off?'disabled':''}${sv(ch)}><output${sv(ch)}>${sgn(v)}</output></div></td>`};
   const raw=!fixedCut()&&S.settings.threshold_on==='raw',noTD=z&&layer!=='zcomp'&&layer!=='slover',tipB='Higher makes the image brighter'+(z||raw?`. It only changes how the image looks${adj.slice?', and is not saved':''}.`:', and more of it counts as stained.'),tipC='Higher makes dark darker and bright brighter'+(z||raw?`. It only changes how the image looks${adj.slice?', and is not saved':''}.`:', which also changes what counts as stained.');
   // one channel per group, each slider across both columns so it is long enough for small moves
-  const group=(ch,name)=>`<tr class="grp"><td colspan="3">${name}${ch==='TD'&&noTD?' <span class="soft">not in this layer</span>':''}</td></tr>
-  <tr><th scope="row">${term('Brightness',tipB)}</th>${cell(ch,'b',name+' brightness')}</tr>
-  <tr><th scope="row">${term('Contrast',tipC)}</th>${cell(ch,'c',name+' contrast')}</tr>
-  <tr><th scope="row" class="small">${ch==='TD'?term('Shows','Greys of the standard picture: 0 is its black, 255 its white.'):'Shows'}</th><td colspan="2" class="small soft" data-range="${ch}">${r[ch][0]} to ${r[ch][1]}</td></tr>`;
+  // the color the slider keys change has a tinted band behind its name and sliders (style.css)
+  const on=keyOn(chs),kc=ch=>` data-kch="${ch}"${ch===on?' class="kon"':''}`;
+  const group=(ch,name)=>`<tr class="grp${ch===on?' kon':''}" data-kch="${ch}"><td colspan="3">${name}${ch==='TD'&&noTD?' <span class="soft">not in this layer</span>':''}</td></tr>
+  <tr${kc(ch)}><th scope="row">${term('Brightness',tipB)}</th>${cell(ch,'b',name+' brightness')}</tr>
+  <tr${kc(ch)}><th scope="row">${term('Contrast',tipC)}</th>${cell(ch,'c',name+' contrast')}</tr>
+  <tr><th scope="row" class="small">${ch==='TD'?term('Shows','Greys of the standard picture: 0 is its black, 255 its white.'):'Shows'}</th><td colspan="2" class="small soft" data-range="${ch}"${sv(ch)}>${r[ch][0]} to ${r[ch][1]}</td></tr>`;
   return `<tbody class="adj">${chs.map(c=>group(c,{FITC:'Green',TRITC:'Red',TD:'Brightfield'}[c])).join('')}
-  <tr class="acts"><th scope="row" class="small soft">0 is standard</th><td colspan="2" class="small"><div>${changed?`<button class="text" data-adjreset data-tip="Back to the standard for this image only">Reset</button>`:''}${!z&&changed?`<button class="text" data-adjall data-tip="Use these settings for every capture in ${esc(adj?.name)}">Use for all captures</button>`:''}</div></td></tr></tbody>`}
+  <tr class="acts"><th scope="row" class="small soft">0 is standard</th><td colspan="2" class="small"><div>${changed?`<span><button class="text" data-adjreset data-tip="Back to the standard for this image only">Reset</button></span>`:''}${!z&&changed?`<span><button class="text" data-adjall data-tip="Use these settings for every capture in ${esc(adj?.name)}">Use for all captures</button></span>`:''}</div></td></tr></tbody>`}
+// ---------- brightness suggestions (cellpipe/learn.py). Asking for one when a capture is shown also makes the app's guess
+// for it, before anything is changed there. A suggestion is applied only with a click, like a slider moved by hand.
+const SUG={};let LEARN=null,learnAsked=0,forgetAsk=false;
+const sugKey=(name,file)=>`${name}/${file}/${row(name)?.version||''}`;
+// asked also when suggestions are off: the app learns quietly, and the answer then has no suggestion
+function askSug(name,file){const f=row(name);if(RO()||!f||f.status!=='done')return;const k=sugKey(name,file);if(SUG[k])return;
+  SUG[k]={loading:true};const ks=Object.keys(SUG);if(ks.length>80)delete SUG[ks[0]];
+  api(`/api/learn?folder=${encodeURIComponent(name)}&file=${encodeURIComponent(file)}`).then(r=>{SUG[k]=r;LEARN={...(LEARN||{}),on:r.on};
+    if(adj&&!adj.std&&adj.name===name&&adj.file===file)paintSug()}).catch(()=>{delete SUG[k]})}
+// Option A, "Suggested look": a quiet label in the corner of the image when the app has a suggestion for this capture.
+// S, or a click on the label, switches it on: the image is drawn with the suggested setting, as while a slider is moved
+// (previewAdj), and the sliders show its values in blue; S or a click again, or Esc, goes back. Use, or Enter meanwhile,
+// takes it as a slider let go would. Nothing moves when it comes or goes: it lies over the image.
+const sugNow=()=>!adj||adj.std||adj.slice||LEARN?.on===false?null:SUG[sugKey(adj.name,adj.file)]?.suggestion||null;
+const clampS=v=>Math.max(-100,Math.min(100,v)),SUGK={b:'brightness',c:'contrast'};
+// [channel, b|c, value] for each slider that isn't at the suggestion yet
+function sugMarks(s){if(!s)return [];const now=SP?SP.was:adj;return Object.keys(s).filter(c=>now[c]).flatMap(c=>['b','c'].map(k=>[c,k,clampS(s[c][SUGK[k]])]).filter(([,k,v])=>v!==clampS(toBC(c,now[c])[k==='b'?0:1])))}
+const sugFrom=()=>{const s=sugNow(),chs=Object.keys(s||{}),n=Math.max(0,...chs.map(c=>s[c].from)),b=Math.max(0,...chs.map(c=>s[c].before));return `from your last ${plural(n,'choice')}${b?` and ${b} in similar experiments`:''}`};
+const sugWords=()=>{const s=sugNow();return Object.keys(s||{}).map(c=>`${CHN[c]} brightness ${sgn(s[c].brightness)}, contrast ${sgn(s[c].contrast)}`).join('; ')};
+let SP=null;            // the suggestion being looked at: {name, file, was: the ranges before}
+const PREV={};          // name/file -> the ranges before a suggestion was taken there, for Undo
+const tookSug=(name,file)=>D[name]?.run_info?.adjusted?.[file]?.source==='suggested';
+const SUGNOTE='sugnote',noted=()=>{try{return !!localStorage.getItem(SUGNOTE)}catch(e){return true}},
+  noteDone=()=>{try{localStorage.setItem(SUGNOTE,'1')}catch(e){}};
+const flatLayer=()=>layer==='TD'||layer==='counted'&&!fixedCut();     // layers a slider being moved doesn't redraw
+// what lies over the image (#sugbox): the label, the bar while the suggestion is shown, or after it was used, Undo
+function sugBox(){if(!adj||adj.std||adj.slice||RO())return '';const s=sugNow();
+  if(s&&(SP||sugMarks(s).length)){const say=`Suggested look: ${sugWords()}, ${sugFrom()}.`;
+    return `<button type="button" class="sugl${SP?' on':''}" data-sugl aria-pressed="${!!SP}" aria-label="${esc(SP?'Suggested look, shown. Enter uses it; S, Escape or a click goes back.':say+' Press S, or click, to see it.')}">Suggested look</button>${SP?
+      `<div class="sugbar"><span><i class="sgd" aria-hidden="true"></i>${esc(cap(sugWords()))}${flatLayer()?' <span class="sgs">(not drawn in this layer)</span>':''}</span><span class="sgs">S or Esc to go back</span><button type="button" class="sgu" data-sugapply>Use</button></div>`
+      :noted()?'':`<div class="sugnote" role="note"><b>The app has learned how you set brightness here.</b> Press <kbd>S</kbd>, or click <i>Suggested look</i>, to see its suggestion for this capture, and again to go back. Nothing changes until you click Use. Turn it off in Settings → Brightness suggestions.<span><button type="button" class="sgu" data-sugnote>Got it</button></span></div>`}<span class="vh" aria-live="polite">${esc(SP?'Showing the suggestion: '+sugWords():say)}</span>`}
+  if(tookSug(adj.name,adj.file))return `<div class="sugl done"><span>Suggested</span><span aria-hidden="true">·</span><button type="button" data-sugundo>Undo</button><span aria-hidden="true">·</span><button type="button" data-sugmore>Use for more captures…</button></div>`;
+  return ''}
+// after a suggestion arrives, a slider moves or the suggestion is shown or hidden
+function paintSug(){const b=$('#sugbox');if(b)show(b,sugBox());tipAgain()}
+// the sliders, their values and ranges as adj is now; blue while a suggestion is shown
+function setSliders(){const s=SP&&sugNow();['FITC','TRITC'].forEach(ch=>{if(!adj?.[ch])return;const bc=toBC(ch,adj[ch]),on=!!s?.[ch];
+  ['b','c'].forEach((k,i)=>{const t=$(`.adj [data-bc="${ch}"][data-k="${k}"]`);if(!t)return;t.value=clampS(bc[i]);t.classList.toggle('sv',on);const o=t.closest('.sl').querySelector('output');o.textContent=sgn(bc[i]);o.classList.toggle('sv',on)});
+  const sh=$(`.adj [data-range="${ch}"]`);if(sh){sh.textContent=adj[ch].join(' to ');sh.classList.toggle('sv',on)}})}
+function sugShow(){const s=sugNow();if(!s||SP||!sugMarks(s).length)return false;
+  SP={name:adj.name,file:adj.file,was:{FITC:adj.FITC,TRITC:adj.TRITC}};
+  Object.keys(s).forEach(c=>{if(adj[c])adj[c]=[...s[c].range]});noteDone();setSliders();previewAdj();paintSug();return true}
+function sugHide(){if(!SP)return;const w=SP;SP=null;
+  if(adj&&adj.name===w.name&&adj.file===w.file){adj.FITC=w.was.FITC;adj.TRITC=w.was.TRITC;setSliders();
+    if(held&&sameImage(held,adj))previewAdj();else document.querySelectorAll('#view canvas.live,#bigview canvas.live').forEach(c=>c.remove())}
+  paintSug()}
+// the page drawn again while the suggestion is shown: it stays shown, on the same capture
+function sugAgain(){if(!SP)return;const s=sugNow();if(!adj||adj.name!==SP.name||adj.file!==SP.file||!s){SP=null;return}
+  SP.was={FITC:adj.FITC,TRITC:adj.TRITC};Object.keys(s).forEach(c=>{if(adj[c])adj[c]=[...s[c].range]})}
+async function applySug(){if(!adj||adj.std||adj.slice)return;const a=adj,was=SP&&SP.name===a.name&&SP.file===a.file?SP.was:{FITC:a.FITC,TRITC:a.TRITC};SP=null;dropAdj();
+  try{const d=await api('/api/adjust',{folder:a.name,file:a.file,suggested:true});PREV[`${a.name}/${a.file}`]=was;gotAdj(a.name,d);
+    say('Suggestion used, counts redone',3000);draw()}catch(e){say(e.message,6000);draw()}}
+// Undo, on step 3: back to the ranges before, as if the suggestion had never been taken (so it is suggested again)
+async function undoSug(){if(!adj||adj.std||adj.slice)return;const a=adj,k=`${a.name}/${a.file}`,r=PREV[k];dropAdj();
+  try{const d=await api('/api/adjust',{folder:a.name,file:a.file,ranges:r?green()?{FITC:r.FITC}:{FITC:r.FITC,TRITC:r.TRITC}:null,unsuggest:true});delete PREV[k];gotAdj(a.name,d);
+    say('Suggestion undone',3000);draw()}catch(e){say(e.message,6000);draw()}}
+function gotAdj(name,d){D[name]=d;const f=row(name);if(f)Object.assign(f,{version:d.version,saved:d.saved,changed:d.changed,adjusted:d.adjusted,qc:d.qc,green:d.green,red:d.red,stained:d.stained,checks:d.checks,checked_at:d.checked_at,seen:d.seen,recheck:d.recheck})}
+// S switches the suggested look on and off, Enter uses it, Esc goes back. Before the other keys of the page.
+const sKey=e=>(e.key==='s'||e.key==='S')&&!e.metaKey&&!e.ctrlKey&&!e.altKey;
+addEventListener('keydown',e=>{if(route()[0]!=='images'||$('dialog[open]')||e.target.matches?.('input:not([type=range]),select,textarea'))return;
+  if(sKey(e)){if(e.repeat){if(SP)e.preventDefault();return}if(SP){e.preventDefault();sHold=null;sugHide();return}if(sugShow()){e.preventDefault();sHold={at:performance.now()}}}
+  else if(SP&&e.key==='Enter'&&!e.metaKey&&!e.ctrlKey){e.preventDefault();e.stopImmediatePropagation();applySug()}
+  else if(SP&&e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();sugHide()}},true);
+// The label: a click (or Enter or Space on it) switches the suggested look on and off. Nothing over the image starts a
+// drag or opens the large view.
+// A short tap of S, or a click, switches it; held longer than HOLD ms (S, or a press on the label), it is shown while
+// held and goes back when let go.
+const HOLD=250;let sHold=null,sNoClick=false;   // sHold: when S or a press showed it; sNoClick: that press showed it already
+main.addEventListener('pointerdown',e=>{if(!e.target.closest('#sugbox'))return;e.stopImmediatePropagation();
+  if(e.target.closest('[data-sugl]')&&!e.button&&!SP&&sugShow()){sHold={at:performance.now(),ptr:true};sNoClick=true}});
+addEventListener('pointerup',()=>{const h=sHold;if(!h?.ptr)return;sHold=null;setTimeout(()=>{sNoClick=false});if(performance.now()-h.at>HOLD&&SP)sugHide()});
+addEventListener('keyup',e=>{const h=sHold;if(!h||h.ptr||e.code!=='KeyS'&&e.key.toLowerCase()!=='s')return;sHold=null;if(performance.now()-h.at>HOLD&&SP)sugHide()});
+main.addEventListener('click',e=>{const l=e.target.closest('[data-sugl]');if(!l)return;if(sNoClick){sNoClick=false;return}SP?sugHide():sugShow()});
+// "Use for more captures": each capture its own suggestion, as one job; the counts come from the app
+let MORE=null;
+const secs=t=>t<50?`${Math.max(5,Math.round(t/5)*5)} seconds`:t<90?'a minute':`${Math.round(t/60)} minutes`;
+async function openMore(){const name=adj?.name;if(!name)return;let g=$('#sugmore');
+  if(!g){g=document.createElement('dialog');g.id='sugmore';g.setAttribute('aria-labelledby','sugmoreh');document.body.append(g);
+    g.addEventListener('click',moreClick);g.addEventListener('change',e=>{if(e.target.name==='sugscope'){MORE.pick=e.target.value;drawMore()}});
+    g.addEventListener('close',()=>{if(MORE?.job?.running)say('Using the suggestions goes on. The page is drawn again when it is done.',5000);else MORE=null})}
+  MORE={name,pick:'unchecked',sc:null};drawMore();g.showModal();
+  try{MORE.sc=await api('/api/suggest?folder='+encodeURIComponent(name));if(!MORE.sc.unchecked.n)MORE.pick=MORE.sc.folder.n?'folder':'all';drawMore()}catch(e){if(MORE){MORE.err=e.message;drawMore()}}}
+function drawMore(){const g=$('#sugmore');if(!g||!MORE)return;const M=MORE,s=M.sc,j=M.job,two=!green();
+  const head=`<h2 id="sugmoreh">Use the suggested settings for more captures</h2>`;
+  if(j){const pct=j.total?Math.round(100*j.done/j.total):0;
+    g.innerHTML=head+(j.running?`<p class="small soft">Each capture gets its own suggestion, and its counts are redone.</p><div class="prog"><div class="line"><i style="width:${pct}%"></i></div><p class="small">${j.total?`${j.done} of ${plural(j.total,'capture')}`:'Making the guesses'}${j.current?` · ${esc(j.current)}`:''}</p></div><div class="actions sgfoot"><button class="btn quiet" data-moreclose>Close</button><span class="small soft">It goes on if you close this.</span></div>`
+      :`<p>${j.used?`Used the suggestion for ${plural(j.used,'capture')}${j.folders.length?` in ${j.folders.map(esc).join(', ')}`:''}.`:'No capture had a suggestion left.'}${j.problem?` <span class="warn">${esc(j.problem)}</span>`:''}</p><p class="small soft">Each is marked with a blue dot under it on step 3, where Undo puts it back; folders saved before list them on step 4.</p><div class="actions sgfoot"><button class="btn" data-moreclose>Close</button></div>`);
+    return}
+  const opt=(k,t,c,d)=>`<label class="sgopt"><input type="radio" name="sugscope" value="${k}" ${M.pick===k?'checked':''} ${c?.n?'':'disabled'}><span>${t}</span><span class="n">${c?plural(c.n,'capture'):'…'}</span>${d?`<span class="d">${d}</span>`:''}</label>`;
+  const fl=c=>c.folders.length>6?`${c.folders.slice(0,5).map(esc).join(', ')} and ${c.folders.length-5} more`:c.folders.map(esc).join(', ');
+  const c=s?.[M.pick],b=c?.brightness,by=b?b[0]===b[1]?sgn(b[0]):`${sgn(b[0])} to ${sgn(b[1])}`:'';
+  g.innerHTML=head+`<p class="small soft">Each capture gets its own suggestion; captures you set yourself are left as they are.</p>
+    ${M.err?`<p class="warn">${esc(M.err)}</p>`:''}<div class="sgopts">${opt('folder',`The rest of ${esc(M.name)}`,s?.folder)}${opt('unchecked','Every capture not checked yet',s?.unchecked,s?.unchecked.n?`In ${plural(s.unchecked.folders.length,'folder')}: ${fl(s.unchecked)}`:'')}${opt('all','The whole experiment',s?.all,s?.all.checked?`Includes ${s.all.checked} in ${plural(s.all.checked_folders,'checked folder')}; ${s.all.checked_folders===1?'that folder':'those folders'} will need checking again`:'')}</div>
+    <div class="sgsum small">${!s?'Counting the captures with a suggestion…':!c?.n?'No captures with a suggestion here.':`${two?'Green and red are':'Green is'} set per capture, as suggested (brightness ${by}).<br>Counts are redone for ${c.n===1?'this capture':`these ${c.n} captures`}, about ${secs(c.n*s.each)}.<br>Each is marked <span class="live">suggested</span>; undo any of them on step 3 or 4 before saving.`}</div>
+    <div class="actions sgfoot"><button class="btn quiet" data-moreclose>Cancel</button><button class="btn" data-morego ${c?.n&&!s?.job?.running&&!job.running?'':'disabled'}>Use for ${c?plural(c.n,'capture'):'…'}</button></div>`}
+async function moreClick(e){const b=e.target.closest('button');if(!b)return;const g=$('#sugmore');
+  if('moreclose' in b.dataset)g.close();
+  else if('morego' in b.dataset){try{MORE.job=await api('/api/suggest',{scope:MORE.pick,folder:MORE.name});drawMore();watchMore()}catch(err){MORE.err=err.message;drawMore()}}}
+function watchMore(){const t=setInterval(async()=>{let j;try{j=await api('/api/suggest')}catch(e){return}if(MORE)MORE.job=j;
+  if(!j.running){clearInterval(t);F=await api('/api/folders');j.folders.forEach(n=>delete D[n]);const open=route()[1].split('/')[0];if(open&&!D[open])await load(open);
+    Object.keys(SUG).forEach(k=>delete SUG[k]);if(!$('#sugmore')?.open)say(`Used the suggestion for ${plural(j.used,'capture')}`,4000);draw()}
+  drawMore()},500)}
+function askLearn(){if(learnAsked&&performance.now()-learnAsked<2000)return;learnAsked=performance.now();
+  api('/api/learn').then(r=>{LEARN=r;const b=$('#learnbox');if(b)b.outerHTML=learnBox()}).catch(()=>{})}
+// The scale always shows the threshold in the lower half and every gap up to 4 times it; a gap beyond that is drawn
+// hollow at the top edge, so the chart never claims a far guess was within the threshold.
+function gapChart(c,thr){const g=c.gaps.slice(-40),m=c.medians.slice(-40),W=200,H=40,top=Math.min(4*thr,Math.max(2*thr,...g)),n=Math.max(g.length,10),
+    x=i=>(4+(W-8)*i/(n-1)).toFixed(1),y=v=>(H-4-(H-8)*Math.min(v,top)/top).toFixed(1);
+  return `<svg class="gapc${c.on?' on':''}" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="How far my guesses were from your settings, image by image"><line class="thr" x1="0" x2="${W}" y1="${y(thr)}" y2="${y(thr)}"/>${g.map((v,i)=>`<circle cx="${x(i)}" cy="${y(v)}" r="2"${v>top?' class="over"':''}/>`).join('')}${m.length>1?`<polyline points="${m.map((v,i)=>`${x(i)},${y(v)}`).join(' ')}"/>`:''}</svg>`}
+// One sentence per color, in the words of the rule (cellpipe/learn.py): warm guesses only, the middle of the last few,
+// within the threshold and clearly closer than leaving the standard.
+function learnLine(c,L){const t=c.threshold||L.threshold,step=plural(t,'step'),off=L.on===false?' Turn suggestions on above to see them on step 3.':' Suggesting on step 3.';
+  if(c.on)return `My guesses were within ${step} of yours ${c.close?`for the last ${plural(c.close,'image')}`:'lately'}${c.before&&c.choices<L.window?', counting similar experiments':''}; leaving the standard would have been ${Math.round(c.nothing)} steps off.${off}`;
+  if(!c.choices)return 'Still learning: no adjustments yet.';
+  if(c.gaps.length<L.least)return `Still learning: ${plural(c.choices,'adjustment')} so far. My guesses count from the ${ord(L.warm+1)} on.`;
+  if(c.nothing!=null&&c.nothing<=L.floor)return 'You mostly keep the standard here, so there is nothing to suggest.';
+  if(c.now<=t)return `My guesses were ${Math.round(c.now)} steps from yours lately, but leaving the standard was nearly as close (${Math.round(c.nothing)} steps), so there is nothing worth suggesting yet.`;
+  return `Still learning: my guesses were ${Math.round(c.now)} steps from yours lately. Suggestions start when they are within ${step}.`}
+const ord=n=>n+(n%10===1&&n%100!==11?'st':n%10===2&&n%100!==12?'nd':n%10===3&&n%100!==13?'rd':'th');
+function learnBox(){const L=LEARN,chs=Object.entries(L?.channels||{});
+  return `<section class="part learn" id="learnbox"><h2>Brightness suggestions</h2>
+  <div class="seg" style="margin:0 0 8px"><button data-learnon="1" aria-pressed="${L?.on!==false}">On</button><button data-learnon="0" aria-pressed="${L?.on===false}">Off</button></div>
+  <p class="small soft">The app watches how you set brightness and contrast on step 3, and images you look at and leave as they are, for each experiment. When on, and once its guesses are close to yours, <i>Suggested look</i> appears in the corner of the image: press <kbd>S</kbd>, or click it, to see the image with the suggested setting (again to go back), and click Use to take it. Nothing changes until you click Use. Off: no suggestions; it still learns from how you set images, on this Mac only.</p>
+  <div class="lrows">${!L?'<p class="small soft">…</p>':chs.length?chs.map(([c,x])=>`<div class="lrow"><span class="small">${{FITC:'Green',TRITC:'Red'}[c]}</span>${gapChart(x,x.threshold||L.threshold)}<p class="small">${learnLine(x,L)}</p></div>`).join(''):`<p class="small">Still learning: no adjustments in ${esc(L.experiment||'this experiment')} yet.</p>`}</div>
+  ${chs.length?`<p class="small soft">Dots: how many slider steps my guess for each image was from yours, once I had ${L.warm} of your settings to go by. Line: the middle of the last ${L.window}. Dashed: how close counts as right: as close as your own settings are on images that look alike, at least ${L.floor||L.threshold} and at most ${L.cap} steps (${L.floor||L.threshold} is about the smallest change you see). Suggestions start when the line is under it and my guesses are at most half as far from yours as the standard is; they stop when the line rises above 1½ times it, or ${L.quick} guesses in a row are that far.</p>`:''}
+  <div class="actions">${forgetAsk?`<span class="small">Forget everything learned on this Mac, for every experiment? It starts again from your next adjustment.</span><button class="btn quiet" data-forget>Forget</button><button class="text" data-forgetask="0">Keep it</button>`:'<button class="text" data-forgetask="1">Forget what was learned…</button>'}</div></section>`}
 async function previewAdj(){if(!adj)return;if(adj.slice){const [name,z]=shownStack();if(z){sliceAt(name,z).ranges=Object.fromEntries(Object.keys(adj.std).map(c=>[c,adj[c]]));showSlice()}return}if(adj.std)return previewStack();const r=await rawData(adj.name,adj.file).catch(e=>{say(e.message,5000)});if(!r||!adj)return;
   const views=[...document.querySelectorAll('#view,#bigview')];if(!views.length)return;
   const n=r.w*r.h,G=r.d.subarray(0,n),two=r.d.length>n,R=two?r.d.subarray(n,2*n):G,[gl,gh]=adj.FITC,[rl,rh]=adj.TRITC,gs=255/(gh-gl),rs=255/(rh-rl);
@@ -258,10 +387,56 @@ async function commitAdj(all,a=adj){if(!a)return;const over=()=>{if(held===a)hel
   try{const d=await api('/api/adjust',body);D[a.name]=d;over();const f=row(a.name);if(f)Object.assign(f,{version:d.version,saved:d.saved,changed:d.changed,adjusted:d.adjusted,qc:d.qc,green:d.green,red:d.red,stained:d.stained,checks:d.checks,checked_at:d.checked_at,seen:d.seen,recheck:d.recheck});
     if(all)say(`Used for all ${plural(d.summary.length,'capture')}`,4000);draw()}catch(e){over();say(e.message,6000);draw()}}
 async function resetAdj(all){if(!adj)return;dropAdj();if(adj.slice){SLICE[`${adj.name}/${adj.file}`].ranges=null;return draw()}if(adj.std)return setStack(null);const a=adj;try{const d=await api('/api/adjust',{folder:a.name,file:a.file,ranges:null,all:!!all});D[a.name]=d;const f=row(a.name);if(f)Object.assign(f,{version:d.version,saved:d.saved,changed:d.changed,adjusted:d.adjusted,qc:d.qc,green:d.green,red:d.red,stained:d.stained,checks:d.checks,checked_at:d.checked_at,seen:d.seen,recheck:d.recheck});draw()}catch(e){say(e.message,6000)}}
-main.addEventListener('input',e=>{const t=e.target;if(!t.dataset.bc||!adj)return;const ch=t.dataset.bc,q=k=>+document.querySelector(`[data-bc="${ch}"][data-k="${k}"]`).value;
-  adj[ch]=fromBC(ch,q('b'),q('c'));t.parentNode.querySelector('output').textContent=sgn(+t.value);const sh=document.querySelector(`[data-range="${ch}"]`);if(sh)sh.textContent=adj[ch].join(' to ');
-  if(toSend&&!sameImage(toSend,adj))sendAdj();clearTimeout(adjTimer);adjTimer=null;held={...adj};requestAnimationFrame(previewAdj)});
+main.addEventListener('input',e=>{const t=e.target;if(!t.dataset.bc||!adj)return;if(SP){const v=t.value;sugHide();t.value=v}const ch=t.dataset.bc,q=k=>+document.querySelector(`[data-bc="${ch}"][data-k="${k}"]`).value;
+  adj[ch]=fromBC(ch,q('b'),q('c'));t.closest('.sl').querySelector('output').textContent=sgn(+t.value);const sh=document.querySelector(`[data-range="${ch}"]`);if(sh)sh.textContent=adj[ch].join(' to ');
+  paintSug();if(toSend&&!sameImage(toSend,adj))sendAdj();clearTimeout(adjTimer);adjTimer=null;held={...adj};requestAnimationFrame(previewAdj)});
 main.addEventListener('change',e=>{if(!e.target.dataset.bc)return;clearTimeout(adjTimer);toSend=held||{...adj};adjTimer=setTimeout(sendAdj,250)});
+// ---------- the sliders from the keyboard (docs/ideas/step3-keys/keys.md): pick a color, then Shift + arrows.
+// G R B choose the color (also a click on one of its sliders, or a one-color layer); Shift ↑ ↓ brightness, Shift ← →
+// contrast, by 5, with Option by 1. Each press moves the slider as a drag would (the same input, previewAdj at once);
+// 600 ms after the last one the change is sent as a slider let go: one recompute, one undo step, one learned choice.
+// Shift 0 Reset, A Use for all captures (after a one-line ask), L leave out of the plots, Shift [ ] 5 slices.
+let keyCh='FITC',keyPend=false,keyTimer=0;
+const KEYL={FITC:'G',TRITC:'R',TD:'B'},KEYOF={g:'FITC',r:'TRITC',b:'TD'};
+const keyChans=()=>['FITC','TRITC','TD'].filter(c=>$(`.adj [data-bc="${c}"][data-k="b"]`));
+const keyOn=chs=>chs.includes(keyCh)?keyCh:chs[0];
+const roAdj=()=>say(`Results only: adjusting brightness and contrast needs the scans. ${getScans()}`,5000);
+const adjChanged=()=>!!adj&&keyChans().some(c=>adj[c]&&(adj[c][0]!==std(c)[0]||adj[c][1]!==std(c)[1]));
+// the bar and the words beside each color, without drawing the page again (a slider may be held)
+function markKeyCh(){const on=keyOn(keyChans());document.querySelectorAll('.adj [data-kch]').forEach(r=>r.classList.toggle('kon',r.dataset.kch===on));
+}
+function keyPick(ch){if(RO())return roAdj();const cs=keyChans();if(!cs.length)return;
+  if(!cs.includes(ch))return say(ch==='TD'?'No brightfield sliders here':ch==='TRITC'?'No red sliders here':'No green sliders here',2500);
+  keyCh=ch;markKeyCh()}
+// what was moved with the keys goes to the results, as a slider let go
+function flushKeys(){clearTimeout(keyTimer);if(!keyPend)return;keyPend=false;clearTimeout(adjTimer);toSend=held||(adj&&{...adj});sendAdj()}
+function keyAdj(k,dir,fine){if(RO())return roAdj();if(!adj||!$('.adj [data-bc]'))return;if(SP)sugHide();
+  const ch=keyOn(keyChans()),t=$(`.adj [data-bc="${ch}"][data-k="${k}"]`),what=`${cap(CHN[ch])} ${k==='b'?'brightness':'contrast'}`;if(!t)return;
+  if(t.disabled)return;
+  if(keyPend&&!sameImage(held,adj))flushKeys();
+  const v=Math.max(-100,Math.min(100,+t.value+dir*(fine?1:5)));if(v===+t.value)return;
+  t.value=v;t.dispatchEvent(new Event('input',{bubbles:true}));
+  keyPend=true;clearTimeout(keyTimer);keyTimer=setTimeout(flushKeys,600)}
+function keyReset(){if(RO())return roAdj();if(!adj||!$('.adj [data-bc]'))return;if(SP)sugHide();
+  if(!adjChanged())return say('This capture is at the standard already',2500);
+  clearTimeout(keyTimer);keyPend=false;resetAdj(false);say('Back to the standard for this capture',2500)}
+function keyLeave(){const b=$('.facts [data-fg="leave"],.facts [data-fg="back"]');
+  if(!b)return say(adj?.std?'A z-stack is not in the plots':'This capture is not used in the means, so it is not in the plots',3500);
+  const back=b.dataset.fg==='back';b.click();if(back)say('Back in the plots',2500)}
+main.addEventListener('pointerdown',e=>{const c=e.target.dataset?.bc;if(c&&c!==keyCh&&!e.target.disabled){keyCh=c;markKeyCh()}});
+main.addEventListener('input',e=>{const c=e.target.dataset?.bc;if(c&&c!==keyCh){keyCh=c;markKeyCh()}});
+main.addEventListener('change',e=>{if(e.target.dataset.bc){clearTimeout(keyTimer);keyPend=false}});   // let go with the pointer: that sends it
+addEventListener('hashchange',flushKeys);   // another capture: what the keys moved here is sent first
+addEventListener('keydown',e=>{if(route()[0]!=='images'||$('dialog[open]')||e.metaKey||e.ctrlKey||e.target.matches?.('input:not([type=range],[type=checkbox],[type=radio]),select,textarea'))return;
+  const k=e.key,c=e.code,sh=e.shiftKey;
+  if(sh&&/^Arrow(Up|Down|Left|Right)$/.test(k)){e.preventDefault();keyAdj(/Up|Down/.test(k)?'b':'c',/Up|Right/.test(k)?1:-1,e.altKey);return}
+  if(e.altKey)return;
+  if(sh&&c==='Digit0'){e.preventDefault();if(!e.repeat)keyReset();return}
+  if(sh&&(c==='BracketLeft'||c==='BracketRight')){const [n,z]=shownStack();if(z){e.preventDefault();goSlice(sliceAt(n,z).z+(c==='BracketRight'?5:-5))}return}
+  if(sh||e.repeat)return;
+  const l=/^[a-z]$/i.test(k)?k.toLowerCase():/^Key[A-Z]$/.test(c)&&k.length===1&&!/[\x20-\x7e]/.test(k)?c.slice(3).toLowerCase():'';
+  if(l in KEYOF){e.preventDefault();keyPick(KEYOF[l])}
+  else if(l==='l'){e.preventDefault();keyLeave()}},true);
 
 // ---------- shared pieces
 // The results number cuts from 0 and write “deg from a pure side”; the pages count from 1 and say what it means
@@ -320,7 +495,7 @@ function changeRow(name,f,x){
   const saved=thumbUrl(name,x.file+'_composite',f.saved_at,1),
     now=thumbUrl(name,x.file+'_composite',f.version),
     pic=(src,t,none)=>`<figure>${src?`<img src="${src}" alt="" loading="lazy" decoding="async">`:`<i>${none}</i>`}<figcaption>${t}</figcaption></figure>`,
-    lines=[],label=x.stack?'z-stack sum':'';
+    lines=[],label=x.stack?'z-stack sum':x.display&&tookSug(name,x.file)?'<span class="live">suggested</span>':'';
   if(x.change==='removed')lines.push(`Left out on step 2. Saving removes it from the results${x.stack?'':' and counts'}.`);
   if(x.change==='added')lines.push('New since you saved.');
   if(x.turned)lines.push(`Turned ${x.turned[0]}° → ${x.turned[1]}° on step 2.`);
@@ -404,12 +579,12 @@ const views={
     // Green and red side by side: one row per measure, so the two channels compare across a line.
     // The last tbody holds the black/white point sliders for this capture (same three columns).
     const rows=[[term('Colonies',`Separate stained spots${S.settings.min_size>1?` of ${S.settings.min_size} px or more`:''}, found as Fiji's Analyze Particles does. A speck counts as much as a large colony.${one?'':' Green includes the dead ones.'}`),c=>`<b>${cur[c+'_count']}</b>`,'none'],...(oneSize()||cur.green_n_10px_plus==null?[]:[[term('10+ px','The colonies of 10 px or more, so without the specks. The smallest size that is counted is set on step 1.'),c=>cur[c+'_n_10px_plus']??'–']]),[term('Threshold',fixedCut()?`Pixels brighter than this count as stained, in the scan's own numbers (0 to 4095). The share of full is set on step 1. Brightness and contrast move the number, not the share.`:`Pixels at or above this count as stained, in the scan's own numbers (0 to 4095), and as a share of full. Picked for each image by Fiji's “Default” method, on the ${S.settings.threshold_on==='raw'?'raw image':'image as shown, so brightness and contrast move it'}.`),c=>{const t=cur[c+'_threshold'],[lo,hi]=rangesOf(cur)[CH[c]];return t==null?'none, no signal':!fixedCut()&&S.settings.threshold_on==='raw'?`${t} of 4095`:`${Math.round(t)}, ${Math.round(100*(t-lo)/(hi-lo))}% of full`}],['Total area',c=>`${cur[c+'_area_px']} px`],...(oneSize()?[]:[[term('Sizes','Colonies of 1, 2–4, 5–9, and 10 px or more, light to dark. Many tiny ones can mean noise.'),c=>mix(cur,c)]]),[term('Saturated',`Pixels at the camera's maximum, so their real brightness is lost. ${fixedCut()?'They count as stained either way.':`Flagged above ${Q.saturated_pct}%.`}`),c=>`${cur[c+'_saturated_pct'].toFixed(2)}% of pixels`,'sat'],fixedCut()&&cur.green_background_top!=null?[term('Background','How bright the darker half of the image gets. Flagged above the threshold, because part of it then counts as stained.'),c=>`up to ${cur[c+'_background_top']} of 4095`,'bg']:[term('Background','The median brightness of the image. Most of an image is empty, so this is near 0.'),c=>`${Math.round(cur[c+'_background'])} of 4095`],['Colony list',c=>`<button class="text" data-reveal="${esc(d.rel)}/particles/${esc(cur.file)}_${c}.csv">Show CSV</button>`]];
-    if(!z)adj=withHeld({name,file:cur.file,...rangesOf(cur)});
+    if(!z){adj=withHeld({name,file:cur.file,...rangesOf(cur)});sugAgain();if(f.status==='done')askSug(name,cur.file)}else SP=null
     const chans=z?'':`<table class="ch">${CHCOLS}<thead><tr><td></td><th scope="col">Green${one?'':' (all stained)'}</th>${one?'':'<th scope="col">Red (dead)</th>'}</tr></thead><tbody>${rows.map(([t,v,w])=>`<tr><th scope="row">${t}</th>${cols.map(c=>`<td class="${w&&why(w,c)?'warn':''}">${w?val(v(c),w,c):v(c)}</td>`).join('')}</tr>`).join('')}</tbody>${f.status==='done'?adjRows(cur):''}</table>`;
     return `${folderNav('images',name)}<h1 class="say" style="max-width:none"><span>Are the images good, and what was counted?</span>${esc(name)}: ${one?`${mean('stained_density_pct').toFixed(2)}% of the image is stained`:has?`${mean('dead_fraction_pct').toFixed(1)}% of the stained area is dead`:`${mean('green_count').toFixed(0)} green and ${mean('red_count').toFixed(0)} red colonies per capture`}${flagged.length?`, <em class="warn" style="font-style:normal">${plural(flagged.length,'capture')} flagged</em>`:''}.</h1>
     <p class="small soft" style="margin-top:8px;max-width:none">Mean of ${plural(u.length,'capture')} used${one?`. Stained area SD ${sd('stained_density_pct').toFixed(2)}. ${mean('green_count').toFixed(0)} colonies per capture.`:`${has?`: live ${mean('live_density_pct').toFixed(2)}% and dead ${mean('dead_density_pct').toFixed(2)}% of the image. Dead share SD ${sd('dead_fraction_pct').toFixed(1)}`:''}. Green colonies ${mean('green_count').toFixed(0)}, red ${mean('red_count').toFixed(0)} per capture.`}</p>
     ${oldNote(f)}
-    ${z?stackView(name,f,d,z):`${(V=viewer(name,f,cur,(one?['outlines','counted','comp','TD',...(spots()?[]:['orig'])]:['outlines','counted','comp','C1','C2','TD','orig']).filter(k=>k!=='TD'||cur.focus!=null),layer==='counted'?`${one?'White counts as stained':'White counts as live, magenta as dead'}. Grey-blue can be seen but doesn't count.`:layer==='outlines'?`White outlines: counted as stained.${one?'':' Magenta: counted as dead.'}`:''),'')}<section class="part look"><div class="viewer">${V.bar}
+    ${z?stackView(name,f,d,z):`${(V=viewer(name,f,cur,(one?['outlines','counted','comp','TD',...(spots()?[]:['orig'])]:['outlines','counted','comp','C1','C2','TD','orig']).filter(k=>k!=='TD'||cur.focus!=null),layer==='counted'?`${one?'White counts as stained':'White counts as live, magenta as dead'}. Grey-blue can be seen but doesn't count.`:layer==='outlines'?`White outlines: counted as stained.${one?'':' Magenta: counted as dead.'}`:'',[],'',f.status==='done'?`<div id="sugbox">${sugBox()}</div>`:''),'')}<section class="part look"><div class="viewer">${V.bar}
       <div class="vhead"><h2>${esc(name)} · ${esc(cur.file)}</h2><p class="small soft">${cur.use?spots()?'Not turned.':`Cut ${cur.cut+1}, turned ${cur.rotation_ccw_deg}° ${/turned/.test(cur.set_by_hand||'')?'by hand':'counterclockwise'}.`:cur.retake_of?`Replaced by ${esc(cur.retake_of)}, so not used in the means.`:'Not used in the means: it is on no cut.'}</p>${strip(name,cur.file)}${(watchSeen(name,cur.file),'')}${stackNotes(name,f,d)}</div>
       <div class="vimg">${V.img}${V.note}</div>
       <div class="facts side">
@@ -457,7 +632,7 @@ const views={
 </section>
       <section><h2>Brightness and counting</h2><p class="small">${needRange()?'Not chosen yet.':`${cap(rangeText())}, for every image. ${countText()}.`}${canRange()?` <button class="act" data-rangeopen>${needRange()?'Choose':'Change'} on step 1</button>`:''}</p>
       <p class="small soft" style="margin-top:8px">${canRange()?'Step 1 shows what a change does to the images and the counts.':job.running?'Can be changed when processing has finished.':'The scans are needed to change this.'}</p></section></div>
-    <div class="actions part"><button class="btn" id="save">Save settings</button>${resetAsk?`<span>Back to the defaults?${F.some(f=>f.status==='done')?` ${plural(F.filter(f=>f.status==='done').length,'folder')} may need processing again.`:''}</span><button class="btn quiet" id="reset">Yes, use the defaults</button><button class="text" data-resetask="0">Keep mine</button>`:'<button class="text" data-resetask="1">Back to defaults…</button>'}<span class="small soft">Folders processed with other settings will show “Process again” on step 1.</span></div>${updateBox()}`;
+    <div class="actions part"><button class="btn" id="save">Save settings</button>${resetAsk?`<span>Back to the defaults?${F.some(f=>f.status==='done')?` ${plural(F.filter(f=>f.status==='done').length,'folder')} may need processing again.`:''}</span><button class="btn quiet" id="reset">Yes, use the defaults</button><button class="text" data-resetask="0">Keep mine</button>`:'<button class="text" data-resetask="1">Back to defaults…</button>'}<span class="small soft">Folders processed with other settings will show “Process again” on step 1.</span></div>${(askLearn(),learnBox())}${updateBox()}`;
   }
 };
 // ---------- step 1. What the scans are and what looks unusual comes from cellpipe/survey.py.
@@ -881,7 +1056,7 @@ async function draw(fade){
   const one=$('.folders.one'),on=one?.querySelector('[aria-current]');if(on&&one.scrollWidth>one.clientWidth)one.scrollLeft=on.offsetLeft-one.offsetLeft-(one.clientWidth-on.offsetWidth)/2;
   if(v!=='images')big=false;if(v!=='folders'&&Rone!=null){Rone=null;Z={s:1,x:0,y:0}}applyZoom();document.body.classList.toggle('noscroll',big);
   if(fade)scrollTo(0,0);
-  if(v==='images'&&held&&!held.slice&&sameImage(held,adj))previewAdj();
+  if(v==='images'&&(SP||held&&!held.slice&&sameImage(held,adj)))previewAdj();
   if(v==='images'&&D[name]?.summary&&!onSlices())nearby(name,arg.split('/')[1]).forEach(r=>{new Image().src=layerSrc(name,r.file,row(name))})
 }
 const loading={};
@@ -986,7 +1161,7 @@ main.addEventListener('click',async e=>{
     else if('checkall' in d){const a=calm().map(f=>f.name);for(const n of a){const r=await api('/api/check',{folder:n,step:'positions',on:true});F[F.findIndex(f=>f.name===n)]=r}
       const left=F.find(f=>['live','fix'].includes(state('positions',f)));say(`Marked ${a.length} folders`);if(left)location.hash=to('positions',left.name);draw()}
     else if(d.check){const r=await api('/api/check',{folder:d.f,step:d.check,on:d.on==='1'});F[F.findIndex(f=>f.name===d.f)]=r;const on=d.on==='1';draw();say(on?'Marked as checked':'Mark removed')}
-    else if(d.layer){layer=d.layer;draw()}
+    else if(d.layer){layer=d.layer;keyCh={C1:'FITC',zC1:'FITC',C2:'TRITC',zC2:'TRITC'}[layer]||keyCh;draw()}   // a one-color layer: the slider keys change that color
     else if('zreset' in d){Z={s:1,x:0,y:0};applyZoom()}
     else if('large' in d){big=!big;draw()}
     else if(d.reload){delete LOADERR[d.reload];delete D[d.reload];load(d.reload)}
@@ -1008,6 +1183,13 @@ main.addEventListener('click',async e=>{
     else if(d.colall)findCols(F.filter(f=>f.status==='done'&&f.edges?.some(e=>e!==+d.colall)).map(f=>f.name),undefined,+d.colall);
     else if(d.colgo){const [n,z]=shownStack();if(z)pickCol((sliceAt(n,z).sel||(d.colgo>0?0:1))+ +d.colgo,true)}
     else if('adjreset' in d){resetAdj(false)}
+    else if('sugapply' in d)await applySug();
+    else if('sugundo' in d)await undoSug();
+    else if('sugmore' in d)await openMore();
+    else if('sugnote' in d){noteDone();paintSug()}
+    else if(d.learnon){LEARN=await api('/api/learn',{on:d.learnon==='1'});Object.keys(SUG).forEach(k=>delete SUG[k]);$('#learnbox').outerHTML=learnBox()}
+    else if(d.forgetask){forgetAsk=d.forgetask==='1';$('#learnbox').outerHTML=learnBox();$(forgetAsk?'[data-forget]':'[data-forgetask]')?.focus()}
+    else if('forget' in d){LEARN=await api('/api/learn',{forget:true});forgetAsk=false;Object.keys(SUG).forEach(k=>delete SUG[k]);$('#learnbox').outerHTML=learnBox();say('Forgotten. Learning starts again from your next adjustment.',4000)}
     else if('adjall' in d){const a=adj;dropAdj();commitAdj(true,a)}
     else if(d.p){if(d.p in AX0)setAxes(P.kind,{[d.p]:JSON.parse(d.v)});else P[d.p]=JSON.parse(d.v);try{localStorage.setItem('plot2',JSON.stringify(P))}catch(e){};plot();if(t.tagName==='A')e.preventDefault()}
     else if(d.reveal!==undefined){await api('/api/reveal',{path:d.reveal,...('exact' in d?{exact:true}:{})})}
@@ -1028,7 +1210,8 @@ let seenTimer=null,lastCapture={};
 const seenIn=name=>new Set(row(name)?.seen||[]),toSee=name=>D[name]?.summary?[...D[name].summary.filter(r=>r.use),...stacksOf(name)]:[];
 const unseen=name=>{const v=seenIn(name);return toSee(name).filter(r=>!v.has(r.file))};
 function strip(name,file){const v=seenIn(name),s=D[name].summary,z=stacksOf(name),onZ=z.some(r=>r.file===file);
-  const dot=(r,off)=>`<button class="cd${zs(name,r.file)?' sq':''}${off?' off':''}${v.has(r.file)?' seen':''}${r.qc_flags?' bad':''}${r.file===file?' now':''}" ${key(r)} data-open="${esc(to('images',name,r.file))}" aria-label="${esc(r.file)}${off?', retake, not used':v.has(r.file)?', looked at':', not looked at yet'}${r.qc_flags?', '+esc(flagsOf(r).map(x=>x.t).join(', ')):''}" data-tip="${esc(r.file)}${off?' (retake, not used)':v.has(r.file)?'':' (not looked at yet)'}${r.qc_flags?'\n'+esc(flagsOf(r).map(x=>x.t).join(', ')):''}"></button>`;
+  const sg=r=>tookSug(name,r.file);
+  const dot=(r,off)=>`<button class="cd${zs(name,r.file)?' sq':''}${off?' off':''}${v.has(r.file)?' seen':''}${r.qc_flags?' bad':''}${r.file===file?' now':''}${sg(r)?' sg':''}" ${key(r)} data-open="${esc(to('images',name,r.file))}" aria-label="${esc(r.file)}${off?', retake, not used':v.has(r.file)?', looked at':', not looked at yet'}${sg(r)?', suggested setting':''}${r.qc_flags?', '+esc(flagsOf(r).map(x=>x.t).join(', ')):''}" data-tip="${esc(r.file)}${off?' (retake, not used)':v.has(r.file)?'':' (not looked at yet)'}${sg(r)?'\nSuggested setting used':''}${r.qc_flags?'\n'+esc(flagsOf(r).map(x=>x.t).join(', ')):''}"></button>`;
   const all=inOrder(name),at=all.findIndex(r=>r.file===file),key=r=>r===all[at+1]?'data-key="↓"':r===all[at-1]?'data-key="↑"':'';
   const lab=(t,on,r)=>on||!r?`<b>${t}</b>`:`<a class="act" href="#${to('images',name,r.file)}">${t}</a>`;
   if(!onZ)lastCapture[name]=file;
@@ -1053,7 +1236,10 @@ const inOrder=name=>[...(D[name]?.summary||[]),...stacksOf(name)],stacksOf=name=
 const nearby=(name,file)=>{const s=inOrder(name),i=Math.max(0,s.findIndex(r=>r.file===file));return [s[i+1],s[i-1]].filter(r=>r&&LAYERS[layer]&&!!zs(name,r.file)===!!zs(name,file))};
 function capture(d){const [v,arg]=route();if(v!=='images')return false;const [name,file]=arg.split('/'),s=inOrder(name);if(!D[name]?.summary)return false;const i=Math.max(0,s.findIndex(r=>r.file===file)),n=s[i+d];if(n)location.hash=to(v,name,n.file);return true}
 addEventListener('keydown',e=>{
-  if(e.target.closest?.('input,select,textarea,button,a,dialog')&&e.key!=='ArrowLeft'&&e.key!=='ArrowRight'||e.target.matches?.('input,select,textarea')||e.metaKey||e.ctrlKey||e.altKey||e.shiftKey||e.repeat&&e.key==='Enter')return;
+  // Sliders never take the keyboard: after one was used, the arrow keys still go to the next capture (↑ ↓) or folder
+  // (← →), and the other keys work as anywhere else on the page.
+  if(e.target.matches?.('input[type=range]')){e.target.blur();if(e.key.startsWith('Arrow')||e.key==='Home'||e.key==='End'||e.key==='PageUp'||e.key==='PageDown')e.preventDefault()}
+  if(e.target.closest?.('input:not([type=range]),select,textarea,button,a,dialog')&&e.key!=='ArrowLeft'&&e.key!=='ArrowRight'||e.target.matches?.('input:not([type=range]),select,textarea')||e.metaKey||e.ctrlKey||e.altKey||e.shiftKey||e.repeat&&e.key==='Enter')return;
   const k=e.key,go=id=>{if($(id)){e.preventDefault();$(id).click()}};
   if(k==='ArrowLeft')go('#prev');else if(k==='ArrowRight')go('#next');
   else if(k==='Enter'){e.preventDefault();checkAndNext()}
@@ -1099,11 +1285,18 @@ addEventListener('scroll',()=>{if(tipOn)tabbed(tipOn)?showTip(tipOn):hideTip()},
 // All keys: one line at the bottom of the window (in the large view, in its top row). It stays while you work, until ? or Esc
 let keysOn=false;
 function keyList(large){const [v]=route(),on=v==='images'||v==='positions',n=document.querySelectorAll('[data-layer]').length||6,it=(k,t)=>`<span>${k} ${t}</span>`,
-    img=[it(kbd('↑ ↓'),'image'),it(`${kbd('1')} to ${kbd(String(n))}`,'layer'),...(shownStack()[1]?[it(kbd('[ ]'),'slice'),...(colHas(shownStack()[1])?[it(kbd('C'),'outlines')]:[])]:[]),large?'':it(kbd('Space'),'large view'),it('<b>Scroll</b>','zoom'),it('<b>Drag</b>','move'),it(kbd('0'),'whole image')];
+    img=[it(kbd('↑ ↓'),'image'),it(`${kbd('1')} to ${kbd(String(n))}`,'layer'),...(shownStack()[1]?[it(kbd('[ ]'),'slice'),...(colHas(shownStack()[1])?[it(kbd('C'),'outlines')]:[])]:[]),...(v==='images'&&sugNow()?[it(kbd('S'),'suggested look (tap or hold)')]:[]),...(large&&v==='images'&&!RO()&&keyChans().length?[it(kbd('⇧↑ ⇧↓'),'brightness'),it(kbd('⇧← ⇧→'),'contrast')]:[]),large?'':it(kbd('Space'),'large view'),it('<b>Scroll</b>','zoom'),it('<b>Drag</b>','move'),it(kbd('0'),'whole image')];
   if(v==='plots')return it(kbd('O'),'hide or show the options')+it(kbd('Esc'),'close');
+  if(v==='images'&&!large)return keyCols(n);
   return large?img.join(''):`${on?'':'<span>On steps 2 and 3:</span>'}${it(kbd('← →'),'folder')}${v==='positions'?'':img.join('')}${it(kbd('Enter'),'checked, next folder')}${it(kbd('U'),'undo')}`}
+// step 3: in three columns, what moves, what changes the sliders and what changes the look
+function keyCols(n){const row=(k,t)=>`<tr><td>${k}</td><td>${t}</td></tr>`,col=(h,rs)=>`<div><h4>${h}</h4><table>${rs.join('')}</table></div>`,z=shownStack()[1],ch=keyChans();
+  return `<div class="kcols">${col('Move',[row(kbd('↑ ↓'),'capture'),row(kbd('← →'),'folder'),row(kbd('Enter'),'folder checked, next folder'),row(kbd('U'),'remove the check')])}
+    ${RO()||!ch.length?'':col('Sliders',[...(ch.length>1?[row(kbd(ch.map(c=>KEYL[c]).join(' ')),'which color the keys change')]:[]),row(kbd('⇧↑ ⇧↓'),'brightness ±5'),row(kbd('⇧← ⇧→'),'contrast ±5'),row(`${kbd('⌥⇧')} + arrow`,'±1'),row(kbd('⇧0'),'reset this capture')])}
+    ${col('Look',[row(`${kbd('1')}–${kbd(String(n))}`,'layer'),...(z?[row(kbd('[ ]'),`slice (${kbd('⇧')}: 5 slices)`),...(colHas(z)?[row(kbd('C'),'colony outlines')]:[])]:[]),...(sugNow()?[row(kbd('S'),`suggested look: tap to switch, or hold to peek; ${kbd('Enter')} use, ${kbd('Esc')} back`)]:[]),row(kbd('Space'),'large view'),row(`<b>Scroll</b>, ${kbd('+ − 0')}`,'zoom'),row('<b>Drag</b>','move'),...($('.facts [data-fg="leave"],.facts [data-fg="back"]')?[row(kbd('L'),'leave out of the plots, or put back')]:[]),row(kbd('?'),'this list')])}</div>`}
 function drawKeys(){const l=$('#keyline');l.hidden=!keysOn||big;document.body.classList.toggle('keyson',!l.hidden);$('#keysbtn').setAttribute('aria-expanded',keysOn);
-  if(keysOn)show(l,`<div class="wrap small soft keyl">${keyList()}<span class="end"><button class="text" data-keysoff>Hide</button> ${kbd('?')}</span></div>`)}
+  if(keysOn)show(l,`<div class="wrap small soft keyl">${keyList()}<span class="end"><button class="text" data-keysoff>Hide</button> ${kbd('?')}</span></div>`);
+  document.body.style.setProperty('--keysh',l.hidden?'':l.offsetHeight+'px')}
 const toggleKeys=()=>{keysOn=!keysOn;big?draw():drawKeys()};
 for(const id of ['#keysbtn','#keyline'])$(id).addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;toggleKeys();if(e.detail)b.blur()});
 document.addEventListener('keydown',e=>{if(e.metaKey||e.ctrlKey||e.altKey||e.target.matches?.('input:not([type=range],[type=checkbox]),select,textarea')||$('dialog[open]'))return;

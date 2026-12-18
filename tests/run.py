@@ -45,23 +45,24 @@ TABLE = [
     ("*.md docs/* LICENSE .gitignore",       "", ""),
     (".github/release_check.py",             "release", ""),
     (".github/* .githooks/*",                "", "Hooks changed: commit once to see them work. CI changed: look at its first run on GitHub."),
-    ("web/*",                                "page", "Layout or look changed: one screenshot of that step. New button or dialog: click it once."),
+    ("web/*",                                "page suggest", "Layout or look changed: one screenshot of that step. New button or dialog: click it once."),
     ("app.py",                               ALL, "New address or message on the page: look at it once."),
     ("cellpipe/core.py cellpipe/pipeline.py cellpipe/survey.py cellpipe/particles_*.py cellpipe/zstack.py cellpipe/brightness.py",
                                              ALL, "Counts meant to change: say so, with the numbers of one folder before and after."),
     ("cellpipe/colonies.py",                 "colonies zstack app page", "Counts meant to change: say so, with the numbers of one folder before and after."),
     ("cellpipe/plots.py",                    "app days green by_hand experiments sharing page", "One picture of the plot that changed."),
-    ("cellpipe/methods.py",                  "app green by_hand sharing", ""),
+    ("cellpipe/methods.py",                  "app green by_hand sharing learn suggest", ""),
+    ("cellpipe/learn.py",                    "learn page suggest", "Suggestions changed: one screenshot of step 3 with one, and of Settings."),
     ("cellpipe/overview.py",                 "overview page", "One picture of an overview, if it looks different."),
     ("cellpipe/report.py",                   "report sharing", ""),
     ("cellpipe/thumbs.py cellpipe/old_thumbs.py",                   "thumbs differences renamed page", "One screenshot of steps 2 and 3: the pictures still show."),
     ("cellpipe/launcher.py",                 "launcher updates release page", "Opened from Applications: run the release level, which starts it for real."),
-    ("cellpipe/updates.py start.py Start.* .gitattributes release.py", "updates launcher release sharing renamed page",
+    ("cellpipe/updates.py start.py Start.* .gitattributes release.py", "updates launcher release sharing renamed page learn",
                                              "Start.bat and the first installation are only tried by the release level: run it before the next release."),
     ("pyproject.toml uv.lock .python-version", ALL,
                                              "A library was added or changed: don't wait for the release. Build, then run the release level now, because only that installs it."),
     ("tests/conftest.py",                    ALL, ""),
-    ("tests/browser.py tests/page.js tests/safari.swift", "page", ""),
+    ("tests/browser.py tests/page.js tests/safari.swift", "page suggest", ""),
     ("tests/run.py",                         "release", ""),
     ("compare_engines.py preview_orientation.py", "", ""),
 ]
@@ -95,7 +96,7 @@ def files(root):
         ds[:] = [x for x in ds if x not in (".venv", ".git", "__pycache__", "dist", "sample_image", "old_scripts", "node_modules")
                  and not ((x.startswith(".") and x not in (".github", ".githooks")) or os.path.islink(os.path.join(d, x)))]
         out |= {os.path.relpath(os.path.join(d, f), root).replace(os.sep, "/") for f in fs
-                if f not in (".DS_Store", "app_config.json", "scan_facts.json") and not f.endswith(".pyc")}
+                if f not in (".DS_Store", "app_config.json", "scan_facts.json", "learned_brightness.json") and not f.endswith(".pyc")}
     return out
 
 

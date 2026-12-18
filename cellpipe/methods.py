@@ -69,6 +69,10 @@ def write(out_root, folders):
     size = _join(f"{w} × {h} pixels" for w, h in dims)
     scale = f" ({_join(f'{p:g}' for p in px)} µm per pixel)" if px else ""
     adjusted = int(used["display_adjusted"].astype(bool).sum())
+    # of those, the ones whose range was a suggestion of the app (learned from earlier adjustments) that was accepted
+    took = {(i.get("folder"), f) for i in infos for f, a in (i.get("adjusted") or {}).items()
+            if isinstance(a, dict) and a.get("source") == "suggested"}
+    suggested = sum(1 for _, r in used.iterrows() if str(r["display_adjusted"]) == "True" and (r.get("folder"), r["file"]) in took)
     g, r = display["FITC"], display["TRITC"]
 
     def recorded(key, show=str):
@@ -116,7 +120,9 @@ def write(out_root, folders):
                 "tube center was on the left of every image." if layouts == {"tube"} else ""))
     ranges = ((f"Fixed display ranges were applied to all images (green {g[0]}–{g[1]}, red {r[0]}–{r[1]})" if red
                else f"One display range was applied to all images (green {g[0]}–{g[1]})")
-              + (f", except {_n(adjusted, 'image')} whose ranges were adjusted individually" if adjusted else ""))
+              + (f", except {_n(adjusted, 'image')} whose ranges were adjusted individually" if adjusted else "")
+              + (f" ({'it was' if adjusted == 1 else f'{suggested} of them ' + ('was' if suggested == 1 else 'were')} set by accepting a range suggested by the software, "
+                 "learned from the same person's earlier adjustments)" if suggested else ""))
     tool = (f"ImageJ {versions.get('imagej', '')}".strip() if engine == "imagej"
             else f"a Python implementation of the ImageJ {IMAGEJ} algorithms")
     where = ("the resulting 8-bit image of each channel" if on == "display"
@@ -147,7 +153,8 @@ def write(out_root, folders):
     if libs:
         s.append(f"Software versions: {_join(libs)}.")
     if adjusted:
-        notes.append(f"{_n(adjusted, 'image')} had brightness and contrast adjusted by hand. "
+        notes.append(f"{adjusted:,} of {_n(len(used), 'image')} had brightness and contrast adjusted by hand"
+                     + (f", {suggested} of them accepted from a suggestion" if suggested else "") + ". "
                      + "This also moves the threshold, so say why they were adjusted.")
     if len(px) > 1:
         notes.append("The images have different pixel sizes, so areas in pixels aren't comparable between them.")

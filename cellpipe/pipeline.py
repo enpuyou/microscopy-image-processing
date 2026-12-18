@@ -29,6 +29,7 @@ import json
 import os
 import re
 import shutil
+import time
 import platform
 from datetime import datetime
 from importlib import metadata
@@ -442,9 +443,11 @@ def _write_info(dest, info):
     os.replace(ri + ".tmp", ri)
 
 
-def adjust_capture(dest, file, ranges, settings, ij=None):
+def adjust_capture(dest, file, ranges, settings, ij=None, how=None):
     """Redo one processed capture with new display ranges (None = the experiment's), from its
-    turned raw TIFF. Updates the images, particles, summary.csv, area_profile.csv and run_info."""
+    turned raw TIFF. Updates the images, particles, summary.csv, area_profile.csv and run_info.
+    how: what else to record with this capture's range in run_info's "adjusted" (a suggestion accepted,
+    see cellpipe/learn.py); without it the range counts as set by hand."""
     S = settings_with_defaults(settings)
     info = json.load(open(os.path.join(dest, "run_info.json")))
     ranges = {**S["display"], **(ranges or {})}
@@ -472,7 +475,7 @@ def adjust_capture(dest, file, ranges, settings, ij=None):
     bands = bands.sort_values(["file", "band"], key=lambda c: c.map(order) if c.name == "file" else c)
     summary, warnings = _write_tables(dest, summary, bands, info.get("layout_warnings", []), S)
     info.update(edited=datetime.now().isoformat(timespec="seconds"), edits=info.get("edits", 0) + 1, warnings=warnings,
-                adjusted=_adjusted(summary), own_cutoffs=_own_cutoffs(summary, S))
+                adjusted=_with_how(_adjusted(summary), info.get("adjusted") or {}, file, how), own_cutoffs=_own_cutoffs(summary, S))
     _write_info(dest, info)
     return summary[summary["file"] == file].iloc[0].to_dict()
 
@@ -497,6 +500,22 @@ def _own_cutoffs(summary, S):
     a = summary[summary["display_adjusted"].astype(str) == "True"]
     return all(abs(r["green_threshold"] - brightness.cutoff((r["green_display_lo"], r["green_display_hi"]), S["count_from"]["FITC"])) < 0.2
                for _, r in a.iterrows())
+
+
+def ranges_only(entry):
+    """The display ranges of an entry of "adjusted", without what else was recorded with them."""
+    return {c: v for c, v in (entry or {}).items() if c in core.CHANNELS.values()}
+
+
+def _with_how(now, was, file, how):
+    """The adjusted ranges, with what was recorded with them before (when the range stayed the same) and how
+    this file's range was set now."""
+    out = {}
+    for k, r in now.items():
+        extra = how if k == file else {x: v for x, v in (was.get(k) or {}).items() if x not in r} \
+            if ranges_only(was.get(k)) == r else None
+        out[k] = {**r, **(extra or {})}
+    return out
 
 
 def _adjusted(summary):
@@ -637,6 +656,30 @@ def _build_save(work, tmp, final=None):
     return kept
 
 
+def _rename(a, b, tries=5):
+    """os.rename, tried again for a moment when another program holds a file (Windows: antivirus, a sync app, Excel)."""
+    for i in range(tries):
+        try:
+            return os.rename(a, b)
+        except PermissionError:
+            if i == tries - 1:
+                raise
+            time.sleep(0.2 * (i + 1))
+
+
+def _recover(final, old):
+    """An earlier save left beside the results by a swap that couldn't finish goes back before anything else, so the
+    clean-up of a new save never deletes the only copy of it. With the folder there too, the swap did finish and the
+    leftover is the save before it: removed as usual."""
+    if os.path.isdir(old) and not os.path.exists(final):
+        try:
+            os.makedirs(os.path.dirname(final), exist_ok=True)
+            _rename(old, final)
+        except OSError as e:
+            raise OSError(f"{os.path.basename(final)} was not saved: its earlier save is in {old} and couldn't be put back. "
+                          "Close any program using the results folder and save again.") from e
+
+
 def save_folder(work, final, stamp):
     """Move a reviewed working folder into the results folder: copy it, compare the copy with the
     original, swap it in for any earlier save, and only then remove the working copy. If anything
@@ -657,6 +700,7 @@ def save_folder(work, final, stamp):
     rename_old(work)        # a working copy from before 1.6
     base = os.path.join(os.path.dirname(work), "." + os.path.basename(final))
     tmp, old, done = base + ".saving", base + ".old", base + ".done"
+    _recover(final, old)
     for d in (tmp, old, done):
         shutil.rmtree(d, ignore_errors=True)
     try:
@@ -675,13 +719,17 @@ def save_folder(work, final, stamp):
     written = sorted(files_in(work) - set(kept))
     os.makedirs(os.path.dirname(final), exist_ok=True)
     if os.path.exists(final):
-        os.rename(final, old)
+        _rename(final, old)
     try:
-        os.rename(tmp, final)
-    except OSError:
-        if os.path.exists(old):
-            os.rename(old, final)
+        _rename(tmp, final)
+    except OSError as e:
         shutil.rmtree(tmp, ignore_errors=True)
+        if os.path.exists(old):
+            try:
+                _rename(old, final)
+            except OSError:
+                raise OSError(f"{name} was not saved, and the earlier save couldn't be put back yet: it is safe in {old}. "
+                              "Close any program using the results folder (Excel, a sync app) and save again: the app puts it back first.") from e
         raise
     shutil.rmtree(old, ignore_errors=True)
     try:

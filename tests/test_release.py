@@ -93,9 +93,11 @@ def test_a_running_version_updates_itself_to_this_one(tmp_path):
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    running, log = [], open(tmp_path / "log.txt", "w")
+    running, log, stopping = [], open(tmp_path / "log.txt", "w"), threading.Event()
 
     def run(args, root):        # as start.run, with the libraries that are here
+        if stopping.is_set():   # the test is over: start.main would otherwise start the app again after it is stopped
+            return 0
         env = {**os.environ, "CELLPIPE_LAUNCHER": "1", "CELLPIPE_PORT": str(port), "CELLPIPE_RESULTS_HOME": str(tmp_path / "results"),
                "CELLPIPE_UPDATE_URL": f"http://127.0.0.1:{github.server_port}"}
         env.pop("CELLPIPE_CONFIG", None)
@@ -129,7 +131,14 @@ def test_a_running_version_updates_itself_to_this_one(tmp_path):
             assert ask("/web/fonts/geist-latin.woff2") == fh.read()
         assert json.loads(ask("/api/state"))["config"]["output"] == str(tmp_path / "mine") and len(running) == 2
     finally:
-        running[-1].terminate()
+        stopping.set()
+        for p in running:       # every copy started, so none is left running after the test
+            p.terminate()
+        for p in running:
+            try:
+                p.wait(10)
+            except subprocess.TimeoutExpired:
+                p.kill()
         t.join(10)
         github.shutdown()
         log.close()
@@ -426,7 +435,7 @@ def test_a_patch_runs_the_tests_of_what_changed_and_safari_only_for_the_pages(pr
     assert (level, tests, more) == ("patch", {"report", "sharing"}, ["--release"])       # the version line and notes need none
     proj.commit("the page", {"web/app.js": "x;\n"})
     level, tests, more, _ = runner.plan()
-    assert (level, tests, more) == ("patch", {"report", "sharing", "page"}, ["--release", "--safari"])
+    assert (level, tests, more) == ("patch", {"report", "sharing", "page", "suggest"}, ["--release", "--safari"])
     assert runner.plan(full=True)[:3] == ("full", runner.names(), ["--safari", "--release"])
     proj.build(tested=False, version="1.1.0")
     assert runner.plan()[:3] == ("full", runner.names(), ["--safari", "--release"])

@@ -24,7 +24,7 @@ URL = os.environ.get("CELLPIPE_UPDATE_URL") or \
 # thb-confocal-process.zip, so every release has that file too (release.py OLD_NAME).
 ZIP, INFO, MANIFEST, STAGE = "microscopy-image-processing.zip", "version.json", "files.json", ".update"
 RESTART = 75          # exit code that asks start.py to install the downloaded update
-KEEP = (".venv", STAGE, ".git", "app_config.json", "scan_facts.json")   # never part of an update
+KEEP = (".venv", STAGE, ".git", "app_config.json", "scan_facts.json", "learned_brightness.json")   # never part of an update
 _seen = {"at": 0.0, "info": None, "error": None}
 
 

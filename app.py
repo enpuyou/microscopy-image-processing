@@ -9,6 +9,7 @@ written to the output folder chosen on the page.
 Processing writes to a working copy (<output>/.cellpipe_work/<folder>); the page reviews and
 adjusts that copy, and "Save" (step 4) copies it to <output>/<folder>. Plots use saved folders.
 """
+import copy
 import errno
 import http.client
 import io
@@ -49,7 +50,7 @@ import numpy as np
 import pandas as pd
 from PIL import Image
 
-from cellpipe import brightness, colonies, core, launcher, old_thumbs, overview as overviews, particles_py, pipeline, report, survey, thumbs, updates, zstack
+from cellpipe import brightness, colonies, core, launcher, learn, old_thumbs, overview as overviews, particles_py, pipeline, report, survey, thumbs, updates, zstack
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(HERE, "web")
@@ -59,6 +60,7 @@ CHECKS = "cellpipe_checks.json"                    # which steps a person has lo
 SOURCE = "cellpipe_source.json"                    # which scan folder a results folder belongs to
 FIGURE = "cellpipe_figure.json"                    # plot names, order, left-out folders and captures, labels
 FACTS = "scan_facts.json"                         # what was read from the scans before, next to the settings of this computer
+LEARNED = learn.path(CONFIG)                       # how the person on this Mac sets brightness (cellpipe/learn.py), the same
 ADJUST = "cellpipe_adjustments.json"               # per-capture display ranges, per folder
 WORK = ".cellpipe_work"                            # working copies, inside the output folder
 def _results_home():
@@ -1083,9 +1085,10 @@ def unsaved_changes(name, info):
         ("colonies", found(info) != found(saved))) if differs]
 
 
-def adjust_images(name, files, ranges, open_):
+def adjust_images(name, files, ranges, open_, how=None):
     """Brightness and contrast of captures of a folder (None: all of them), ranges None = the experiment's. Redoes
-    their counts in the working copy, and keeps what was checked where nothing changed."""
+    their counts in the working copy, and keeps what was checked where nothing changed. how: {file: what to record
+    with its range}, for a suggestion accepted; else the range counts as set by hand."""
     S = exp_settings()
     with adjust_lock:
         before = what_was_checked(review_dir(name))
@@ -1094,9 +1097,12 @@ def adjust_images(name, files, ranges, open_):
             files = list(pd.read_csv(os.path.join(w, "summary.csv"))["file"])
         adj = load_adjustments()
         for fn in files:
-            pipeline.adjust_capture(w, fn, ranges, S, engine(S))
+            t = time.time()
+            pipeline.adjust_capture(w, fn, ranges, S, engine(S), (how or {}).get(fn) if ranges else None)
+            took.append(time.time() - t)
+            del took[:-20]
             if ranges:
-                adj.setdefault(name, {})[fn] = ranges
+                adj.setdefault(name, {})[fn] = {**ranges, **((how or {}).get(fn) or {})}
             else:
                 adj.get(name, {}).pop(fn, None)
         if not adj.get(name):
@@ -1104,6 +1110,9 @@ def adjust_images(name, files, ranges, open_):
         save_adjustments(adj)
         run = (read_info(w) or {}).get("finished")
         keep_checks(name, before, run, run, open_)
+
+
+took = []           # seconds the last adjustments of a capture took, for how long more of them will take
 
 
 def adjust_stack(name, file, ranges):
@@ -1118,6 +1127,207 @@ def adjust_stack(name, file, ranges):
             if not adj.get(name):
                 adj.pop(name, None)
         save_adjustments(adj)
+
+
+# ---------- learning how the person sets brightness (cellpipe/learn.py). Never while a folder is processed, and a
+# problem here never stops an adjustment.
+
+_measured = {}      # (raw file, its time) -> measurements of its channels
+
+
+def learn_image(name, file):
+    """(about, measurements, ranges now) of one processed capture, or None (a z-stack, or not processed)."""
+    rd = review_dir(name)
+    try:
+        s = pd.read_csv(os.path.join(rd, "summary.csv"))
+    except (OSError, ValueError):
+        return None
+    r = s[s["file"].astype(str) == file]
+    raw = os.path.join(rd, "raw_oriented", file + ".tif")
+    if not len(r) or not os.path.isfile(raw):
+        return None
+    r, S = r.iloc[0], exp_settings()
+    chans = ["FITC"] + (["TRITC"] if pd.notna(r.get("red_count")) else [])
+    now = {c: [int(r[f"{k}_display_lo"]), int(r[f"{k}_display_hi"])] if pd.notna(r.get(f"{k}_display_lo")) else list(S["display"][c])
+           for c, k in (("FITC", "green"), ("TRITC", "red")) if c in chans}
+    key = (raw, os.path.getmtime(raw), json.dumps(S["display"]))
+    if key not in _measured:
+        import tifffile
+        a = tifffile.imread(raw)
+        if len(_measured) > 400:
+            _measured.clear()
+        _measured[key] = {c: learn.measure(a[i], S["display"][c]) for i, c in enumerate(chans)}
+    about = dict(layout=layout_kind(), red=has_red(), scanned=str(r.get("acquired") or "")[:10] or None)
+    path = scan_folders().get(name)
+    try:
+        m = survey.read(os.path.join(path, file + ".nd2")) if path else {}
+        about.update(gain=m.get("gain") or None, laser=m.get("laser") or None)
+    except (OSError, ValueError, KeyError):
+        pass
+    return about, _measured[key], now
+
+
+def learn_here(name):
+    """Can the app learn from this folder now: an experiment is open, the folder is processed and not being processed."""
+    path = scan_folders().get(name)
+    if not config["output"] or not path or results_only():
+        return False
+    with lock:
+        if job["current"] == name or name in job["queue"]:
+            return False
+    return pipeline.folder_status(path, review_dir(name), with_layout(exp_settings()))[0] == "done"
+
+
+def learn_exp():
+    return tidy(config["output"])
+
+
+def learn_suggest(name, file, shown=True):
+    """The guess for an image on step 3, made now and kept, before the person changes it; and the suggestion, if the app
+    is sure enough. shown=False: for an image not on the screen, see learn.guess. With suggestions off the guess is
+    still made (the app learns quietly, see learn.LEARN_WHEN_OFF), and nothing is suggested."""
+    on = learn.load(LEARNED)["on"]
+    if not learn_here(name) or not (on or learn.LEARN_WHEN_OFF):
+        return dict(on=on, suggestion=None)
+    got = learn_image(name, file)
+    if not got:
+        return dict(on=on, suggestion=None)
+    about, feats, now = got
+    learn.guess(LEARNED, learn_exp(), about, f"{name}/{file}", feats, shown)
+    return dict(on=on, suggestion=learn.suggestion(LEARNED, learn_exp(), f"{name}/{file}", now) if on else None)
+
+
+def learn_record(name, file, ranges, kind):
+    """A choice made on step 3: ranges the image has now (None: the standard)."""
+    try:
+        got = learn_image(name, file)
+        if not got:
+            return
+        about, feats, now = got
+        std = exp_settings()["display"]
+        learn.record(LEARNED, learn_exp(), about, f"{name}/{file}", {c: ((ranges or std)[c], std[c]) for c in now}, kind, feats)
+    except Exception:       # learning is never worth a failed adjustment
+        traceback.print_exc()
+
+
+def learn_left(name):
+    """The folder was marked checked: the images looked at and left as they were count as chosen as they are."""
+    try:
+        if not learn_here(name):
+            return
+        std = exp_settings()["display"]
+        for key in learn.seen_but_not_set(LEARNED, learn_exp()):
+            n, f = key.split("/", 1)
+            if n == name:
+                got = learn_image(name, f)
+                if got:
+                    learn.record(LEARNED, learn_exp(), got[0], key, {c: (r, std[c]) for c, r in got[2].items()}, "left")
+    except Exception:
+        traceback.print_exc()
+
+
+def learn_status():
+    return dict(learn.status(LEARNED, learn_exp()), experiment=os.path.basename(learn_exp()))
+
+
+def take_suggestion(name, file, open_):
+    """The app's own suggestion for one capture applied, as a slider let go would be, and recorded as suggested (in
+    run_info, so the methods text counts it, and in what was learned, which doesn't learn from it). False if it has
+    none (any more). /api/adjust with "suggested", and each capture of suggest_more()."""
+    got = learn_here(name) and learn_image(name, file)
+    sug = got and learn.suggestion(LEARNED, learn_exp(), f"{name}/{file}", got[2])
+    if not sug:
+        return False
+    S = exp_settings()
+    ranges = {c: [int(r[0]), int(r[1])] for c, r in {**got[2], **{c: s["range"] for c, s in sug.items()}}.items()
+              if c in (("FITC", "TRITC") if has_red() else ("FITC",))}
+    if ranges == {c: list(S["display"][c]) for c in ranges}:
+        return False
+    how = {file: dict(source="suggested", suggested={c: {k: s[k] for k in ("method", "brightness", "contrast", "from", "before", "gap", "threshold")}
+                                                     for c, s in sug.items()}, window=learn.WINDOW)}
+    adjust_images(name, [file], ranges, open_, how)
+    learn_record(name, file, ranges, "suggested")
+    return True
+
+
+def learn_unaccept(name, file):
+    """A suggestion taken was undone: as if it had never been taken, so it can be suggested again."""
+    try:
+        learn.unaccept(LEARNED, learn_exp(), f"{name}/{file}")
+    except Exception:
+        traceback.print_exc()
+
+
+# Suggestions for more captures at once: each capture gets its own suggestion, one after the other, as one job beside
+# processing (never at the same time).
+more = {"running": False, "done": 0, "total": 0, "used": 0, "current": None, "problem": "", "folders": []}
+
+
+def more_candidates(only=None):
+    """Every capture of the processed folders (only: of these) that has a suggestion of its own now and wasn't set
+    by hand or taken from a suggestion already: [{folder, file, checked, brightness}]. Asking makes the app's guess for
+    each capture never shown, and keeps it, as showing it would; guesses don't depend on each other, so all are made
+    before any is used."""
+    if not config["output"] or results_only() or not learn.load(LEARNED)["on"]:
+        return []
+    out, S = [], with_layout(exp_settings())
+    adj = load_adjustments()
+    checks = load_checks()
+    for name, path in sorted(scan_folders().items(), key=lambda x: core.natural_key(x[0])):
+        if only is not None and name not in only or not learn_here(name):
+            continue
+        info = pipeline.folder_status(path, review_dir(name), S)[1]
+        checked = check_ok("images", (checks.get(name) or {}).get("images"), path, info)
+        try:
+            files = [str(f) for f in pd.read_csv(os.path.join(review_dir(name), "summary.csv"), dtype={"file": str})["file"]]
+        except (OSError, ValueError, KeyError):
+            continue
+        for f in files:
+            if f in (adj.get(name) or {}):
+                continue        # set by hand (or used for all captures, or taken from a suggestion): left as it is
+            sug = learn_suggest(name, f, shown=False)["suggestion"]
+            if sug:
+                out.append(dict(folder=name, file=f, checked=checked, brightness=[s["brightness"] for s in sug.values()]))
+    return out
+
+
+def more_scopes(name):
+    """What "Use for more captures" offers, with counts: the rest of this folder, every capture in folders not checked
+    yet, the whole experiment."""
+    c = more_candidates()
+
+    def scope(rows):
+        b = [x for r in rows for x in r["brightness"]]
+        return dict(n=len(rows), folders=sorted({r["folder"] for r in rows}, key=core.natural_key),
+                    checked=sum(1 for r in rows if r["checked"]), checked_folders=len({r["folder"] for r in rows if r["checked"]}),
+                    brightness=[min(b), max(b)] if b else None)
+    return dict(folder=scope([r for r in c if r["folder"] == name]), unchecked=scope([r for r in c if not r["checked"]]),
+                all=scope(c), each=round(float(np.median(took)) if took else 2.0, 2), job=copy.deepcopy(more))
+
+
+def suggest_more(rows):
+    """The job: each capture gets its own suggestion, as /api/adjust with "suggested" does for one."""
+    try:
+        for r in rows:
+            with lock:
+                more.update(current=f"{r['folder']} · {r['file']}")
+            try:
+                if take_suggestion(r["folder"], r["file"], None):
+                    with lock:
+                        more["used"] += 1
+                        if r["folder"] not in more["folders"]:
+                            more["folders"].append(r["folder"])
+            except ValueError:
+                pass
+            with lock:
+                more["done"] += 1
+    except Exception as e:
+        traceback.print_exc()
+        with lock:
+            more["problem"] = plain(e)
+    finally:
+        with lock:
+            more.update(running=False, current=None)
 
 
 def image_names(d):
@@ -1877,6 +2087,16 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(200, brightness_range(q))
                 except ValueError as e:
                     return self.fail(400, str(e))
+            if p == "/api/suggest":     # suggestions for more captures: the counts of each choice, and the job
+                if q.get("folder"):
+                    return self.send(200, more_scopes(q["folder"]))
+                with lock:
+                    now = copy.deepcopy(more)
+                return self.send(200, now)
+            if p == "/api/learn":       # Settings: what was learned; with folder and file: the suggestion for that image
+                if q.get("folder"):
+                    return self.send(200, learn_suggest(q["folder"], q.get("file", "")))
+                return self.send(200, learn_status())
             if p == "/api/range/progress":
                 return self.send(200, reading)
             if p == "/api/range/image":
@@ -2191,6 +2411,9 @@ class Handler(BaseHTTPRequestHandler):
                     return self.fail(400, "Choose an output folder first.")
                 if results_only():
                     return self.fail(400, "The scans aren't here, so nothing can be processed. Connect them, or choose them on step 1.")
+                with lock:
+                    if more["running"]:
+                        return self.fail(409, "Suggestions are being used for more captures. Wait for them to finish.")
                 names = [n for n in b.get("folders", []) if n in scan_folders()]
                 only = bool(b.get("stacks_only"))
                 edges = None
@@ -2255,6 +2478,32 @@ class Handler(BaseHTTPRequestHandler):
                     os.makedirs(config["output"], exist_ok=True)
                     write_json(os.path.join(config["output"], CHECKS), c)
                 return self.send(200, {"seen": files})
+            if p == "/api/suggest":     # use the suggestions for more captures: {scope: folder|unchecked|all, folder}
+                scope, name = b.get("scope"), b.get("folder")
+                if scope not in ("folder", "unchecked", "all") or scope == "folder" and name not in scan_folders():
+                    return self.fail(400, "bad scope")
+                with lock:
+                    if job["running"] or more["running"]:
+                        return self.fail(409, "Wait for processing to finish." if job["running"] else "Suggestions are being used already.")
+                    more.update(running=True, done=0, total=0, used=0, current="the suggestions", problem="", folders=[])
+                try:
+                    rows = [r for r in more_candidates([name] if scope == "folder" else None) if scope != "unchecked" or not r["checked"]]
+                except Exception as e:
+                    with lock:
+                        more.update(running=False, current=None)
+                    return self.fail(500, plain(e))
+                with lock:
+                    more["total"] = len(rows)
+                threading.Thread(target=suggest_more, args=(rows,), daemon=True).start()
+                with lock:
+                    now = copy.deepcopy(more)
+                return self.send(200, now)
+            if p == "/api/learn":       # suggestions on or off, or forget everything learned
+                if "on" in b:
+                    learn.set_on(LEARNED, b["on"])
+                if b.get("forget"):
+                    learn.forget(LEARNED)
+                return self.send(200, learn_status())
             if p == "/api/check":
                 name, step = b.get("folder"), b.get("step")
                 path = scan_folders().get(name)
@@ -2272,6 +2521,8 @@ class Handler(BaseHTTPRequestHandler):
                         c[name].pop("recheck", None)
                     os.makedirs(config["output"], exist_ok=True)
                     write_json(os.path.join(config["output"], CHECKS), c)
+                if step == "images" and on:
+                    learn_left(name)
                 return self.send(200, folder_row(name, path))
             if p == "/api/adjust":
                 name, file, ranges = b.get("folder"), b.get("file"), b.get("ranges")
@@ -2282,6 +2533,16 @@ class Handler(BaseHTTPRequestHandler):
                     if job["current"] == name or name in job["queue"]:
                         return self.fail(409, "This folder is being processed. Wait for it to finish.")
                 S = exp_settings()
+                if b.get("suggested"):      # a suggestion accepted: what it is comes from what the app guessed, not the page
+                    try:
+                        if b.get("all") or not take_suggestion(name, str(file or ""), file):
+                            return self.fail(400, "There is no suggestion for this image any more.")
+                    except ValueError as e:
+                        return self.fail(400, str(e))
+                    return self.send(200, folder_detail(name, path))
+                undo = bool(b.get("unsuggest"))     # a suggestion taken, undone: back to the ranges before, as if never taken
+                if undo and (b.get("all") or ((load_adjustments().get(name) or {}).get(str(file or "")) or {}).get("source") != "suggested"):
+                    return self.fail(400, "This image has no suggestion to undo.")
                 if ranges is not None:
                     try:
                         ranges = {c: [int(ranges[c][0]), int(ranges[c][1])] for c in (("FITC", "TRITC") if has_red() else ("FITC",))}
@@ -2295,6 +2556,10 @@ class Handler(BaseHTTPRequestHandler):
                     adjust_images(name, [file] if not b.get("all") else None, ranges, file)
                 except ValueError as e:
                     return self.fail(400, str(e))
+                if undo:
+                    learn_unaccept(name, file)
+                elif isinstance(file, str):
+                    learn_record(name, file, ranges, "hand")
                 return self.send(200, folder_detail(name, path))
             if p == "/api/zstack":
                 # brightness and contrast of one z-stack sum; ranges null = standard
@@ -2334,7 +2599,12 @@ class Handler(BaseHTTPRequestHandler):
                         adjust_stack(name, file, d["display"][0])
                     else:
                         r = d["display"][0]
-                        adjust_images(name, [file], None if r == {c: list(exp_settings()["display"][c]) for c in r} else r, None)
+                        was = ((read_info(out_dir(name)) or {}).get("adjusted") or {}).get(file) or {}
+                        how = {file: {k: v for k, v in was.items() if k not in r}} if pipeline.ranges_only(was) == r else None
+                        took_one = ((load_adjustments().get(name) or {}).get(file) or {}).get("source") == "suggested"
+                        adjust_images(name, [file], None if r == {c: list(exp_settings()["display"][c]) for c in r} else r, None, how)
+                        if took_one and ((how or {}).get(file) or {}).get("source") != "suggested":
+                            learn_unaccept(name, file)
                 except ValueError as err:
                     return self.fail(400, str(err))
                 return self.send(200, folder_detail(name, path))

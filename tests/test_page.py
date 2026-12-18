@@ -97,6 +97,24 @@ def test_a_moved_slider_is_not_lost(app, page):
     assert r == {"during": "30", "after": "30", "other": "0", "first": ["30", "20"], "trouble": []}
 
 
+def test_up_and_down_go_to_the_next_capture_even_from_a_slider(app, page):
+    """A slider that was just used keeps the keyboard focus; ↑ and ↓ still go to the next or previous capture, and the
+    slider keeps its value. ← and → go to the other folder, as anywhere on the page: the keyboard never moves a slider."""
+    r = page("""
+        const key=(el,k)=>{const e=new KeyboardEvent('keydown',{key:k,bubbles:true,cancelable:true});el.dispatchEvent(e);return e.defaultPrevented};
+        const sl=()=>$('[data-bc="FITC"][data-k="b"]');
+        await go('images-A3_P1/Captured%201','[data-bc="FITC"][data-k="b"]');
+        sl().focus();const down=key(sl(),'ArrowDown');
+        await until('the next capture',()=>$('#main h2').innerText.includes('Captured 2'));
+        const next=location.hash,value=sl().value;
+        sl().focus();const up=key(sl(),'ArrowUp');
+        await until('back',()=>$('#main h2').innerText.includes('Captured 1'));
+        sl().focus();const side=key(sl(),'ArrowRight'),home=key(sl(),'End');
+        return {down,up,next,value,back:location.hash,side,home,after:sl().value,focused:document.activeElement===sl(),trouble:trouble()}""")
+    assert r == {"down": True, "up": True, "next": "#images-A3_P1/Captured%202", "value": "0", "back": "#images-A3_P1/Captured%201",
+                 "side": True, "home": True, "after": "0", "focused": False, "trouble": []}
+
+
 def test_the_files_of_a_saved_folder_are_shown_in_finder(app, page):
     """Each file and folder of the list asks for itself in the saved folder; with changes not saved yet, too (never the
     hidden working copy). No Finder window opens: the page's requests are caught."""
@@ -185,3 +203,123 @@ def test_an_update_lists_what_is_new_in_every_version_missed(app, page):
     assert r["after"]["heads"] == [f"Version {v}" for v in ("1.6.2", "1.6.1", "1.6.0", "1.5.0", "1.4.1")]
     assert r["after"]["notes"][-1] == "New in 1.4.1" and not r["after"]["more"] and r["after"]["fits"]
     assert r["one"] == {"heads": 0, "notes": ["New in 1.6.2"]} and r["old"] == ["New in 1.6.2"]
+
+
+# ---------- the sliders from the keyboard (docs/ideas/step3-keys/keys.md)
+KEYS = """const wait=ms=>new Promise(r=>setTimeout(r,ms));
+    const key=(k,o={})=>{const e=new KeyboardEvent('keydown',{key:k,bubbles:true,cancelable:true,...o});(o.on||document.body).dispatchEvent(e);return e.defaultPrevented};
+    const kon=()=>$$('.adj tr.grp.kon').map(r=>r.dataset.kch).join();
+    const out=(c,k)=>$(`[data-bc="${c}"][data-k="${k}"]`).closest('.sl').querySelector('output').textContent;
+    const sent=[],real=window.fetch;window.fetch=(u,o)=>{if(String(u).startsWith('/api/adjust')||String(u).startsWith('/api/zstack'))sent.push(JSON.parse(o.body));return real(u,o)};
+"""
+
+
+def test_slider_keys_move_the_chosen_color_and_send_once(app, page):
+    """G R choose the color (a tinted band behind it; also a click on a slider, or a one-color layer); Shift ↑ ↓ ← → move it by
+    5, with Option by 1, the image at once, and one adjustment 600 ms after the last key, recorded as set by hand."""
+    r = page(KEYS + """
+        await go('images-A3_P1/Captured%201','[data-bc="FITC"][data-k="b"]');
+        const start={kon:kon(),hints:$$('.ch .adj kbd, .facts kbd, .khint').length};
+        const bar=()=>[getComputedStyle($('.adj tr.grp.kon>td'),'::before').backgroundColor,getComputedStyle($('.adj tr.grp:not(.kon)>td'),'::before').backgroundColor];
+        document.documentElement.dataset.mode='light';await wait(50);const light=bar();
+        document.documentElement.dataset.mode='dark';await wait(50);const dark=bar();document.documentElement.dataset.mode='light';
+        key('r');const red={kon:kon(),said:$('#say').textContent};
+        const taken=[key('ArrowUp',{shiftKey:true}),key('ArrowUp',{shiftKey:true,repeat:true}),key('ArrowUp',{shiftKey:true,repeat:true}),
+                     key('ArrowRight',{shiftKey:true}),key('ArrowDown',{shiftKey:true,altKey:true})];
+        const now={b:out('TRITC','b'),c:out('TRITC','c'),g:out('FITC','b'),said:$('#say').textContent,sent:sent.length,hash:location.hash};
+        await wait(400);const early=sent.length;
+        now.live=!!await until('the image drawn',()=>$('#view canvas.live'),3000).catch(()=>false);
+        // Safari's engine without a window draws no frames, so a slider drag draws nothing there either
+        const frames=await Promise.race([new Promise(r=>requestAnimationFrame(()=>r(true))),wait(500).then(()=>false)]);if(!frames)now.live=true;
+        await until('sent',()=>sent.length);await wait(1000);const one={n:sent.length,all:sent[0].all,suggested:!!sent[0].suggested};
+        await until('the new counts',async()=>(await folder()).saved==='unsaved');
+        const kept={b:out('TRITC','b'),c:out('TRITC','c'),reset:!!$('[data-adjreset]'),all:!!$('[data-adjall]'),kon:kon()};
+        key('g');const g=kon();await click('[data-layer="C2"]');await until('drawn',()=>$('[data-layer="C2"][aria-pressed="true"]'));const layerRed=kon();
+        $('[data-bc="FITC"][data-k="c"]').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));const clicked=kon();
+        key('b');const noB={kon:kon(),said:$('#say').textContent};
+        return {start,light,dark,red,taken,now,early,one,kept,g,layerRed,clicked,noB,trouble:trouble()}""")
+    assert r["trouble"] == []
+    assert r["start"] == {"kon": "FITC", "hints": 0}        # no key hints by the sliders: they are in the ? list only
+    assert r["light"][1] == r["dark"][1] == "rgba(0, 0, 0, 0)" and r["light"][0] not in (r["dark"][0], r["light"][1])   # only the chosen color, light and dark
+    assert r["red"]["kon"] == "TRITC" and "Keys" not in r["red"]["said"]       # no message: the dot shows it
+    assert r["taken"] == [True] * 5
+    assert "brightness" not in r["now"].pop("said")                         # no message: the slider and its number show it
+    assert r["now"] == {"b": "+14", "c": "+5", "g": "0", "sent": 0, "hash": "#images-A3_P1/Captured%201", "live": True}
+    assert r["early"] == 0 and r["one"] == {"n": 1, "all": False, "suggested": False}     # one adjustment, after the last key
+    assert r["kept"] == {"b": "+14", "c": "+5", "reset": True, "all": True, "kon": "TRITC"}
+    assert (r["g"], r["layerRed"], r["clicked"]) == ("FITC", "TRITC", "FITC")
+    assert r["noB"] == {"kon": "FITC", "said": "No brightfield sliders here"}
+    kept = app.get("/api/folder/A3_P1")["run_info"]["adjusted"]
+    assert list(kept) == ["Captured 1"] and "source" not in kept["Captured 1"]          # set by hand
+    assert app.get("/api/learn")["channels"]["TRITC"]["choices"] == 1                     # learned from, as a hand adjustment
+
+
+def test_reset_and_leave_out_from_the_keyboard(app, page):
+    """Shift 0 resets; A does nothing (Use for all captures has no key); L opens the reason field, where no key of the
+    page works, and puts the capture back. Nothing with a dialog open or Cmd held. The other keys are as they were."""
+    r = page(KEYS + """
+        await go('images-A3_P1/Captured%201','[data-bc="FITC"][data-k="b"]');
+        const adjusted=async()=>(await folder()).adjusted;
+        key('ArrowUp',{shiftKey:true});await until('sent',()=>sent.length===1);await until('Reset',()=>$('[data-adjreset]'));
+        key(')',{code:'Digit0',shiftKey:true});await until('reset',async()=>await adjusted()===0);await until('drawn',()=>!$('[data-adjreset]'));
+        const reset={b:out('FITC','b'),ranges:sent[1].ranges,said:$('#say').textContent};
+        key(')',{code:'Digit0',shiftKey:true});const atStd=$('#say').textContent;
+        key('ArrowUp',{shiftKey:true});key('ArrowUp',{shiftKey:true});await until('sent',()=>sent.length===3);await until('Use for all',()=>$('[data-adjall]'));
+        key('a');await wait(800);const noA={sent:sent.length,n:await adjusted(),hash:location.hash};
+        key('l');await until('the reason field',()=>document.activeElement?.dataset.fg==='reason');const f=document.activeElement;
+        key('g',{on:f});key('ArrowUp',{shiftKey:true,on:f});key('a',{on:f});
+        const typing={kon:kon(),b:out('FITC','b'),ask:!!$('.kask'),sent:sent.length};
+        f.value='blurry';key('Enter',{on:f});await until('left out',()=>$('.facts')?.innerText.includes('Left out of the plots: blurry'));
+        key('l');await until('back',()=>$('.facts [data-fg="leave"]'));
+        $('#quitask').showModal();key('ArrowUp',{shiftKey:true,on:document.body});key('r',{on:document.body});$('#quitask').close();
+        key('ArrowUp',{shiftKey:true,metaKey:true});key('r',{ctrlKey:true});
+        const blocked={kon:kon(),b:out('FITC','b'),sent:sent.length};await wait(800);blocked.later=sent.length;
+        // the keys that were there before
+        key('2');await until('Counted',()=>$('[data-layer="counted"][aria-pressed="true"]'));
+        key('?');const list=$('#keyline:not([hidden]) .kcols')?.innerText;key('?');const listGone=$('#keyline').hidden;
+        key(' ');await until('large',()=>$('#bigview'));key('Escape');await until('small',()=>!$('#bigview'));
+        key('=');const zoomed=$('.zinfo').innerText;key('0');const whole=$('.zinfo').innerText;
+        key('ArrowDown');await until('the next capture',()=>$('#main h2').innerText.includes('Captured 2'));
+        return {reset,atStd,noA,typing,blocked,list,listGone,zoomed,whole,trouble:trouble()}""")
+    assert r["trouble"] == []
+    assert r["reset"] == {"b": "0", "ranges": None, "said": "Back to the standard for this capture"}
+    assert r["atStd"] == "This capture is at the standard already"
+    assert r["noA"] == {"sent": 3, "n": 1, "hash": "#images-A3_P1/Captured%201"}     # A uses nothing for all captures
+    assert r["typing"] == {"kon": "FITC", "b": "+10", "ask": False, "sent": 3}
+    assert r["blocked"] == {"kon": "FITC", "b": "+10", "sent": 3, "later": 3}
+    for w in ("Move", "Sliders", "Look", "which color the keys change", "brightness ±5", "contrast ±5", "reset this capture",
+              "use for all captures (asks)", "leave out of the plots", "remove the check"):
+        assert w in r["list"], w
+    assert r["listGone"] and "×" in r["zoomed"] and "×" not in r["whole"]
+
+
+def test_slider_keys_on_a_z_stack(app, page):
+    """B for brightfield where a z-stack has it, Shift [ ] five slices, plain [ ] one; A is for captures only."""
+    r = page(KEYS + """
+        await go('images-A3_P1/SUM_ND%20Acquisition','[data-bc="FITC"][data-k="b"]');
+        const td=!!$('[data-bc="TD"]');key('b');const b=kon();
+        key('a');const a={ask:!!$('.kask'),said:$('#say').textContent};
+        key('g');key('ArrowUp',{shiftKey:true});const g=out('FITC','b');await until('sent',()=>sent.length===1);
+        let slices=null;
+        if($('[data-layer="slice"]')){await click('[data-layer="slice"]');await until('the depth',()=>$('[data-slice]'));
+          const z=()=>+$('[data-slice]').value,z0=z();key(']',{code:'BracketRight'});const one=z()-z0;
+          key('}',{code:'BracketRight',shiftKey:true});const five=z()-z0;key('{',{code:'BracketLeft',shiftKey:true});const back=z()-z0;
+          slices={one,five,back}}
+        return {td,b,a,g,body:sent[0],slices,trouble:trouble()}""")
+    assert r["trouble"] == []
+    assert r["td"] and r["b"] == "TD"
+    assert r["a"]["ask"] is False and "Use for all" not in r["a"]["said"]     # A is no key
+    assert r["g"] == "+5" and r["body"]["file"] == "SUM_ND Acquisition" and r["body"]["ranges"]
+    assert r["slices"], "the sample z-stack has slices"
+    assert (r["slices"]["one"], r["slices"]["five"], r["slices"]["back"]) == (1, 6, 1)
+
+
+def test_slider_keys_without_the_scans_say_so(app, page):
+    """Results only: nothing changes, and the keys say what the page says where the sliders would be."""
+    app.post("/api/config", input="", output=app.out)
+    r = page(KEYS + """
+        await go('images-A3_P1/Captured%201','.facts');
+        key('ArrowUp',{shiftKey:true});const said=$('#say').textContent;key('a');key(')',{code:'Digit0',shiftKey:true});await wait(800);
+        return {said,note:$('.facts').innerText.includes('Results only: adjusting brightness and contrast needs the scans.'),ask:!!$('.kask'),sent:sent.length,trouble:trouble()}""")
+    assert r["trouble"] == [] and r["note"] and not r["ask"] and r["sent"] == 0
+    assert r["said"].startswith("Results only: adjusting brightness and contrast needs the scans.")
