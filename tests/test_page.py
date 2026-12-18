@@ -360,9 +360,11 @@ def test_lines_and_panels_for_a_sample_are_kept_saved_and_put_back(app, page):
         await click('[data-pt="saved"]');await click(`[data-svo="${name}"]`);
         await until('put back',()=>!$('.pout.drawing')&&note().includes('One line per sample')&&note().includes('error bars: SEM'));
         await click('[data-pt="this"]');await ready('psplit');const back=$('[data-p="psplit"][aria-pressed="true"]').dataset.v;
+        await click('[data-lines-reset]');await until('the standard look',()=>!$('.pout.drawing')&&note().includes('band: SD'));
+        const reset=!$('[data-lines-reset]')&&$('[data-p="spread"][aria-pressed="true"]').dataset.v;
         await click(`[data-p="kind"][data-v='"scatter"']`);await ready('ssplit');
         await click(`[data-p="ssplit"][data-v='"sample"']`);await until('a panel per sample',()=>!$('.pout.drawing')&&note().includes('One panel per sample'));
-        return {choices,start,kept,split:opts.split,spread:opts.spread,err:opts.err,name,back,scatter:JSON.parse(localStorage.getItem('plot2')).ssplit,trouble:trouble()}""")
+        return {choices,start,kept,split:opts.split,spread:opts.spread,err:opts.err,name,back,reset,scatter:JSON.parse(localStorage.getItem('plot2')).ssplit,trouble:trouble()}""")
     assert r == {"choices": ["Condition", "Position", "Sample"], "start": "false", "kept": "sample", "split": "sample",
-                 "spread": "bars", "err": "sem", "back": '"sample"', "scatter": "sample", "trouble": [],
+                 "spread": "bars", "err": "sem", "back": '"sample"', "reset": '"band"', "scatter": "sample", "trouble": [],
                  "name": "Center to outer - 8 bands - lines for sample - µm - error bars - SEM"}
