@@ -233,6 +233,7 @@ def test_quit_while_processing_asks_first(tmp_path, monkeypatch):
         server, headers, sent = Srv(), {"Content-Type": "application/json"}, []
         path = "/api/quit"
         elsewhere = staticmethod(lambda: False)
+        json_sent = app.Handler.json_sent
         send = lambda self, code, body: self.sent.append((code, body))      # noqa: E731
         fail = lambda self, code, msg: self.sent.append((code, msg))        # noqa: E731
     h = H()
@@ -263,3 +264,52 @@ def test_a_standard_account_gets_it_in_its_home_folder(home, monkeypatch):
     monkeypatch.delenv("CELLPIPE_MAC_APPS", raising=False)
     monkeypatch.setenv("CELLPIPE_MAC_HOME", str(home))
     assert launcher.system_apps() is None and launcher.where() == launcher.home_app()
+
+
+def test_quit_and_update_only_from_this_page(monkeypatch):
+    """A page on another site can POST text/plain without a preflight, also with "application/json" in a parameter:
+    neither quits nor updates the app. Only the type application/json itself does, which needs a preflight."""
+    import app
+    monkeypatch.setitem(app.job, "running", False)
+    stopped = []
+    monkeypatch.setattr(app.threading, "Timer", lambda t, f: type("T", (), {"start": lambda self: stopped.append(1)})())
+
+    class Srv:
+        code = None
+        shutdown = None
+
+    class H:
+        server, sent = Srv(), []
+        elsewhere = staticmethod(lambda: False)
+        body = staticmethod(lambda: {"force": True})
+        json_sent = app.Handler.json_sent
+        send = lambda self, code, body: self.sent.append((code, body))      # noqa: E731
+        fail = lambda self, code, msg: self.sent.append((code, msg))        # noqa: E731
+    for path in ("/api/quit", "/api/update"):
+        for ctype in ("text/plain", "text/plain;x=application/json", "text/plain; charset=application/json",
+                      "application/x-www-form-urlencoded; a=application/json", "multipart/form-data; boundary=application/json", ""):
+            h = H()
+            h.path, h.headers = path, {"Content-Type": ctype}
+            app.Handler.do_POST(h)
+            assert h.sent[-1] == (400, "not allowed"), (path, ctype)
+    assert not stopped and H.server.code is None
+    h = H()
+    h.path, h.headers = "/api/quit", {"Content-Type": "Application/JSON; charset=utf-8"}
+    app.Handler.do_POST(h)
+    assert h.sent[-1][0] == 200 and stopped == [1]
+
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs bash")
+def test_an_odd_folder_name_starts_start_py_there(tmp_path, home):
+    folder = tmp_path / "Lab's \"scans\" $HOME `x` ; a&b"
+    folder.mkdir()
+    (folder / "start.py").write_text("")
+    launcher.make(str(folder), str(home), uv=str(stand_ins(tmp_path) / "uv"))
+    assert run_app(launcher.where(str(home)), home, tmp_path, free_port()).returncode == 0
+    for _ in range(100):
+        if said(tmp_path, "uv"):
+            break
+        time.sleep(0.05)
+    assert said(tmp_path, "uv").splitlines()[0] == f"{folder}|1|run --no-project python start.py"
+    assert not said(tmp_path, "osascript")

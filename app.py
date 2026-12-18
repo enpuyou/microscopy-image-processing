@@ -1773,6 +1773,12 @@ class Handler(BaseHTTPRequestHandler):
     def fail(self, code, msg):
         self.send(code, {"error": msg})
 
+    def json_sent(self):
+        """True if the request says it is JSON. A page on another site can send text/plain (also with
+        ";x=application/json" after it) without asking first, but application/json itself only after a preflight
+        (OPTIONS), which this app doesn't answer. So only the type itself counts, not the words anywhere in the header."""
+        return (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() == "application/json"
+
     def body(self):
         n = int(self.headers.get("Content-Length") or 0)
         return json.loads(self.rfile.read(n) or b"{}")
@@ -2033,7 +2039,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.fail(409, GONE)
             if p == "/api/update":
                 # JSON only: a page from another site can't send that to this app
-                if "application/json" not in (self.headers.get("Content-Type") or ""):
+                if not self.json_sent():
                     return self.fail(400, "not allowed")
                 if updates.can_update():
                     return self.fail(400, updates.can_update())
@@ -2052,7 +2058,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, {"to": v})
             if p == "/api/quit":
                 # JSON only, as for /api/update. While processing, only when the page asked first (force).
-                if "application/json" not in (self.headers.get("Content-Type") or ""):
+                if not self.json_sent():
                     return self.fail(400, "not allowed")
                 with lock:
                     if job["running"] and not b.get("force"):
