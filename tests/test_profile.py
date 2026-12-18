@@ -122,3 +122,30 @@ def test_the_look_of_the_lines_and_the_note_follow_the_choices(tmp_path):
     assert "Dotted line with squares: live; solid line: dead." in note and "error bars: SEM." in note
     assert "sem" in t.columns
     assert not ax.collections or all(c.__class__.__name__ != "FillBetweenPolyCollection" for c in ax.collections)
+
+
+def test_days_of_one_condition_in_one_plot_differ_by_marker(tmp_path):
+    """Days of a condition share its colors: with all in one plot their markers tell them apart, and the note says so."""
+    out = results(tmp_path)
+    for old, new in (("A1_P1", "A_D3_r1"), ("A2_P1", "A_D3_r2"), ("B1_P1", "A_D10_r1"), ("B2_P1", "A_D10_r2")):
+        os.rename(tmp_path / old, tmp_path / new)
+        for f in ("summary.csv",):
+            p = tmp_path / new / f
+            p.write_text(p.read_text().replace(old, new))
+    fig, _, _ = draw(out, group="all")
+    got = lines(fig.axes[0])
+    assert len(got) == 4 and len(set(got.values())) == 4
+    note = fig.texts[-1].get_text().replace("\n", " ")
+    assert "Solid line: live; dashed line: dead." in note
+    fig, _, _ = draw(out)            # live/dead as before: the days differ by line style
+    assert len(set(lines(fig.axes[0]).values())) == 2
+
+
+def test_sem_is_sd_over_root_n_and_odd_choices_are_ignored(tmp_path):
+    out = results(tmp_path)
+    t = draw(out, err="sem")[1]
+    assert (t["sem"] - t["sd"] / 2 ** 0.5).abs().max() < 1e-3
+    fig, t, _ = draw(out, group=["all"], split={"x": 1}, ls_live=["-"], lw=[1], ms={}, spread=5, err=None, legend=[])
+    base = draw(out)[1]
+    assert t.equals(base) and len(fig.axes) == 2
+    assert plots.file_stem(dict(kind="profile", group=["all"])) == "profile_8_bands_um_by_sample"

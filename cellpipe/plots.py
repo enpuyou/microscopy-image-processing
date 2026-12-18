@@ -224,7 +224,7 @@ def look(p=None):
     """How the line plots draw their lines, as chosen under Lines (None: the plot's standard).
     ls/mk per channel; lw line width (pt); ms marker area factor; spread 'band', 'bars' or 'none'; err 'sd' or 'sem'."""
     p = CTX.get("p") if p is None else p
-    p = p or {}
+    p = {k: v for k, v in (p or {}).items() if isinstance(v, str)}    # anything else is not a choice of these
     one = lambda k, ok: p.get(k) if p.get(k) in ok else None
     return {"ls": {c: one("ls_" + c, LS_WORDS) for c in ("live", "dead")},
             "mk": {c: one("mk_" + c, MK_WORDS) for c in ("live", "dead")},
@@ -815,7 +815,7 @@ def profile(out_root, rows, bands=8, units="um", unit="sample", panels=None, gro
     n_p = len(plots_)
     fig, axes = plt.subplots(1, n_p, figsize=(panel_w(PANEL[0]) * n_p, size()[1]), squeeze=False,
                              sharey=group == "condition" and n_p > 1)
-    rows_t = {}
+    rows_t, varied = {}, False        # varied: markers tell apart the groups that share a plot's live and dead lines
     ux = "µm" if units == "um" else "px"
     for pi, (ax, (key, lines)) in enumerate(zip(axes[0], plots_)):
         shapes = []
@@ -825,15 +825,18 @@ def profile(out_root, rows, bands=8, units="um", unit="sample", panels=None, gro
             g = pick(rep, k).groupby("band")[chan]
             mean, sd, n = g.mean().to_numpy(), g.std(ddof=1).fillna(0).to_numpy(), int(g.size().iloc[0])
             col = cond_color(c, chan)
-            j = [x for x in groups if cond_of(x) == c].index(k) if split and group != "condition" else 0     # among its condition's groups in the plot
+            same = [g for g in conds if (CTX.get("parts") or {}).get(g, (g,))[0] == (CTX.get("parts") or {}).get(c, (c,))[0]]
+            twin = same.index(c) if len(same) > 1 else i // len(CONDITION_COLORS)      # same colors: days, or past 4 conditions
+            j = ([x for x in groups if cond_of(x) == c].index(k) if split and group != "condition"     # among its condition's groups in the plot
+                 else twin if group == "all" else 0)
             if both:        # live solid with dots, dead dashed with triangles
                 ls, mk = ("--", "^") if chan == "dead" else ("-", "o")
                 mk = SPLIT_MARKERS[chan == "dead"][j % 6]
+                varied = varied or j > 0
             elif split:     # a condition's groups share its color: line style and marker tell them apart
                 ls, mk = LINESTYLES[j % len(LINESTYLES)], SPLIT_MARKERS[0][j % 6]
             else:
-                same = [g for g in conds if (CTX.get("parts") or {}).get(g, (g,))[0] == (CTX.get("parts") or {}).get(c, (c,))[0]]
-                ls, mk = LINESTYLES[(same.index(c) if len(same) > 1 else i // len(CONDITION_COLORS)) % len(LINESTYLES)], "o"  # days, or past 4 conditions
+                ls, mk = LINESTYLES[twin % len(LINESTYLES)], "o"
             ls, mk = LK["ls"][chan] or ls, LK["mk"][chan] or mk       # as chosen under Lines
             shapes.append(mk)
             err = _err(sd, n, LK["err"])
@@ -887,7 +890,7 @@ def profile(out_root, rows, bands=8, units="um", unit="sample", panels=None, gro
     per = {"sample": "sample", True: "position"}.get(split, "condition")
     mean_of = ("the sample's positions" if split == "sample" else "the samples at that position" if split
                else f"{unit}s")
-    std = {"live": ("-", None if split else "o"), "dead": ("--", None if split else "^")}
+    std = {"live": ("-", None if split or varied else "o"), "dead": ("--", None if split or varied else "^")}
     desc = {ch: _line_words(LK["ls"][ch] or std[ch][0], LK["mk"][ch] or std[ch][1]) for ch in all_chans}
     if both:
         lines_text = f"{desc['live']}: live; {desc['dead'][0].lower() + desc['dead'][1:]}: dead. "
@@ -1059,11 +1062,12 @@ def to_svg(fig):
 def file_stem(p):
     kind = p.get("kind", "compare")
     parts = {"compare": [p.get("measures", "area"), "by_" + p.get("unit", "sample"),
-                         {"sample": "per_sample", True: "by_position"}.get(p.get("split"), ""), p.get("style", "dots")],
+                         {"sample": "per_sample", True: "by_position"}.get("sample" if p.get("split") == "sample" else bool(p.get("split")), ""),
+                         p.get("style", "dots")],
              "days": [p.get("measures", "area"), p.get("dstyle", "lines"), "median" if p.get("value") == "median" else ""],
              "profile": [f"{p.get('bands', 8)}_bands", p.get("units", "um"), "" if split_of(p) else "by_" + p.get("unit", "sample"),
                          {"sample": "per_sample", True: "by_position"}.get(split_of(p), ""),
-                         {"condition": "per_group" if split_of(p) else "per_condition", "all": "all_in_one"}.get(p.get("group"), "")],
+                         {"condition": "per_group" if split_of(p) else "per_condition", "all": "all_in_one"}.get(profile_group(p), "")],
              "scatter": [p.get("by", "condition"), p.get("folder", "") if p.get("by") == "capture" else "",
                          {"sample": "per_sample", True: "by_position"}.get(split_of(p), "") if p.get("by", "condition") == "condition" else "",
                          p.get("units", "px")]}[kind]
