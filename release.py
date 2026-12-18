@@ -352,7 +352,8 @@ def check():
     check_macs()
     with open(os.path.join(DIST, "version.json")) as fh:
         info = json.load(fh)
-    z, top, copies = os.path.join(DIST, NAME + ".zip"), tempfile.mkdtemp(prefix="release-check-"), []
+    # the real path: /var is /private/var on a Mac, and the app writes its real folder into the app in Applications
+    z, top, copies = os.path.join(DIST, NAME + ".zip"), os.path.realpath(tempfile.mkdtemp(prefix="release-check-")), []
     with open(z, "rb") as fh:
         if hashlib.sha256(fh.read()).hexdigest() != info["sha256"]:
             sys.exit("The ZIP isn't the one version.json describes. Build it again.")
