@@ -3,6 +3,7 @@ import glob
 import io
 import json
 import os
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -248,3 +249,28 @@ def test_a_sum_from_before_1_6_1_shows_green_and_red_without_writing_them(app):
     assert not os.path.exists(green)                                                  # drawn, not written
     with pytest.raises(urllib.error.HTTPError):
         get("_blue")
+
+
+def test_green_and_red_of_an_old_sum_fail_safely(app):
+    """No red recorded, no saved sums, or a name that isn't a z-stack: 404, and nothing is written."""
+    d = os.path.join(app.out, "A3_P1")
+    for end in ("_green", "_red"):
+        os.remove(os.path.join(d, "images", STACK + end + ".png"))
+    before = sorted(os.listdir(os.path.join(d, "images")))
+
+    def status(path):
+        try:
+            return urllib.request.urlopen(f"http://127.0.0.1:{app.port}/rev/A3_P1/{urllib.parse.quote(path)}").status
+        except urllib.error.HTTPError as e:
+            return e.code
+    for bad in ("images/SUM_nope_green.png", "images/SUM_x/../../run_info_green.png", f"images/{STACK}_green.tif"):
+        assert status(bad) == 404, bad
+    with open(os.path.join(d, "run_info.json")) as fh:
+        info = json.load(fh)
+    info["zstacks"][0]["channels"].remove("TRITC")                   # as a green-only stack
+    with open(os.path.join(d, "run_info.json"), "w") as fh:
+        json.dump(info, fh)
+    assert status(f"images/{STACK}_red.png") == 404
+    os.remove(os.path.join(d, "raw_oriented", STACK + ".tif"))       # the sums are gone
+    assert status(f"images/{STACK}_green.png") == 404
+    assert sorted(os.listdir(os.path.join(d, "images"))) == before
