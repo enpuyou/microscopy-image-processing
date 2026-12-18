@@ -1,6 +1,6 @@
 [project]
 name = "fiji-cell-processing"
-version = "1.6.2"
+version = "1.7.0"
 description = "Microscopy Image Processing: Nikon Captured*.nd2 scans of stained colonies -> oriented images, live/dead areas, colony counts and plots"
 readme = "README.md"
 requires-python = ">=3.12"
