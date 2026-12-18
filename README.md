@@ -434,20 +434,20 @@ In the results folder itself: `experiment_summary.csv` (all saved folders' summa
 
 ```
 uv sync --group dev
-git config core.hooksPath .githooks         # once per clone: tests before each commit and push
+git config core.hooksPath .githooks         # once per clone: tests before each push
 .venv/bin/python tests/run.py quick
 .venv/bin/python tests/run.py change web/app.js app.py
 .venv/bin/python tests/run.py ci
 .venv/bin/python tests/run.py release
 ```
 
-*quick* (about 20 seconds) after each edit, *change* with the changed files (up to about 80 seconds) before handing a change over,
+*quick* (about 30 seconds) for a fast look, *change* with the changed files (up to about 80 seconds) once a large change is done,
 *ci* what GitHub runs, and *release* before a release: for a minor or major everything, also the long end-to-end tests in
 `tests/test_workflow.py` (marked `release`) and the pages in Safari's engine; for a patch only the tests of what changed
 since the last release; always a new install and update (see [docs/RELEASES.md](docs/RELEASES.md)). Which file needs which tests is in the table at
 the top of `tests/run.py`. `uv run --group dev pytest` runs all tests but the release ones one after the other (`--release` adds them).
 
-With the hooks on, a commit runs *quick* (nothing if only notes are staged) and a push runs *change* for what is pushed.
+With the hooks on, a commit runs only the test files it stages and a push runs *change* for what is pushed.
 `git commit --no-verify` or `git push --no-verify` skips them once. GitHub runs *ci* on every push to main and every pull request,
 on an Apple Silicon and an Intel Mac (`.github/workflows/ci.yml`).
 
@@ -502,9 +502,27 @@ Making a release: [docs/RELEASES.md](docs/RELEASES.md).
 - The old notebook's composite colour count (`count_rgy_pixel`) is kept in `summary.csv` as `composite_*` for
   comparison only: it labels a pixel by its colour in the composite, so dead areas with bright green read as live.
 - **Center to outer** splits every capture into vertical bands (left = tube-center side) and shows live and dead
-  area as % of each band, from `area_profile.csv`.
+  area as % of each band, from `area_profile.csv`. *Plots by* chooses how the lines are grouped: *Live/dead* (live lines of
+  every condition in one plot, dead in another; the standard), *Condition* (one plot per condition with its live and dead
+  lines, all on the same y axis), or *All* (everything in one plot). Each condition keeps its live and dead colors in every grouping; where live
+  and dead share a plot, dead is a dashed line with triangles. Saved files follow the choice, and *Each panel as its own file too* saves
+  one file per condition with *By condition*.
+  *Lines for* is the choice of *Bars for* on Conditions compared: one line per *Condition* (the standard; its samples
+  averaged, or its scan folders with *Average over*), per *Position* of a condition (`P1` of A: the mean of A's samples at
+  P1), or per *Sample* (`A3`: the mean of its positions). The lines of one condition share its colors and differ by line
+  style and marker; with a position or a sample, *Plots by* gives one plot per position or sample, and *Average over* is
+  off (each line is already a mean of scan folders). Saved names and files say the choice (`..._per_sample_per_group`).
+  *Lines* (folded under one row) sets the look: line style and markers of live and of dead, line width, marker size,
+  the spread around each mean (band, error bars or none) and whether it is SD or SEM (SD divided by the square root of
+  n, the number of samples, folders or positions in the line). The note under the figure says what each line and the
+  spread are. The standard look is the one above. The legend can also be off.
+- **Position and size** puts every colony at its place across the image (x) against its area. With *Panels: All
+  folders*, *Panel for* (the same choice) gives one panel per condition (the standard), per position of a condition (all
+  its samples' captures), or per sample (all its positions). With *One folder* the panels are that folder's captures, so
+  *Panel for* is off. Colonies keep their condition's colors.
 - **Over the days** (when the folder names have at least two days): one line per condition through the mean of each day, one
-  dot per sample, error bars SD between samples. Days are drawn to scale. Samples aren't joined from day to day, because each day
+  dot per sample, error bars SD between samples. Under *Lines*: line width, and error bars as SD or SEM; the line style and
+  marker of each condition stay, as they tell the conditions apart. Days are drawn to scale. Samples aren't joined from day to day, because each day
   has its own samples. Folders with a day but no condition (`D0_r1`) from before a condition's first day are the shared start of its line.
   *Bars* draws the same numbers as bars side by side for each day. A sample is the mean or the median of its images; the bars,
   error bars and test always compare samples. With exactly two conditions, each day gets a p-value: Welch's t-test between their
@@ -515,7 +533,7 @@ Making a release: [docs/RELEASES.md](docs/RELEASES.md).
   capture out of the plots*, with a reason if you like. *Labels and title* lists each label by where it sits (Y axis of
   each panel, X axis) next to its standard text: type your own text to change it in every plot that has it, or give
   the current plot a title. *Colors* sets the live and dead color of each condition. *Axes, legend, size and text* sets the y axis (start at 0, fit, a fixed range
-  or log), where the legend goes (in a row on top, or in a column on the side; the panels keep their size), the panel
+  or log), where the legend goes (in a row on top, or in a column on the side; the panels keep their size; off for the line plots), the panel
   size and the text size. All of these only change the plots, never the results. They are kept in
   `cellpipe_figure.json` in the results folder. Saved plots list what was left out (in the note under the figure and
   in `<name> - left out.csv`).

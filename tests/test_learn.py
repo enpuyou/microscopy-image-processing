@@ -364,6 +364,7 @@ def _sim():
     return m
 
 
+@pytest.mark.slow     # about 20 s: not in --quick
 def test_the_rule_suggests_early_for_consistent_people_and_never_for_random_or_standard_ones():
     sim = _sim()
     kinds = ["offset 2", "offset 4", "image", "random", "random small", "standard", "change"]

@@ -32,11 +32,13 @@ const STEPS=[
   {id:'images',n:3,short:'Images',name:'Check images and counts'},
   {id:'files',n:4,short:'Save',name:'Save the results'},
   {id:'plots',n:5,short:'Plots',name:'Plots'}];
-let P={kind:'compare',measures:'area',unit:'sample',split:false,style:'dots',dstyle:'lines',value:'mean',pvalues:true,bands:8,units:'um',by:'condition',folder:'',fixed:true,gfixed:false,sunits:'px'},plotRes=null,plotKey='',
+let P={kind:'compare',measures:'area',unit:'sample',split:false,style:'dots',dstyle:'lines',value:'mean',pvalues:true,bands:8,units:'um',group:'channel',psplit:false,ssplit:false,by:'condition',folder:'',fixed:true,gfixed:false,sunits:'px'},plotRes=null,plotKey='',
   oldRes=null;  // the plot before this one: shown faded while the new one is drawn, so the page keeps its height and place
 try{Object.assign(P,JSON.parse(localStorage.getItem('plot2')||'{}'))}catch(e){}
 // Axes, legend, size and text belong to one kind of plot (what is measured, how it is drawn) of one experiment
-const AX0={ymode:'zero',ymin:'',ymax:'',w:'',h:'',font:'',legend:''};let AX={};
+const AX0={ymode:'zero',ymin:'',ymax:'',w:'',h:'',font:'',legend:'',ls_live:'',ls_dead:'',mk_live:'',mk_dead:'',lw:'',ms:'',spread:'',err:''};
+// How the line plots draw their lines ('' is the plot's standard look)
+const LOOK={profile:['ls_live','ls_dead','mk_live','mk_dead','lw','ms','spread','err'],days:['lw','err']};let AX={};
 try{AX=JSON.parse(localStorage.getItem('plotaxes')||'{}')}catch(e){}
 const axKey=kind=>S.experiment+' '+({days:['measures','dstyle'],compare:['measures','split','style'],profile:['units'],scatter:['by','sunits']}[kind]).map(k=>String(P[k])).concat(kind).join(' ');
 const axes=kind=>({...AX0,...AX[axKey(kind)]});
@@ -48,13 +50,15 @@ const hasDays=()=>new Set(F.filter(f=>f.plots&&f.day).map(f=>f.day)).size>1;   /
 function plotOpts(kind){
   if(spots()&&kind==='profile'||kind==='days'&&!hasDays())kind=P.kind='compare';if(green()&&P.style==='paired')P.style='bars';
   const o={kind};({days:['measures','dstyle','value','pvalues'],compare:['measures','unit','split','style'],profile:['bands','unit','units'],scatter:['by','fixed','folder']})[kind].forEach(k=>o[k]=P[k]);if(kind==='scatter')o.units=P.sunits;if(kind==='scatter'&&green())o.fixed=P.gfixed;if(o.by!=='capture')delete o.folder;
+  if(kind==='profile'&&(P.group==='condition'||P.group==='all'&&!green()))o.group=P.group;   // live in one plot and dead in another unless chosen
+  if(kind==='profile'&&P.psplit)o.split=P.psplit;if(kind==='scatter'&&P.by==='condition'&&P.ssplit)o.split=P.ssplit;   // a line or panel per condition unless chosen
   if(kind==='scatter'&&P.by==='capture'&&!o.folder)o.folder=P.folder=(F.find(f=>f.plots)||{}).name;
   const a=axes(kind);if(kind!=='scatter'&&a.ymode!=='zero'){if(a.ymode!=='fixed')o.ymode=a.ymode;else if(+a.ymin||+a.ymax){o.ymode='fixed';o.ymin=+a.ymin||0;if(+a.ymax)o.ymax=+a.ymax}}
-  ['w','h','font'].forEach(k=>{if(a[k]!==''&&a[k]!=null&&+a[k]>0)o[k]=+a[k]});
+  ['w','h','font'].forEach(k=>{if(a[k]!==''&&a[k]!=null&&+a[k]>0)o[k]=+a[k]});(LOOK[kind]||[]).forEach(k=>{if(a[k])o[k]=a[k]});
   if(a.legend&&(kind!=='compare'||P.style==='paired'))o.legend=a.legend;
   return o}
 // Which plots have a legend, and where it can go ('' is the plot's standard place).
-const legendPlaces=()=>P.kind==='profile'?[['','Inside'],['top','On top'],['side','On the side']]:P.kind==='scatter'||P.kind==='days'||P.style==='paired'?[['top','On top'],['side','On the side']]:null;
+const legendPlaces=()=>P.kind==='profile'?[['','Inside'],['top','Top'],['side','Side'],['off','Off']]:P.kind==='days'?[['top','Top'],['side','Side'],['off','Off']]:P.kind==='scatter'||P.style==='paired'?[['top','Top'],['side','Side']]:null;
 const legendNow=()=>axes(P.kind).legend||plotRes?.legend||(P.kind==='profile'?'':'top');
 const plotKeyOf=o=>JSON.stringify(o)+JSON.stringify(S.figure||{})+JSON.stringify(S.settings.names||{})+F.map(f=>f.saved+f.version).join();
 function fetchPlot(o){const key=plotKeyOf(o);
@@ -1191,6 +1195,7 @@ main.addEventListener('click',async e=>{
     else if(d.forgetask){forgetAsk=d.forgetask==='1';$('#learnbox').outerHTML=learnBox();$(forgetAsk?'[data-forget]':'[data-forgetask]')?.focus()}
     else if('forget' in d){LEARN=await api('/api/learn',{forget:true});forgetAsk=false;Object.keys(SUG).forEach(k=>delete SUG[k]);$('#learnbox').outerHTML=learnBox();say('Forgotten. Learning starts again from your next adjustment.',4000)}
     else if('adjall' in d){const a=adj;dropAdj();commitAdj(true,a)}
+    else if(d.linesReset!==undefined){e.preventDefault();setAxes(P.kind,Object.fromEntries(LOOK[P.kind].map(k=>[k,''])));plot()}
     else if(d.p){if(d.p in AX0)setAxes(P.kind,{[d.p]:JSON.parse(d.v)});else P[d.p]=JSON.parse(d.v);try{localStorage.setItem('plot2',JSON.stringify(P))}catch(e){};plot();if(t.tagName==='A')e.preventDefault()}
     else if(d.reveal!==undefined){await api('/api/reveal',{path:d.reveal,...('exact' in d?{exact:true}:{})})}
     else if(d.store){const names=d.store==='*'?F.filter(f=>f.status==='done'&&f.saved!=='saved').map(f=>f.name):[d.store];say('Saving…',0);const r=await api('/api/save',{folders:names});F=r.folders;names.forEach(n=>delete D[n]);Object.entries(r.wrote||{}).forEach(([n,w])=>LASTSAVE[n]={...w,at:Date.now()});plotKey='';const bad=uniq(Object.values(r.failed||{}));say(bad.length?bad.join(' '):r.saved.length===1&&r.wrote?.[r.saved[0]]?`Saved ${r.saved[0]}: ${wroteText(r.wrote[r.saved[0]])}`:r.saved.length?`Saved ${plural(r.saved.length,'folder')}.${r.skipped.length?` ${r.skipped.length===1?'1 isn\'t':`${r.skipped.length} aren't`} processed yet.`:''}`:'Everything is already saved.',5000);draw()}
@@ -1318,21 +1323,26 @@ async function loadSaved(){try{SAVED=await api('/api/plots/saved')}catch(e){SAVE
 // choices never get the same name: e.g. "Conditions - area - dot per sample - bars for condition - dots".
 function defaultName(){const o=plotOpts(P.kind),t=(FG().titles||{})[plotRes?.stem],num=v=>String(+(+v).toFixed(2));
   const y=o.ymode==='fit'?'y fit':o.ymode==='log'?'y log':o.ymode==='fixed'?`y ${num(o.ymin)} to ${o.ymax?num(o.ymax):'auto'}`:'',
-    size=o.w||o.h?`${o.w?num(o.w):'auto'} x ${num(o.h||4.8)} in`:'',font=o.font?`${num(o.font)} pt`:'',leg=o.legend?`legend ${o.legend==='top'?'on top':'on the side'}`:'';
+    size=o.w||o.h?`${o.w?num(o.w):'auto'} x ${num(o.h||4.8)} in`:'',font=o.font?`${num(o.font)} pt`:'',leg=o.legend?o.legend==='off'?'no legend':`legend ${o.legend==='top'?'on top':'on the side'}`:'',
+    look=[...['live','dead'].map(c=>[o['ls_'+c]&&LSN[o['ls_'+c]],o['mk_'+c]&&(o['mk_'+c]==='none'?'no markers':MKN[o['mk_'+c]])].filter(Boolean)).map((x,i)=>x.length?(green()?'':['live ','dead '][i])+x.join(' '):''),
+      o.lw&&`${o.lw} lines`,o.ms&&`${o.ms} markers`,o.spread==='bars'?'error bars':o.spread==='none'?'no spread':'',o.err==='sem'?'SEM':''],split=o.split==='sample'?'sample':o.split?'position':'';
   const parts={days:['Over the days',o.measures==='cells'?'colonies':'area',o.dstyle,o.value==='median'?'median per sample':'',o.pvalues?'':'no p-values'],compare:['Conditions',o.measures==='cells'?'colonies':'area',`dot per ${o.unit==='folder'?'folder':'sample'}`,
       `bars for ${o.split==='sample'?'sample':o.split?'position':'condition'}`,{dots:'dots',bars:'bars',paired:'live and dead'}[o.style]],
-    profile:['Center to outer',`${o.bands} bands`,`average over ${o.unit==='folder'?'folder':'sample'}`,o.units==='px'?'px':'µm'],
-    scatter:['Position and size',o.by==='capture'?o.folder:'by condition',o.units==='um'?'µm':'px',o.fixed?'area 0 to 800 px':green()?'all colonies':'area fit']}[o.kind];
-  return [t,...parts,y,leg,size,font].filter(Boolean).join(' - ')}
+    profile:['Center to outer',`${o.bands} bands`,split?`lines for ${split}`:`average over ${o.unit==='folder'?'folder':'sample'}`,o.units==='px'?'px':'µm',{condition:`one plot per ${split||'condition'}`,all:'all in one plot'}[o.group]],
+    scatter:['Position and size',o.by==='capture'?o.folder:`by ${split||'condition'}`,o.units==='um'?'µm':'px',o.fixed?'area 0 to 800 px':green()?'all colonies':'area fit']}[o.kind];
+  return [t,...parts,...(LOOK[o.kind]?look:[]),y,leg,size,font].filter(Boolean).join(' - ')}
+const LSN={'-':'solid','--':'dashed',':':'dotted'},MKN={o:'dots','^':'triangles',s:'squares'};
 const fileUrl=f=>'/out/'+f.split('/').map(encodeURIComponent).join('/');
 const suggest=()=>(plotRes?.saved_as&&!plotRes.saved_as.old?plotRes.saved_as.name:'')||defaultName(),taken=n=>(SAVED||[]).some(e=>e.name.toLowerCase()===n.trim().toLowerCase()),
   nameNote=()=>taken(SV.name)?'<span class="warn">A saved plot already has this name. Saving replaces it.</span>':'Goes to <code>plots/</code> in the results folder, with a CSV of the numbers.';
 // At the foot of the options panel, always in the same place. The form opens upward, over the options
+// Plots with more than one panel can save each on its own
+const onePanelEach=()=>!(P.kind==='compare'&&P.style==='paired')&&!(P.kind==='profile'&&P.group==='all'&&!green());
 function saveBox(r){const a=r?.saved_as,ok=r&&!r.error;
   const status=!ok?'':!a?'Not saved yet':a.state==='saved'?`Saved as ${esc(a.name)}, ${esc(day(a.saved))}`:`<span class="warn">Changed since it was saved as ${esc(a.name)}, ${esc(day(a.saved))}</span>`;
   if(!SV.open||!ok)return `<div class="psave"><button class="btn" data-sv="open" ${ok?'':'disabled'}>${a?'Save again…':'Save…'}</button><span class="small soft" ${a?`data-tip="${esc(a.name)}"`:''}>${status}</span></div>`;
   if(plotRes&&SV.name===SV.auto)SV.name=SV.auto=suggest();   // a name that wasn't typed follows the plot
-  const panels=!(P.kind==='compare'&&P.style==='paired');
+  const panels=onePanelEach();
   return `<div class="psave form"><label for="pname" class="small soft">Name</label><textarea id="pname" rows="3" spellcheck="false" aria-describedby="pname-note">${esc(SV.name)}</textarea>
     <div class="svck">${['png','svg','pdf'].map(f=>`<label><input type="checkbox" data-svf="${f}" ${SV.fmts[f]?'checked':''}>${f.toUpperCase()}</label>`).join('')}</div>
     <div class="svck"><label><input type="checkbox" data-svp ${SV.panels&&panels?'checked':''} ${panels?'':'disabled'}>Each panel as its own file too</label></div>
@@ -1349,10 +1359,10 @@ main.addEventListener('click',async e=>{const b=e.target.closest('[data-sv],[dat
   else if(d.sv==='cancel'){SV.open=false;draw();$('[data-sv="open"]')?.focus()}
   else if(d.sv==='go'){if(savingNow)return;if(!plotRes||plotRes.error)return say('Wait until the plot is drawn',3000);const name=$('#pname').value.trim();if(!name)return say('Give the plot a name first',4000);
     const formats=Object.keys(SV.fmts).filter(f=>SV.fmts[f]);if(!formats.length)return say('Choose at least one format',4000);
-    savingNow=true;say('Saving…',0);const r=await api('/api/plot/save',{opts:plotRes.opts,name,formats,panels:SV.panels&&!(P.kind==='compare'&&P.style==='paired')});
+    savingNow=true;say('Saving…',0);const r=await api('/api/plot/save',{opts:plotRes.opts,name,formats,panels:SV.panels&&onePanelEach()});
     SV.open=false;say(`Saved ${plural(r.files.length,'file')} in plots/`,5000);delete plotCache[plotKeyOf(plotRes.opts)];plotKey='';await loadSaved();plot()}
   else if(d.svo!==undefined){const x=SAVED.find(s=>s.name===d.svo);if(!x)return;const o=x.options;
-    const own=Object.keys(AX0);for(const k in o)if(!own.includes(k)&&k!=='units')P[k]=o[k];if(o.kind==='scatter'&&o.units)P.sunits=o.units;if(o.kind!=='scatter'&&o.units)P.units=o.units;setAxes(o.kind,{...AX0,...Object.fromEntries(own.filter(k=>k in o).map(k=>[k,o[k]]))});
+    const own=Object.keys(AX0);for(const k in o)if(!own.includes(k)&&k!=='units'&&(k!=='split'||o.kind==='compare'))P[k]=o[k];if(o.kind==='profile')P.psplit=o.split||false;if(o.kind==='scatter')P.ssplit=o.split||false;if(o.kind==='scatter'&&o.units)P.sunits=o.units;if(o.kind!=='scatter'&&o.units)P.units=o.units;if(o.kind==='profile')P.group=o.group||'channel';setAxes(o.kind,{...AX0,...Object.fromEntries(own.filter(k=>k in o).map(k=>[k,o[k]]))});
     try{localStorage.setItem('plot2',JSON.stringify(P))}catch(err){};plot().then(()=>{if($('.figure')?.getBoundingClientRect().top<0)$('.figure').scrollIntoView()});say(`Opened ${x.name}`,3000)}
   else if(d.svr!==undefined){const x=SAVED.find(s=>s.name===d.svr);if(x)await api('/api/reveal',{path:'plots/'+x.files[0]})}
   else if(d.svd!==undefined){if(d.yes){await api('/api/plots/delete',{name:d.svd});SV.del='';say(`Moved ${d.svd} to the Trash`,4000);delete plotCache[plotKeyOf(plotRes.opts)];plotKey='';await loadSaved();plot()}else{SV.del=d.svd;draw()}}
@@ -1389,20 +1399,36 @@ function plotPanel(done,r,wait){const tab=openP('tab')||'this',f=FG(),nAll=[left
   <div class="pbody" id="pset-${tab}">${tab==='all'?allOptions(done,r):tab==='saved'?savedList():thisOptions(done,r,wait)}</div>${saveBox(r)}</aside>`}
 const prow=(label,c,cls='')=>`<div class="prow ${cls}"><span>${label}</span><div>${c}</div></div>`;
 function thisOptions(done,r,wait){
-  const seg=(k,opts,label,now=P[k],off)=>prow(label,`<div class="seg" role="group" aria-label="${label.replace(/<[^>]*>/g,'')}">${opts.map(([v,t])=>`<button data-p="${k}" data-v="${esc(JSON.stringify(v))}" aria-pressed="${!off&&JSON.stringify(now)===JSON.stringify(v)}" ${off?'disabled':''}>${t}</button>`).join('')}</div>`);
+  const seg=(k,opts,label,now=P[k],off)=>prow(label,`<div class="seg" role="group" aria-label="${label.replace(/<[^>]*>/g,'')}">${opts.map(([v,t,a])=>`<button data-p="${k}" data-v="${esc(JSON.stringify(v))}" aria-pressed="${!off&&JSON.stringify(now)===JSON.stringify(v)}" ${off?'disabled':''} ${a?`aria-label="${a}" data-tip="${a}"`:''}>${t}</button>`).join('')}</div>`);
   const byDay=done.some(f=>f.day)&&!done.some(f=>f.position);   // one folder per replicate: sample and scan folder are the same
   const why=P.unit==='sample'?"Sample is the number in the folder name: A3_P1 is condition A, sample 3, position P1. A sample's positions (A3_P1, A3_P2, A3_P3) are averaged into one dot, because they come from the same tube and aren't independent.":'Scan folder: every folder (A3_P1, A3_P2, …) is its own dot. Positions of the same sample count as separate, so the error bars can look smaller than they really are.',
-    unit=t=>seg('unit',[['sample','Sample'],['folder','Scan folder']],term(t,why)),measure=()=>seg('measures',[['area','Area'],['cells','Colonies']],'Measure');
-  const ctl={days:()=>[measure(),seg('dstyle',[['lines','Lines'],['bars','Bars']],'Style'),seg('value',[['mean','Mean'],['median','Median']],term('Each sample','The mean or the median of its images.')),new Set(done.map(f=>f.day&&f.condition).filter(Boolean)).size===2?seg('pvalues',[[true,'Show'],[false,'Hide']],'p-values'):''],
+    unit=(t,off)=>seg('unit',[['sample','Sample'],['folder','Scan folder']],term(t,off?'With lines for a position or a sample, each line is a mean of scan folders.':why),P.unit,off),measure=()=>seg('measures',[['area','Area'],['cells','Colonies']],'Measure');
+  const ctlDays=()=>[measure(),seg('dstyle',[['lines','Lines'],['bars','Bars']],'Style'),seg('value',[['mean','Mean'],['median','Median']],term('Each sample','The mean or the median of its images.')),new Set(done.map(f=>f.day&&f.condition).filter(Boolean)).size===2?seg('pvalues',[[true,'Show'],[false,'Hide']],'p-values'):''];
+  // The choice of 'Bars for', as it is on Conditions compared
+  const splitSeg=(k,label,tip,off)=>seg(k,[[false,'Condition'],...(done.some(f=>f.position)?[[true,'Position']]:[]),['sample','Sample']],term(label,tip),P[k],off),
+    splitWord=()=>P.psplit==='sample'?'sample':P.psplit?'position':'condition',
+    groupWord=()=>`<span class="alt">${['Condition','Position','Sample'].map(w=>`<span ${w.toLowerCase()===splitWord()?'':'aria-hidden="true" hidden'}>${w}</span>`).join('')}</span>`;   // as wide as the widest, so nothing moves
+  // Lines: their look, folded away under one row
+  const lineOptions=()=>{const A=axes(P.kind),both=P.kind==='profile'&&P.group!=='channel'&&!green(),lk=(k,opts,label,std)=>seg(k,opts,label,A[k]||std);
+    const ls=c=>lk('ls_'+c,[['-','Solid'],['--','Dashed'],[':','Dotted']],green()?'Line':cap(c)+' line',c==='dead'&&both?'--':'-'),
+      mk=c=>lk('mk_'+c,[['o','●','Dots'],['^','▲','Triangles'],['s','■','Squares'],['none','None','No markers']],green()?'Markers':cap(c)+' markers',c==='dead'&&both?'^':'o');
+    const rows=P.kind==='profile'?[...(green()?['live']:['live','dead']).flatMap(c=>[ls(c),mk(c)]),lk('lw',[['thin','Thin'],['normal','Normal'],['thick','Thick']],'Width','normal'),lk('ms',[['small','Small'],['normal','Normal'],['large','Large']],'Marker size','normal'),
+      lk('spread',[['band','Band'],['bars','Error bars'],['none','None']],term('Spread','Around each mean: a shaded band, error bars, or nothing.'),'band'),lk('err',[['sd','SD'],['sem','SEM']],term('Spread is','SD between the samples (or folders, positions) of a line, or SEM: SD divided by the square root of n.'),'sd')]
+      :[lk('lw',[['thin','Thin'],['normal','Normal'],['thick','Thick']],'Width','normal'),lk('err',[['sd','SD'],['sem','SEM']],term('Error bars','SD between samples, or SEM: SD divided by the square root of n.'),'sd')];
+    const changed=(LOOK[P.kind]||[]).some(k=>A[k]);
+    return `<details class="plines" data-k="plines" ${openP('plines')?'open':''}><summary>${term('Lines',P.kind==='profile'?'How the lines look. Standard: live solid with dots; where live and dead share a plot, dead dashed with triangles.':'How the lines and error bars look. The line style and marker of each condition stay as they are, so the conditions can be told apart.')}<i class="chg" style="visibility:${changed?'visible':'hidden'}"></i>${changed?'<button class="text soft" data-lines-reset>Standard</button>':''}</summary>${rows.join('')}</details>`};
+  const ctl={
     compare:()=>[measure(),byDay?'':unit('Each dot is a'),seg('split',[[false,'Condition'],...(done.some(f=>f.position)?[[true,'Position']]:[]),['sample','Sample']],'Bars for'),seg('style',[['dots','Dots'],['bars','Bars'],...(green()?[]:[['paired','Live + dead']])],'Style')],
-    profile:()=>[seg('bands',[[4,'4'],[8,'8'],[16,'16']],term('Bands','How many bands the image is divided into, from the center side to the outer side.')),unit('Average over'),seg('units',[['um','µm'],['px','Pixels']],'Units')],
-    scatter:()=>[seg('by',[['condition','Conditions'],['capture','One folder']],'Panels'),prow('Folder',`<select id="pfolder" aria-label="Folder" ${P.by==='capture'?'':'disabled'}>${done.map(f=>`<option ${f.name===P.folder?'selected':''}>${esc(f.name)}</option>`).join('')}</select>`),seg('sunits',[['px','Pixels'],['um','µm']],'Units'),green()?seg('gfixed',[[false,'All, log scale'],[true,'0 to 800 px']],'Area axis'):seg('fixed',[[true,'0 to 800 px'],[false,'Fit to the data']],'Area axis')]}[P.kind]();
+    profile:()=>[splitSeg('psplit','Lines for','One line per condition, per position of a condition (its samples averaged), or per sample (its positions averaged). The lines of one condition share its colors and differ by line and marker.'),
+      seg('group',green()?[['channel','All in one'],['condition',groupWord()]]:[['channel','Live/dead'],['condition',groupWord()],['all','All']],term('Plots by',green()?`All lines in one plot, or one plot per ${splitWord()}. Each condition keeps its color.`:`Live in one plot and dead in another, one plot per ${splitWord()} with its live and dead lines, or everything in one plot. Each condition keeps its live and dead colors; where live and dead share a plot, dead is dashed with triangles.`),green()&&P.group==='all'?'channel':P.group),seg('bands',[[4,'4'],[8,'8'],[16,'16']],term('Bands','How many bands the image is divided into, from the center side to the outer side.')),unit('Average over',!!P.psplit),seg('units',[['um','µm'],['px','Pixels']],'Units'),lineOptions()],
+    days:()=>[...ctlDays(),lineOptions()],
+    scatter:()=>[seg('by',[['condition','All folders'],['capture','One folder']],'Panels'),splitSeg('ssplit','Panel for','With all folders: one panel per condition, per position of a condition (all its samples), or per sample (all its positions). Off with one folder, whose panels are its captures.',P.by!=='condition'),prow('Folder',`<select id="pfolder" aria-label="Folder" ${P.by==='capture'?'':'disabled'}>${done.map(f=>`<option ${f.name===P.folder?'selected':''}>${esc(f.name)}</option>`).join('')}</select>`),seg('sunits',[['px','Pixels'],['um','µm']],'Units'),green()?seg('gfixed',[[false,'All, log scale'],[true,'0 to 800 px']],'Area axis'):seg('fixed',[[true,'0 to 800 px'],[false,'Fit to the data']],'Area axis')]}[P.kind]();
   const A=axes(P.kind),num=(k,l,ph,st)=>`<input type="number" data-pp="${k}" value="${esc(A[k])}" placeholder="${ph}" step="${st}" ${/^y/.test(k)?'':'min="0"'} aria-label="${l}">`,places=legendPlaces(),
     strip=o=>JSON.stringify(Object.entries(o).filter(([k])=>!(k in AX0))),other=wait&&r?.opts&&strip(r.opts)!==strip(plotOpts(P.kind));   // the title belongs to the plot that is still shown
   return `${ctl.join('')}
     <h3>${term('Axes and size',`For this kind of plot only. ${P.kind==='scatter'?'':'A range is the same for every panel, so figures can share a scale. '}Empty fields use the lab style: 4.6 × 4.8 in panels, 14 pt text.`)}</h3>
     ${P.kind!=='scatter'?seg('ymode',[['zero','From 0'],['fit','Fit'],['log','Log'],['fixed','Fixed']],'Y axis',A.ymode)+prow('Range',`<span class="pnum">${num('ymin','Y axis from','0','any')}<span>to</span>${num('ymax','Y axis to','auto','any')}</span>`,A.ymode==='fixed'?'':'idle'):''}
-    ${seg('legend',places||[['top','On top'],['side','On the side']],'Legend',legendNow(),!places)}
+    ${seg('legend',places||[['top','Top'],['side','Side']],'Legend',legendNow(),!places)}
     ${prow('Panel size',`<span class="pnum">${num('w','Panel width in inches','auto','0.1')}<span>×</span>${num('h','Panel height in inches','4.8','0.1')}<span>in</span></span>`)}
     ${prow('Text size',`<span class="pnum">${num('font','Text size in points','14','1')}<span>pt</span></span>`)}
     ${prow('Title',`<input data-fg="title" data-s="${esc(r?.stem||'')}" value="${esc((f=>f[r?.stem]||'')(FG().titles||{}))}" placeholder="None" aria-label="Title of this plot" ${r?.stem&&!other?'':'inert'}>`)}`}
@@ -1423,7 +1449,7 @@ function allOptions(done,r){
     ${rows.length?`<h3>${term('Labels','A changed label is used in every plot that has it. Empty keeps the standard text. The title is for one plot only, under This plot.')}</h3>
     ${rows.map(u=>prow(esc(u.where.replace(/, (panel|line)/,'$&').replace('Y axis, panel','Y, panel').replace('Legend, line','Legend')),`<input data-fg="label" data-t="${esc(u.text)}" value="${esc(L[u.text]||'')}" placeholder="${esc(u.text)}" aria-label="${esc(u.where)}, standard text ${esc(u.text)}: your text" ${L[u.text]?`data-tip="Standard: ${esc(u.text)}"`:''}>`)).join('')}`:''}`}
 // The numbers of the plot: beside it when there is room, else below. What is the same in every row is said once on top
-const COLS={sd:'SD',p_between_conditions:'p',mean_pct_of_band:'mean, % of band'};
+const COLS={sd:'SD',sem:'SEM',p_between_conditions:'p',mean_pct_of_band:'mean, % of band'};
 function numbersBox(r){const t=r.table;if(!t?.length)return '';const first=['measure','area'].find(k=>k in t[0]),groups=first?uniq(t.map(x=>x[first])):[''],
     keys=Object.keys(t[0]).filter(k=>k!==first&&!(k==='cells'&&uniq(t.map(x=>x[k])).length===1)&&!(k==='p_between_conditions'&&t.every(x=>x[k]==null))).sort((a,b)=>(a==='values')-(b==='values'));
   return `<section class="nums" aria-label="The numbers in this plot"><h3>The numbers in this plot</h3><div class="numt">${groups.map(g=>`<table class="small"><thead>${first?`<tr><th colspan="${keys.length}">${esc(cap(String(g)))}</th></tr>`:''}<tr>${keys.map(k=>`<th>${esc(COLS[k]||k.replace(/_/g,' '))}</th>`).join('')}</tr></thead><tbody>${t.filter(x=>!first||x[first]===g).map(x=>`<tr>${keys.map(k=>`<td class="num${k==='values'?' wide':''}">${esc(x[k]??'–')}</td>`).join('')}</tr>`).join('')}</tbody></table>`).join('')}</div></section>`}

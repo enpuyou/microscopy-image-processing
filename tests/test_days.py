@@ -167,3 +167,13 @@ def test_typing_only_the_lower_end_of_the_y_axis(tmp_path):
     fig, _, _ = draw(results(tmp_path, DATA), ymode="fixed", ymin=5)
     lo, hi = fig.axes[0].get_ylim()
     assert lo == 5 and hi > 40
+
+
+def test_line_width_sem_and_no_legend_as_chosen(tmp_path):
+    out = results(tmp_path, DATA)
+    fig, t, _ = draw(out, lw="thin", err="sem", legend="off")
+    assert {ln.get_linewidth() for ln in fig.axes[0].lines if len(ln.get_xdata()) == 3} == {1.5}
+    assert fig.axes[0].get_legend() is None
+    assert "Error bars: SEM of the samples." in fig.texts[-1].get_text().replace("\n", " ")
+    r = t[(t["condition"] == "FI") & (t["day"] == "3")].iloc[0]
+    assert r["sem"] == pytest.approx(r["sd"] / 2 ** 0.5, abs=1e-3)

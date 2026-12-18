@@ -324,3 +324,45 @@ def test_slider_keys_without_the_scans_say_so(app, page):
         return {said,note:$('.facts').innerText.includes('Results only: adjusting brightness and contrast needs the scans.'),ask:!!$('.kask'),sent:sent.length,trouble:trouble()}""")
     assert r["trouble"] == [] and r["note"] and not r["ask"] and r["sent"] == 0
     assert r["said"].startswith("Results only: adjusting brightness and contrast needs the scans.")
+
+
+def test_the_center_to_outer_lines_are_grouped_as_chosen(app, page):
+    """The choice is kept and redrawn, names the saved plot, and one plot can't be saved panel by panel."""
+    r = page("""
+        const panels=()=>($('.figure svg')?.innerHTML.match(/<g id="axes_\\d+"/g)||[]).length,
+          drawn=async(v)=>{await click(`[data-p="group"][data-v='"${v}"']`);
+            await until(v,()=>$('[data-p="group"][aria-pressed="true"]')?.dataset.v===`"${v}"`&&!$('.pout.drawing')&&panels());return panels()};
+        await go('plots','.figure svg');await click(`[data-p="kind"][data-v='"profile"']`);
+        await until('the plot',()=>$('[data-p="group"]')&&!$('.pout.drawing')&&panels());
+        const pressed=$('[data-p="group"][aria-pressed="true"]').dataset.v,before=panels(),after=await drawn('condition'),
+          kept=JSON.parse(localStorage.getItem('plot2')).group;
+        await click('[data-sv="open"]');const name=(await until('the name',()=>$('#pname'))).value;
+        const each=!$('[data-svp]').disabled,one=await drawn('all'),eachOne=!$('[data-svp]').disabled;
+        return {pressed,before,after,one,kept,name,each,eachOne,trouble:trouble()}""")
+    assert r == {"pressed": '"channel"', "before": 2, "after": 1, "one": 1, "kept": "condition", "each": True, "eachOne": False,
+                 "trouble": [], "name": "Center to outer - 8 bands - average over sample - µm - one plot per condition"}
+
+
+def test_lines_and_panels_for_a_sample_are_kept_saved_and_put_back(app, page):
+    """'Lines for' on Center to outer and 'Panel for' on Position and size, as 'Bars for'; the look of the lines."""
+    r = page("""
+        const ready=k=>until(k,()=>$(`[data-p="${k}"]`)&&!$('.pout.drawing')&&$('.figure svg')),
+          note=()=>$('.figure svg').textContent.replace(/\\s+/g,' ');
+        await go('plots','.figure svg');await click(`[data-p="kind"][data-v='"profile"']`);await ready('psplit');
+        const choices=$$('[data-p="psplit"]').map(b=>b.textContent),start=$('[data-p="psplit"][aria-pressed="true"]').dataset.v;
+        await click(`[data-p="psplit"][data-v='"sample"']`);await until('per sample',()=>!$('.pout.drawing')&&note().includes('One line per sample'));
+        $('details.plines').open=true;await click(`[data-p="spread"][data-v='"bars"']`);await click(`[data-p="err"][data-v='"sem"']`);
+        await until('error bars',()=>!$('.pout.drawing')&&note().includes('error bars: SEM'));
+        const kept=JSON.parse(localStorage.getItem('plot2')).psplit;
+        await click('[data-sv="open"]');const name=(await until('the name',()=>$('#pname'))).value;
+        await click('[data-sv="go"]');const opts=(await until('saved',async()=>(await api('/api/plots/saved')).find(e=>e.name===name))).options;
+        await click(`[data-p="psplit"][data-v='false']`);await click(`[data-p="spread"][data-v='"band"']`);await ready('psplit');
+        await click('[data-pt="saved"]');await click(`[data-svo="${name}"]`);
+        await until('put back',()=>!$('.pout.drawing')&&note().includes('One line per sample')&&note().includes('error bars: SEM'));
+        await click('[data-pt="this"]');await ready('psplit');const back=$('[data-p="psplit"][aria-pressed="true"]').dataset.v;
+        await click(`[data-p="kind"][data-v='"scatter"']`);await ready('ssplit');
+        await click(`[data-p="ssplit"][data-v='"sample"']`);await until('a panel per sample',()=>!$('.pout.drawing')&&note().includes('One panel per sample'));
+        return {choices,start,kept,split:opts.split,spread:opts.spread,err:opts.err,name,back,scatter:JSON.parse(localStorage.getItem('plot2')).ssplit,trouble:trouble()}""")
+    assert r == {"choices": ["Condition", "Position", "Sample"], "start": "false", "kept": "sample", "split": "sample",
+                 "spread": "bars", "err": "sem", "back": '"sample"', "scatter": "sample", "trouble": [],
+                 "name": "Center to outer - 8 bands - lines for sample - µm - error bars - SEM"}

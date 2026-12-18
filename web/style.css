@@ -318,6 +318,14 @@ td b{white-space:nowrap}
 .prow select:disabled{opacity:.45}
 .prow.idle input:not(:focus){color:var(--soft)}
 .pnum{display:flex;align-items:center;gap:7px;color:var(--soft)}
+/* Lines: the look of the line plots, folded under one row so the options stay short */
+.plines{margin:6px 0 0}
+.plines>summary{display:flex;align-items:center;gap:6px;min-height:32px;cursor:pointer;list-style:none;font-weight:500;font-size:14px}
+.plines>summary::-webkit-details-marker{display:none}
+.plines>summary::before{content:"";width:6px;height:6px;margin:0 3px 0 1px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(-45deg);transition:transform .15s}
+.plines[open]>summary::before{transform:rotate(45deg) translate(-2px,-1px)}
+.plines>summary .text{margin-left:auto;font-weight:400;font-size:13px}
+.alt{display:inline-grid}.alt>*{grid-area:1/1}.alt>[hidden]{display:block;visibility:hidden}
 .pnum input{width:66px;color:var(--ink);font-variant-numeric:tabular-nums}
 .pcol{display:flex;align-items:center;gap:7px;font-size:13px;color:var(--soft)}
 .pcol button{margin-left:auto}

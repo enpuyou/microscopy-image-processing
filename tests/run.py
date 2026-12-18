@@ -1,7 +1,15 @@
-"""Which tests to run when. From the project's folder, with the Python of the app (.venv/bin/python):
+"""Which tests to run when. From the project's folder, with the Python of the app (.venv/bin/python).
 
-    tests/run.py quick                          after each edit: all rules on made-up data, and every step opened once in Chrome
-    tests/run.py change web/app.js app.py ...   before handing a change over: quick, and all tests of the files that were changed
+When (one rule, for people and agents alike):
+    a small edit (wording, a style, a key, a message)   no tests; update a test it obviously breaks
+    while building a feature                            only its own tests:  pytest tests/test_x.py -q -k name
+    a large change is done                              tests/run.py change <files>, once
+    a push                                              the pre-push hook runs change for what is pushed
+    a release                                           tests/run.py release
+Don't run quick, change or release again after each fix: rerun only the tests that failed.
+
+    tests/run.py quick                          all rules on made-up data, and every step opened once in Chrome (about 30 s)
+    tests/run.py change web/app.js app.py ...   quick, and all tests of the files that were changed
     tests/run.py change --since FOLDER          the same; what was changed is found by comparing with another copy of the project
     tests/run.py change --since REVISION        the same, compared with a git commit (e.g. origin/main)
     tests/run.py ci                             what GitHub runs (.github/workflows/ci.yml): every test except the release ones;
@@ -16,7 +24,8 @@
                                                 If all pass in a clean git clone, it writes dist/release-tests.json (with the
                                                 kind and the level that ran), which release.py --publish asks for.
     tests/run.py release --full                 the same with every test, whatever the kind
-    tests/run.py commit                         the git hook before a commit (.githooks): quick, unless only notes are staged
+    tests/run.py commit                         the git hook before a commit (.githooks): only the test files that are staged
+                                                (the push runs the rest)
     tests/run.py push                           the git hook before a push: change, for what is pushed (git gives it the commits)
 """
 import filecmp
@@ -50,7 +59,7 @@ TABLE = [
     ("cellpipe/core.py cellpipe/pipeline.py cellpipe/survey.py cellpipe/particles_*.py cellpipe/zstack.py cellpipe/brightness.py",
                                              ALL, "Counts meant to change: say so, with the numbers of one folder before and after."),
     ("cellpipe/colonies.py",                 "colonies zstack app page", "Counts meant to change: say so, with the numbers of one folder before and after."),
-    ("cellpipe/plots.py",                    "app days green by_hand experiments sharing page", "One picture of the plot that changed."),
+    ("cellpipe/plots.py",                    "app days green by_hand experiments sharing page profile", "One picture of the plot that changed."),
     ("cellpipe/methods.py",                  "app green by_hand sharing learn suggest", ""),
     ("cellpipe/learn.py",                    "learn page suggest", "Suggestions changed: one screenshot of step 3 with one, and of Settings."),
     ("cellpipe/overview.py",                 "overview page", "One picture of an overview, if it looks different."),
@@ -156,9 +165,11 @@ def run(tests, more=()):
     jobs = [[x, *more] for x in LONG if "colonies" in tests]
     jobs += [[path(n), *more, *(f"--deselect={x}" for x in LONG if x.startswith(path(n)))] for n in order]
     rest = [n for n in names() if n not in tests]
-    for part in ([n for n in rest if n == "page"], [n for n in rest if n != "page"]):       # opening the pages takes as long as all the others
-        if part:
-            jobs.append([*map(path, part), "--quick"])
+    if "page" in rest:          # opening the pages is the longest quick part: a job of its own
+        jobs.append([path("page"), "--quick"])
+    rest = [n for n in rest if n != "page"]
+    parts = [rest[i::AT_ONCE] for i in range(AT_ONCE)]      # the rest spread over the jobs that run side by side
+    jobs += [[*map(path, p), "--quick"] for p in parts if p]
     with tempfile.TemporaryDirectory(prefix="cellpipe-tests-") as shared, ThreadPoolExecutor(AT_ONCE) as pool:
         done = list(pool.map(lambda a: pytest(a, shared), jobs))
     return [out for ok, out in done if not ok], [ln for _, out in done for ln in out.splitlines() if ln.startswith("SKIPPED")]
@@ -192,11 +203,13 @@ def plan(full=False):
 def main(level="", *args):
     t, also, skipped, start = time.time(), [], [], None
     if level == "commit" and not args:
-        files = staged()
-        if files and not needed(files)[0]:
-            return print("Only notes are staged: no tests.")
-        print("Quick tests before the commit (skip once with: git commit --no-verify).", flush=True)
-        bad, skipped = run([])
+        own = [f for f in staged() if re.fullmatch(r"tests/test_\w+\.py", f) and os.path.exists(os.path.join(ROOT, f))]
+        if not own:
+            return print("No test files staged: no tests before the commit (the push runs them).")
+        print("The staged test files before the commit (skip once with: git commit --no-verify).", flush=True)
+        with tempfile.TemporaryDirectory(prefix="cellpipe-tests-") as shared:
+            ok, out = pytest(own, shared)
+        bad, skipped = ([] if ok else [out]), [ln for ln in out.splitlines() if ln.startswith("SKIPPED")]
     elif level == "quick" and not args:
         bad, skipped = run([])
     elif level in ("change", "push") and (args or level == "push"):

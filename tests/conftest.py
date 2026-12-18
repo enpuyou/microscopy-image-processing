@@ -37,6 +37,7 @@ def pytest_addoption(parser):
 
 def pytest_configure(config):
     config.addinivalue_line("markers", "smoke: part of --quick although it starts the app")
+    config.addinivalue_line("markers", "slow: left out of --quick although it needs no app (takes many seconds)")
     config.addinivalue_line("markers", "release: a long end-to-end test, run only with --release (tests/run.py release)")
 
 
@@ -44,7 +45,8 @@ def pytest_collection_modifyitems(config, items):
     out = [] if config.getoption("--release") else [i for i in items if i.get_closest_marker("release")]
     if config.getoption("--quick"):
         slow = {"processed", "green_done"}
-        out += [i for i in items if slow & set(i.fixturenames) and not i.get_closest_marker("smoke") and i not in out]
+        out += [i for i in items if (slow & set(i.fixturenames) and not i.get_closest_marker("smoke") or i.get_closest_marker("slow"))
+                and i not in out]
     if out:
         config.hook.pytest_deselected(items=out)
         items[:] = [i for i in items if i not in out]

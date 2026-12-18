@@ -13,7 +13,8 @@ Plots:
               means, or bars side by side, with p-values between two conditions. Dots are replicates; they aren't joined, as each day has its own samples.
               Scans without a condition (D0_r1) are the shared start of every line.
     profile   cells per capture across the image, from the tube center (left) to the outer
-              layer (right), one line per condition.
+              layer (right), one line per condition: live in one plot and dead in another, or one
+              plot per condition with its live and dead lines, or everything in one plot.
     scatter   each colony's horizontal position against its area.
 """
 import glob
@@ -188,11 +189,11 @@ def _yaxis(ax):
         ax.set_ylim(bottom=0)
 
 
-def legend_at(entries=0):
-    """Where the legend goes: 'top' (in a row above the panel), 'side' (a column to its right), or
-    '' for the plot's standard place, which is the side when there are many entries."""
+def legend_at(entries=0, many=5):
+    """Where the legend goes: 'top' (in a row above the panel), 'side' (a column to its right), 'off'
+    (none; the line plots only), or '' for the plot's standard place, which is the side when there are many entries."""
     v = (CTX.get("p") or {}).get("legend")
-    v = v if v in ("top", "side") else "side" if entries > 4 else ""
+    v = v if v in ("top", "side", "off") else "side" if entries >= many else ""
     CTX["legend"] = v
     return v
 
@@ -213,6 +214,33 @@ def _legend_side(fig, ax, h, lab, **kw):
     leg = ax.legend(h, lab, loc="upper left", bbox_to_anchor=(1.03, 1), ncol=1, borderaxespad=0, **kw)
     w = leg.get_window_extent(fig.canvas.get_renderer()).width / fig.dpi + 0.15
     fig.set_figwidth(fig.get_figwidth() + w)
+
+
+LS_WORDS = {"-": "solid line", "--": "dashed line", ":": "dotted line"}
+MK_WORDS = {"o": "dots", "^": "triangles", "s": "squares", "none": ""}
+
+
+def look(p=None):
+    """How the line plots draw their lines, as chosen under Lines (None: the plot's standard).
+    ls/mk per channel; lw line width (pt); ms marker area factor; spread 'band', 'bars' or 'none'; err 'sd' or 'sem'."""
+    p = CTX.get("p") if p is None else p
+    p = p or {}
+    one = lambda k, ok: p.get(k) if p.get(k) in ok else None
+    return {"ls": {c: one("ls_" + c, LS_WORDS) for c in ("live", "dead")},
+            "mk": {c: one("mk_" + c, MK_WORDS) for c in ("live", "dead")},
+            "lw": {"thin": 1.5, "thick": 3.5}.get(p.get("lw"), plt.rcParams["lines.linewidth"]),
+            "ms": {"small": 0.55, "large": 1.7}.get(p.get("ms"), 1.0),
+            "spread": p.get("spread") if p.get("spread") in ("bars", "none") else "band",
+            "err": "sem" if p.get("err") == "sem" else "sd"}
+
+
+def _err(sd, n, how):
+    return sd / np.sqrt(n) if how == "sem" and n > 0 else sd
+
+
+def _line_words(ls, mk):
+    """'Dashed line with triangles'; mk None when the markers vary."""
+    return (LS_WORDS[ls] + (f" with {MK_WORDS[mk]}" if mk and MK_WORDS[mk] else "")).capitalize()
 
 
 def _note(fig, text):
@@ -558,6 +586,7 @@ def over_days(rows, measures="area", panels=None, style="lines", value="mean", p
     fig, axes = _grid(len(ms), w)
     rng = np.random.default_rng(0)
     table, tested, untested = [], False, {}
+    LK = look()
     for pi, (ax, m) in enumerate(zip(axes.flat, ms)):
         title, chan = MEASURES[m][0], chan_of(m)
         ok = rep.dropna(subset=[m])
@@ -575,7 +604,7 @@ def over_days(rows, measures="area", panels=None, style="lines", value="mean", p
             for i, c in enumerate(lines or [""]):      # side by side, so dots and error bars don't cover each other
                 pts = [(x + offset[ln], v[0]) for (ln, x), v in sorted(stat.items(), key=lambda kv: kv[0][1])
                        if ln == c or (ln == "" and x < first[c])]
-                ax.plot(*zip(*pts), color=cond_color(c, chan), ls=dash[c], zorder=2, label=nm(c))
+                ax.plot(*zip(*pts), color=cond_color(c, chan), ls=dash[c], lw=LK["lw"], zorder=2, label=nm(c))
         for i, c in enumerate(lines):
             L(nm(c), f"Legend, {'color' if bars else 'line'} {i + 1}")
         for (ln, x), (mean, sd, n) in sorted(stat.items(), key=lambda kv: (kv[0][1], kv[0][0])):
@@ -588,13 +617,14 @@ def over_days(rows, measures="area", panels=None, style="lines", value="mean", p
             else:
                 top, = ax.plot([at - half, at + half], [mean, mean], color=INK, lw=2.5, solid_capstyle="butt", zorder=3)
             mark(top, "bar", _bar_tip(name, L(title), mean, sd, n))
-            ax.errorbar(at, mean, yerr=sd, color=INK, capsize=5, elinewidth=ERR, capthick=ERR, zorder=3, fmt="none")
+            ax.errorbar(at, mean, yerr=_err(sd, n, LK["err"]), color=INK, capsize=5, elinewidth=ERR, capthick=ERR, zorder=3, fmt="none")
             sub = ok[(ok["line"] == ln) & (ok["x"] == x)]
             for j, (_, r) in zip(rng.uniform(-0.03, 0.03, len(sub)) * gap, sub.iterrows()):
                 _dot(ax, at + j, r[m], r, m, where=f"{name}, sample {r['sample']}", s=36 if bars else 42,
                      color="white" if bars else color, edgecolor=INK, linewidth=1, marker=shape[ln], zorder=4)
             table.append({"measure": L(title), "condition": L(nm(ln)) if ln else "shared start" if x in start else "none",
                           "day": day, "n": n, "mean": round(mean, 3), "sd": round(sd, 3),
+                          **({"sem": round(_err(sd, n, "sem"), 3)} if LK["err"] == "sem" else {}),
                           "values": ", ".join(f"{a:.3g}" for a in sub[m]),
                           **({"p_between_conditions": round(ps[x], 4) if ln and x in ps else None} if pvalues and len(lines) == 2 else {})})
         ax.set_ylabel(L(title, _panel(pi, len(ms), "Y")))
@@ -618,13 +648,13 @@ def over_days(rows, measures="area", panels=None, style="lines", value="mean", p
         h = [key(c, cond_color(c, chan), L(nm(c))) for c in lines]
         if start:
             h.append(key("", SHARED if bars else "white", L("Shared start", "Legend, start")))
-        if h:
+        if h and legend_at(len(h)) != "off":
             (_legend_side if legend_at(len(h)) == "side" else _legend_top)(fig, ax, h, [x.get_label() for x in h],
                                                                     handlelength=1.2 if bars else 2.2)
     fig.tight_layout()
     _note(fig, f"Each dot is one sample ({'median' if value == 'median' else 'mean'} of its captures). "
           + ("Bar: mean of the samples. " if bars else "Line: through the mean of each day; samples aren't followed from day to day. ")
-          + "Error bars: SD between samples. "
+          + ("Error bars: SEM of the samples. " if LK["err"] == "sem" else "Error bars: SD between samples. ")
           + _n_text(table, lambda t: f"{'' if t['condition'] in ('none', 'shared start') else t['condition'] + ' '}day {t['day']}", "samples per group and day")
           + (f" p: Welch's t-test between {' and '.join(L(nm(c)) for c in lines)} on that day, not corrected for testing several days; "
              "* p < 0.05, ** p < 0.01, *** p < 0.001, ns not significant." if tested else "")
@@ -700,12 +730,44 @@ def _particles(out_root, rows):
     return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
 
 
-def profile(out_root, rows, bands=8, units="um", unit="sample", panels=None):
+GROUPS = ("channel", "condition", "all")   # live in one plot and dead in another; one plot per group; all in one
+SPLIT_MARKERS = (["o", "s", "D", "P", "X", "h"], ["^", "v", "<", ">", "d", "*"])   # live, dead: groups of one condition
+
+
+def split_of(p):
+    """What a line, bar or panel stands for, as on 'Bars for': False per condition, True per
+    condition and position, 'sample' per sample."""
+    v = (p or {}).get("split")
+    return "sample" if v == "sample" else v is True or v in ("1", "true", "position")
+
+
+def _pkey(k, split):
+    """A group's key among the panels: the condition, or its name for a position or a sample."""
+    return k if isinstance(k, str) else _gname(k, split)
+
+
+def profile_group(p, green=False):
+    """How the center-to-outer lines are put into plots. With green only there is one channel, so
+    'all' is the same as 'channel'."""
+    g = (p or {}).get("group", "channel")
+    g = g if g in GROUPS else "channel"
+    return "channel" if green and g == "all" else g
+
+
+def profile(out_root, rows, bands=8, units="um", unit="sample", panels=None, group="channel", split=False):
     """Live and dead area in vertical bands, from the tube-center side (left) to the outer side,
-    as % of each band's pixels. Built from area_profile.csv (16 bands per capture)."""
+    as % of each band's pixels. Built from area_profile.csv (16 bands per capture).
+    split (as on 'Bars for'): one line per condition (False), per condition and position (True; its
+    samples' mean), or per sample ('sample'; its positions' mean).
+    group: 'channel' puts every group's live line in one plot and its dead line in another,
+    'condition' gives each group a plot with its live and dead lines, 'all' puts everything in one.
+    Where live and dead share a plot, dead is dashed with triangles."""
     if CTX.get("spots"):
         raise ValueError("These scans are separate places and weren't turned, so they have no center and outer side.")
     green = green_only(rows)
+    group = group if group in GROUPS else "channel"
+    if green and group == "all":
+        group = "channel"
     parts = []
     for r in rows[["condition", "sample", "position", "folder", "file"]].itertuples(index=False):
         p = os.path.join(out_root, r.folder, "area_profile.csv")
@@ -725,54 +787,127 @@ def profile(out_root, rows, bands=8, units="um", unit="sample", panels=None):
         ["band_px", "live_px", "dead_px"]].sum()
     per_cap["live"] = 100 * per_cap["live_px"] / per_cap["band_px"]
     per_cap["dead"] = 100 * per_cap["dead_px"] / per_cap["band_px"]
-    keys = ["condition", "sample"] + (["position"] if unit == "folder" else [])
+    keys = ["condition", "sample"] + (["position"] if split or unit == "folder" else [])
     rep = per_cap.groupby(keys + ["band"], as_index=False)[["live", "dead"]].mean()
     width = float(rows["width_px"].median())
     scale = float(rows["um_per_px"].median()) if units == "um" else 1.0
     centers = (np.arange(bands) + 0.5) / bands * width * scale
     conds = corder(rep["condition"].unique())
-    chans = [c for c in (("live",) if green else ("live", "dead")) if panels is None or c in panels]
+    if split:       # the groups as on 'Bars for'
+        groups, _, pick = _groups(rep, split)
+    else:
+        groups, pick = conds, (lambda df, k: df[df["condition"] == k])
+    cond_of = lambda k: k if isinstance(k, str) else k[0]
+    gname = lambda k: _gname(k, split)
+    all_chans = ("live",) if green else ("live", "dead")
     word = {"live": "stained" if green else "live", "dead": "dead"}
-    fig, axes = plt.subplots(1, len(chans), figsize=(panel_w(PANEL[0]) * len(chans), size()[1]), squeeze=False)
-    table = []
+    # the plots, each with its lines [(group, channel)]
+    if group == "condition":
+        plots_ = [(k, [(k, ch) for ch in all_chans]) for k in groups if panels is None or _pkey(k, split) in panels]
+    elif group == "all":
+        plots_ = [("all", [(k, ch) for k in groups for ch in all_chans])]
+    else:
+        plots_ = [(ch, [(k, ch) for k in groups]) for ch in all_chans if panels is None or ch in panels]
+    if not plots_:
+        raise ValueError("Nothing to draw.")
+    both = group != "channel" and not green          # live and dead share a plot
+    LK = look()
+    n_p = len(plots_)
+    fig, axes = plt.subplots(1, n_p, figsize=(panel_w(PANEL[0]) * n_p, size()[1]), squeeze=False,
+                             sharey=group == "condition" and n_p > 1)
+    rows_t = {}
     ux = "µm" if units == "um" else "px"
-    for pi, (ax, chan) in enumerate(zip(axes[0], chans)):
-        for c in conds:
+    for pi, (ax, (key, lines)) in enumerate(zip(axes[0], plots_)):
+        shapes = []
+        for k, chan in lines:
+            c = cond_of(k)
             i = cidx(c)
-            g = rep[rep["condition"] == c].groupby("band")[chan]
+            g = pick(rep, k).groupby("band")[chan]
             mean, sd, n = g.mean().to_numpy(), g.std(ddof=1).fillna(0).to_numpy(), int(g.size().iloc[0])
             col = cond_color(c, chan)
-            same = [g for g in conds if (CTX.get("parts") or {}).get(g, (g,))[0] == (CTX.get("parts") or {}).get(c, (c,))[0]]
-            ls = LINESTYLES[(same.index(c) if len(same) > 1 else i // len(CONDITION_COLORS)) % len(LINESTYLES)]  # days, or past 4 conditions
-            ax.fill_between(centers, np.maximum(mean - sd, 0), mean + sd, color=col, alpha=0.15, lw=0)
-            ax.plot(centers, mean, ls=ls, color=col, label=f"{nm(c)} (n={n})", zorder=2)
+            j = [x for x in groups if cond_of(x) == c].index(k) if split and group != "condition" else 0     # among its condition's groups in the plot
+            if both:        # live solid with dots, dead dashed with triangles
+                ls, mk = ("--", "^") if chan == "dead" else ("-", "o")
+                mk = SPLIT_MARKERS[chan == "dead"][j % 6]
+            elif split:     # a condition's groups share its color: line style and marker tell them apart
+                ls, mk = LINESTYLES[j % len(LINESTYLES)], SPLIT_MARKERS[0][j % 6]
+            else:
+                same = [g for g in conds if (CTX.get("parts") or {}).get(g, (g,))[0] == (CTX.get("parts") or {}).get(c, (c,))[0]]
+                ls, mk = LINESTYLES[(same.index(c) if len(same) > 1 else i // len(CONDITION_COLORS)) % len(LINESTYLES)], "o"  # days, or past 4 conditions
+            ls, mk = LK["ls"][chan] or ls, LK["mk"][chan] or mk       # as chosen under Lines
+            shapes.append(mk)
+            err = _err(sd, n, LK["err"])
+            label = (f"{word[chan].capitalize()} (n={n})" if group == "condition" else
+                     f"{gname(k)} {word[chan]} (n={n})" if both else f"{gname(k)} (n={n})")
+            if LK["spread"] == "band":
+                ax.fill_between(centers, np.maximum(mean - err, 0), mean + err, color=col, alpha=0.15, lw=0)
+            elif LK["spread"] == "bars":
+                ax.errorbar(centers, mean, yerr=err, fmt="none", color=col, capsize=4, elinewidth=ERR, capthick=ERR, zorder=2)
+            ax.plot(centers, mean, ls=ls, lw=LK["lw"], color=col, label=label, zorder=2)
             for b in range(bands):
-                pt = ax.scatter([centers[b]], [mean[b]], s=49, color=col, edgecolor=INK, linewidth=1, zorder=3)
-                mark(pt, "dot", f"{nm(c)}, {centers[b]:.0f} {ux}\n{word[chan]} area {mean[b]:.3g} % of band\nSD {sd[b]:.3g}, n {n}")
-                table.append({"area": word[chan], "condition": nm(c), "band_center": round(centers[b], 1),
-                              "n": n, "mean_pct_of_band": round(mean[b], 4), "sd": round(sd[b], 4)})
-        ax.set_ylabel(L(f"{word[chan].capitalize()} area (% of band)", _panel(pi, len(chans), "Y")))
+                none = mk == "none"         # still there, unseen, for the hover text
+                pt = ax.scatter([centers[b]], [mean[b]], s=(60 if mk in ("^", "v", "<", ">") else 49) * LK["ms"], marker="o" if none else mk,
+                                color=col, edgecolor=INK, linewidth=1, zorder=3, alpha=0 if none else 1)
+                mark(pt, "dot", f"{gname(k)}, {centers[b]:.0f} {ux}\n{word[chan]} area {mean[b]:.3g} % of band\n"
+                     f"{'SEM' if LK['err'] == 'sem' else 'SD'} {err[b]:.3g}, n {n}")
+                row = {"area": word[chan], "condition": nm(c)}
+                if split:
+                    row["sample" if split == "sample" else "position"] = k[1]
+                rows_t[(chan, k, b)] = {**row, "band_center": round(centers[b], 1),
+                                        "n": n, "mean_pct_of_band": round(mean[b], 4), "sd": round(sd[b], 4),
+                                        **({"sem": round(err[b], 4)} if LK["err"] == "sem" else {})}
+        if group == "channel":
+            ax.set_ylabel(L(f"{word[chan].capitalize()} area (% of band)", _panel(pi, n_p, "Y")))
+        elif pi == 0:       # the y axis is shared
+            ax.set_ylabel(L(f"{'Stained area' if green else 'Area'} (% of band)", "Y axis"))
+        if group == "condition":
+            ax.set_title(gname(key), fontsize=plt.rcParams["font.size"], loc="left")
         ax.set_xlabel(L(f"Distance from center side ({ux})", "X axis"))
         ax.set_xlim(0, width * scale)
         _yaxis(ax)
         h, lab = ax.get_legend_handles_labels()
-        for hh in h:  # the key shows the line with its point marker
-            hh.set_marker("o"); hh.set_markeredgecolor(INK); hh.set_markeredgewidth(1)
-        if legend_at(len(h)) == "top":
+        for hh, mk in zip(h, shapes):  # the key shows the line with its point marker
+            hh.set_marker("" if mk == "none" else mk); hh.set_markeredgecolor(INK); hh.set_markeredgewidth(1)
+            hh.set_markersize(plt.rcParams["lines.markersize"] * np.sqrt(LK["ms"]))
+        many = 4 if group == "all" else 5          # all in one: two conditions' live and dead already crowd the panel
+        if legend_at(len(h), many) == "off":
+            pass
+        elif legend_at(len(h), many) == "top":
             _legend_top(fig, ax, h, lab, handlelength=2.4)
-        elif legend_at(len(h)) == "side":
+        elif legend_at(len(h), many) == "side":
             _legend_side(fig, ax, h, lab, handlelength=2.4)   # each panel has its own, and widens the figure
         else:
             ax.legend(h, lab, loc="upper right", handlelength=2.4)
+    if group == "condition" and n_p > 1:
+        for ax in axes[0][1:]:
+            ax.tick_params(labelleft=True)        # each panel can be read on its own
     fig.tight_layout()
+    order = {"live": 0, "dead": 1}               # the same table in every grouping
+    table = [rows_t[k] for k in sorted(rows_t, key=lambda k: (order[k[0]], groups.index(k[1]), k[2]))]
+    per = {"sample": "sample", True: "position"}.get(split, "condition")
+    mean_of = ("the sample's positions" if split == "sample" else "the samples at that position" if split
+               else f"{unit}s")
+    std = {"live": ("-", None if split else "o"), "dead": ("--", None if split else "^")}
+    desc = {ch: _line_words(LK["ls"][ch] or std[ch][0], LK["mk"][ch] or std[ch][1]) for ch in all_chans}
+    if both:
+        lines_text = f"{desc['live']}: live; {desc['dead'][0].lower() + desc['dead'][1:]}: dead. "
+    else:           # the standard lines tell the conditions apart; a chosen look is said
+        lines_text = "".join(f"{word[ch].capitalize()}: {_line_words(LK['ls'][ch] or '-', LK['mk'][ch]).lower()}. "
+                             for ch in all_chans if LK["ls"][ch] or LK["mk"][ch])
+    what = "SEM" if LK["err"] == "sem" else "SD"
     _note(fig, f"Each capture split into {bands} bands from the tube center side (left) to the outer "
-          f"side (right). {'' if green else 'Dead = red pixels; live = green pixels with no red. '}Line: mean of {unit}s; band: SD.")
+          f"side (right). {'' if green else 'Dead = red pixels; live = green pixels with no red. '}"
+          f"{lines_text}"
+          f"{f'One line per {per}, in its condition color. ' if split else ''}"
+          f"{f'One plot per {per}, on the same y axis. ' if group == 'condition' else ''}"
+          f"Line: mean of {mean_of}" + {"band": f"; band: {what}.", "bars": f"; error bars: {what}.", "none": "."}[LK["spread"]])
     return fig, pd.DataFrame(table)
 
 
-def scatter(out_root, rows, by="condition", folder=None, units="px", fixed=True, panels=None):
+def scatter(out_root, rows, by="condition", folder=None, units="px", fixed=True, panels=None, split=False):
     """Horizontal position against area for every colony.
-    by='condition': one panel per condition, all its used captures together.
+    by='condition': one panel per group, all its used captures together; split (as on 'Bars for')
+    makes a group a condition (False), a condition's position (True) or a sample ('sample').
     by='capture': one panel per used capture of one folder."""
     if by == "capture":
         rows = rows[rows["folder"] == folder]
@@ -784,8 +919,15 @@ def scatter(out_root, rows, by="condition", folder=None, units="px", fixed=True,
     s = cells["um"] if units == "um" else 1.0
     cells["x"] = cells["X"] * s
     cells["a"] = cells["Area"] * (s ** 2)
-    keys = corder(cells["condition"].unique()) if by == "condition" else list(rows["file"])
-    keys = [k for k in keys if panels is None or k in panels]
+    split = split if by == "condition" else False
+    if by != "condition":
+        keys, pick = list(rows["file"]), (lambda df, k: df[df["file"] == k])
+    elif split:
+        keys, _, pick = _groups(cells, split)
+    else:
+        keys, pick = corder(cells["condition"].unique()), (lambda df, k: df[df["condition"] == k])
+    keys = [k for k in keys if panels is None or _pkey(k, split) in panels]
+    gname = lambda k: _gname(k, split) if by == "condition" else k
     n = len(keys)                                     # 3 or 4 beside each other, whichever leaves fewer empty places
     ncol = n if n <= 4 else 3 if -n % 3 <= -n % 4 else 4
     nrow = int(np.ceil(len(keys) / ncol))
@@ -797,22 +939,22 @@ def scatter(out_root, rows, by="condition", folder=None, units="px", fixed=True,
     count = lambda a, b: f"{a:,} colonies" if green else f"{a:,} green, {b:,} red"
     side = {}   # legend beside the panels: one for the whole figure
     for ax, k in zip(axes.flat, keys):
-        d = cells[cells["condition" if by == "condition" else "file"] == k]
-        cond = k if by == "condition" else rows["condition"].iloc[0]
+        d = pick(cells, k)
+        cond = (k if isinstance(k, str) else k[0]) if by == "condition" else rows["condition"].iloc[0]
         for chan in ("live",) if green else ("live", "dead"):
             col = cond_color(cond, chan)
             e = d[d["channel"] == chan]
             ax.scatter(e["x"], e["a"], s=14, marker="o", color=col, alpha=1, linewidth=0,
                        label="Green (all stained)" if chan == "live" else "Red (dead)",
                        rasterized=True)  # points as a picture: small SVG
-            table.append({"panel": nm(k) if by == "condition" else k, "cells": "stained" if green else chan, "n": len(e), "median_area": round(e["a"].median(), 2)
+            table.append({"panel": gname(k), "cells": "stained" if green else chan, "n": len(e), "median_area": round(e["a"].median(), 2)
                           if len(e) else None})
         nl, nd = (d["channel"] == "live").sum(), (d["channel"] == "dead").sum()
         if by == "condition":   # each condition has its own shades, so each panel has its own key, above the box
-            ax.set_title(f"{nm(k)}:{chr(10) if len(nm(k)) > 18 else ' '}{count(nl, nd)}", fontsize=12, loc="left")
+            ax.set_title(f"{gname(k)}:{chr(10) if len(gname(k)) > 18 else ' '}{count(nl, nd)}", fontsize=12, loc="left")
             h1, _ = ax.get_legend_handles_labels()
             if legend_at() == "side":
-                side.update({(f"{nm(k)} {c}" if len(keys) > 1 else c.capitalize()): hh for c, hh in zip(("green", "red"), h1)})
+                side.update({(f"{gname(k)} {c}" if len(keys) > 1 else c.capitalize()): hh for c, hh in zip(("green", "red"), h1)})
             else:
                 ax.legend(h1, ["Green", "Red"][:len(h1)], loc="lower right", bbox_to_anchor=(1, 1.0), ncol=2, fontsize=10,
                           markerscale=1.8, handletextpad=0.1, columnspacing=0.8, borderaxespad=0.2)
@@ -846,7 +988,9 @@ def scatter(out_root, rows, by="condition", folder=None, units="px", fixed=True,
     for ax in axes[:, 0]:
         ax.set_ylabel(L(f"Area ({unit_a})", "Y axis"))
     fig.tight_layout()
-    _note(fig, note + "Each mark is one colony from the captures used.")
+    per = {"sample": " One panel per sample, all its positions together.",
+           True: " One panel per position of a condition, all its samples together."}.get(split, "")
+    _note(fig, note + "Each mark is one colony from the captures used." + per)
     return fig, pd.DataFrame(table)
 
 
@@ -890,10 +1034,11 @@ def make(out_root, p, only=None, panels=None, fig_settings=None):
         fig, t = over_days(rows, p.get("measures", "area"), panels, p.get("dstyle", "lines"), p.get("value", "mean"),
                            p.get("pvalues", True) not in (False, "0", "false"))
     elif kind == "profile":
-        fig, t = profile(out_root, rows, int(p.get("bands", 8)), p.get("units", "um"), p.get("unit", "sample"), panels)
+        fig, t = profile(out_root, rows, int(p.get("bands", 8)), p.get("units", "um"), p.get("unit", "sample"), panels,
+                         p.get("group", "channel"), split_of(p))
     elif kind == "scatter":
         fig, t = scatter(out_root, rows, p.get("by", "condition"), p.get("folder"), p.get("units", "px"),
-                         p.get("fixed", True) not in (False, "0", "false"), panels)
+                         p.get("fixed", True) not in (False, "0", "false"), panels, split_of(p))
     else:
         raise ValueError(f"unknown plot {kind}")
     _title(fig)
@@ -916,8 +1061,11 @@ def file_stem(p):
     parts = {"compare": [p.get("measures", "area"), "by_" + p.get("unit", "sample"),
                          {"sample": "per_sample", True: "by_position"}.get(p.get("split"), ""), p.get("style", "dots")],
              "days": [p.get("measures", "area"), p.get("dstyle", "lines"), "median" if p.get("value") == "median" else ""],
-             "profile": [f"{p.get('bands', 8)}_bands", p.get("units", "um"), "by_" + p.get("unit", "sample")],
+             "profile": [f"{p.get('bands', 8)}_bands", p.get("units", "um"), "" if split_of(p) else "by_" + p.get("unit", "sample"),
+                         {"sample": "per_sample", True: "by_position"}.get(split_of(p), ""),
+                         {"condition": "per_group" if split_of(p) else "per_condition", "all": "all_in_one"}.get(p.get("group"), "")],
              "scatter": [p.get("by", "condition"), p.get("folder", "") if p.get("by") == "capture" else "",
+                         {"sample": "per_sample", True: "by_position"}.get(split_of(p), "") if p.get("by", "condition") == "condition" else "",
                          p.get("units", "px")]}[kind]
     return "_".join([kind] + [x for x in parts if x])
 
@@ -967,9 +1115,17 @@ def panel_ids(out_root, p, only=None, fig_settings=None):
             return []
         return [(PANEL_NAMES[m], m) for m in sets(rows)[p.get("measures", "area")]]
     if kind == "profile":
+        g, split = profile_group(p, green_only(rows)), split_of(p)
+        if g == "condition":
+            keys = _groups(rows, split)[0] if split else corder(rows["condition"].unique())
+            return [(clean_name(_gname(k, split)), _pkey(k, split)) for k in keys]
+        if g == "all":
+            return []
         return [("Stained", "live")] if green_only(rows) else [("Live", "live"), ("Dead", "dead")]
     if p.get("by", "condition") == "capture":
         keys = list(rows[rows["folder"] == p.get("folder")]["file"])
+    elif split_of(p):
+        return [(clean_name(_gname(k, split_of(p))), _pkey(k, split_of(p))) for k in _groups(rows, split_of(p))[0]]
     else:
         keys = corder(rows["condition"].unique())
     return [(clean_name(nm(k) if p.get("by", "condition") != "capture" else k), k) for k in keys]

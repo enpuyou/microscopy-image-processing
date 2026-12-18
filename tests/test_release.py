@@ -23,6 +23,9 @@ import pytest
 from conftest import ROOT
 from test_updates import make_zip
 
+# about 30 s in all: not in --quick; change runs them when release.py, run.py or the updater change
+pytestmark = pytest.mark.slow
+
 import start
 from cellpipe import updates
 
