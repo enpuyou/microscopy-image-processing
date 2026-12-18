@@ -1,6 +1,8 @@
 # Publishes a release that release.py --publish made as a draft (the app's Update button doesn't see drafts).
 # On a version tag: GitHub's tests (ci.yml) on the tagged commit; only if they pass, and only if the draft's ZIP and
 # version.json are exactly that commit, the draft is published. Otherwise it stays a draft and this run says why.
+# release.py --publish pushes main just before the tag, which starts ci.yml on the same commit: if that run passes, its
+# result counts and the tests aren't run a second time; if there is none, or it fails, they run here.
 name: release
 
 on:
@@ -11,12 +13,41 @@ permissions:
   contents: read
 
 jobs:
+  earlier:
+    # the ci.yml run of the push to main for this commit: waits for it if it is still running
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      actions: read
+    outputs:
+      passed: ${{ steps.find.outputs.passed }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - id: find
+        run: |
+          id=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$GITHUB_SHA" --event push --branch main \
+                 --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          if [ -n "$id" ] && gh run watch "$id" --repo "$GITHUB_REPOSITORY" --interval 30 --exit-status > /dev/null; then
+            echo "ci.yml run $id passed for this commit: its result counts."
+            echo "passed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No passing ci.yml run for this commit: the tests run here."
+            echo "passed=false" >> "$GITHUB_OUTPUT"
+          fi
+
   tests:
+    needs: earlier
+    if: needs.earlier.outputs.passed != 'true'
     uses: ./.github/workflows/ci.yml
 
   publish:
-    needs: tests
-    if: github.repository == 'enpuyou/microscopy-image-processing' && github.ref_type == 'tag'
+    needs: [earlier, tests]
+    # tests is skipped when the earlier run passed; it must have passed otherwise
+    if: >-
+      always() && github.repository == 'enpuyou/microscopy-image-processing' && github.ref_type == 'tag' &&
+      needs.earlier.result == 'success' &&
+      (needs.earlier.outputs.passed == 'true' || needs.tests.result == 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

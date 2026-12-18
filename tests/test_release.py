@@ -264,6 +264,17 @@ def test_publish_needs_the_release_tests_of_this_code(proj):
     assert "release tests passed for another commit" in why and "tests/test_x.py" in why and refs == []
 
 
+def test_tests_added_after_the_review_keep_it_but_need_the_release_tests(proj):
+    proj.review()
+    proj.commit("the tests the review asked for", {"tests/test_y.py": "def test_y(): pass\n"})
+    assert proj.r.review("1.0.0") == ""          # the review still counts: tests aren't shipped
+    proj.build(tested=False)
+    why, refs = proj.publish()
+    assert "release tests haven't passed" in why and refs == []
+    proj.build()
+    assert proj.publish()[0] == ""
+
+
 def test_publish_needs_a_committed_review(proj):
     proj.build()
     why, refs = proj.publish()
@@ -302,11 +313,11 @@ def test_the_template_is_refused_until_filled_in(proj):
 
 
 def test_publish_refuses_code_changed_after_the_review(proj):
-    proj.commit("a test changed", {"tests/test_x.py": "def test_x(): assert 1\n"})
+    proj.commit("a fix", {"app.py": "print(2)\n"})         # tests may change after it (see above), the app may not
     proj.review(proj.reviewed)
     proj.build()
     why, refs = proj.publish()
-    assert "The review isn't for this code" in why and "tests/test_x.py changed after" in why and refs == []
+    assert "The review isn't for this code" in why and "app.py changed after" in why and refs == []
 
 
 def test_after_the_review_notes_and_the_version_may_change(proj):

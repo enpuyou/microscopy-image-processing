@@ -16,9 +16,9 @@
     uv run --no-project python release.py --publish
         refuses unless: the ZIP is exactly what's committed, tests/run.py release (at the level the kind needs) and --check
         passed for it, docs/reviews/<version>.md (optional for a patch; with a "## Major" section for a major) is committed
-        and nothing but notes changed since the commit it reviewed, and gh is logged in. Then pushes main, makes a
+        and nothing but notes and tests changed since the commit it reviewed, and gh is logged in. Then pushes main, makes a
         DRAFT release with dist/ (the app's Update button doesn't see drafts), and pushes the tag. GitHub then runs its tests on the
-        tag (.github/workflows/release.yml) and publishes the draft only if they pass and the draft is exactly that commit.
+        tag (.github/workflows/release.yml, or the ci.yml run of the push to main, if it passed) and publishes the draft only if they pass and the draft is exactly that commit.
 
 The notes are what people see under "What's new"; version.json also has those of every published release before (read
 with gh, so building needs GitHub), for copies that are several versions behind. See cellpipe/updates.py for how the app uses the files.
@@ -205,8 +205,7 @@ def prepare(version, notes):
     with open(p, "w") as fh:
         fh.write(re.sub(r'(?m)^version = ".*"', f'version = "{version}"', s, count=1))
     sh("uv", "lock", "--quiet")
-    # only the quick tests here: tests/run.py release runs those the kind needs right after, in parallel
-    sh("uv", "run", "--group", "dev", "python", "tests/run.py", "quick")
+    # no tests here: tests/run.py release runs those the kind needs right after
     if sh("git", "status", "--porcelain", out=True):
         sh("git", "commit", "-qam", f"Version {version}")
     files = build(version, notes, past=past)
@@ -406,6 +405,9 @@ def check():
 
 # What may change after a review, or after the release tests, without doing them again: notes, and the version number.
 NOTES = ("docs/reviews/", "docs/RELEASES.md", "README.md")
+# also after a review (not after the release tests): the tests it asked for. They aren't shipped, and the release tests
+# run them before --publish accepts the commit.
+AFTER_REVIEW = ("tests/",)
 VERSION_ONLY = ("pyproject.toml", "uv.lock")
 REVIEWED = re.compile(r"Reviewed commit ([0-9a-f]{7,40}): (passed|failed)\b")
 RUN_TESTS = "Run:  .venv/bin/python tests/run.py release"
@@ -418,11 +420,11 @@ def git_ok(*cmd):
     return subprocess.run(["git", *cmd], cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
 
 
-def changed_since(commit):
-    """Files that changed between this commit and HEAD, other than notes and version lines."""
+def changed_since(commit, allowed=()):
+    """Files that changed between this commit and HEAD, other than notes, version lines and those under allowed."""
     out = []
     for f in sh("git", "diff", "--name-only", commit, "HEAD", out=True).splitlines():
-        if f.startswith(NOTES[0]) or f in NOTES:
+        if f.startswith(NOTES[0]) or f in NOTES or f.startswith(allowed):
             continue
         if f in VERSION_ONLY:
             lines = [ln for ln in sh("git", "diff", "-U0", commit, "HEAD", "--", f, out=True).splitlines()
@@ -433,11 +435,11 @@ def changed_since(commit):
     return out
 
 
-def covers(commit):
+def covers(commit, allowed=()):
     """'' if what was tested or reviewed at this commit is still what HEAD has, else why not."""
     if not git_ok("cat-file", "-e", commit + "^{commit}") or not git_ok("merge-base", "--is-ancestor", commit, "HEAD"):
         return f"commit {commit[:7]} isn't in the history of this clone's HEAD"
-    changed = changed_since(commit)
+    changed = changed_since(commit, allowed)
     return f"{', '.join(changed[:5])} changed after commit {commit[:7]}" if changed else ""
 
 
@@ -464,7 +466,7 @@ def review(version, k="minor"):
         return f"The first line of {path} must be  Reviewed commit <hash>: passed"
     if m[2] != "passed":
         return f"{path} says the review failed. Fix what it found, review again, then run this again."
-    why = covers(m[1])
+    why = covers(m[1], AFTER_REVIEW)
     if why:
         return f"The review isn't for this code: {why}. Review again and update {path}."
     text = re.sub(r"<!--.*?-->", "", r.stdout, flags=re.S)

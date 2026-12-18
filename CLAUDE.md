@@ -22,6 +22,12 @@ Tests marked `slow` are left out of `quick` only; `change`, `ci` and `release` r
 A subagent's brief names the exact test file it may run. Subagents don't run `change`, `release` or `ci`.
 The session that started them runs the level once at the end.
 
+## Release review
+
+The reviewer of a release (a fresh agent) only reads: no tests run, no tests written, no app started. Missing tests go
+under *Tests to add* in `docs/reviews/<version>.md`; the release session writes them, then runs `tests/run.py release`
+once. GitHub tests the tag once (it reuses the run of the push to main).
+
 ## Checking the page
 
 - Check pages as text (accessibility tree, page text, a line of JavaScript), not pictures.

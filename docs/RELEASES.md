@@ -35,18 +35,20 @@ for every kind.
 ## Each release, in this order
 
 1. **Review** (minor and major; a patch skips this step). Someone who didn't make the changes (with Claude: a fresh agent with no context from the work) reviews
-   the commit on main. The tests check the workflow (step 3 runs them all); the reviewer reads only what tests can't
-   judge: code that deletes or replaces results, new endpoints, the release scripts, wording, and whether each change
-   has a test. Anything it would check by hand becomes a test (the long ones go in `tests/test_workflow.py`). It writes
-   `docs/reviews/<version>.md` from `docs/reviews/TEMPLATE.md`, as short as the change allows, with the Major section
-   only for a major. Its first line is `Reviewed commit <hash>: passed`. Commit it.
+   the commit on main. The tests check the workflow (step 3 runs them all); the reviewer only reads, and only what tests
+   can't judge: code that deletes or replaces results, new endpoints, the release scripts, wording, and whether each
+   change has a test. It runs no tests, writes no tests and starts no app. What it would check by hand goes under
+   *Tests to add* in `docs/reviews/<version>.md`, written from `docs/reviews/TEMPLATE.md`, as short as the change allows,
+   with the Major section only for a major. Its first line is `Reviewed commit <hash>: passed`. Commit it.
+   Then whoever releases writes the tests it listed (the long ones go in `tests/test_workflow.py`) and commits them:
+   changes under `tests/` keep the review, and step 3 runs them.
 2. **Docs.** README and these notes updated where the release changes what they say. Notes may change after the review.
 3. **Build and release tests, on the Mac** (as many as the kind needs, with the private scans):
    ```
    uv run --no-project python release.py 1.6.0 "What's new, in a short line" "Another line"
    .venv/bin/python tests/run.py release
    ```
-   The first sets the version, runs the quick tests and builds `dist/`. Its `version.json` has this version's notes and a
+   The first sets the version and builds `dist/` (no tests: the second runs them). Its `version.json` has this version's notes and a
    history: the notes of every published release before it (the "- " lines of each release's text on GitHub, read with
    `gh`; drafts and pre-releases left out; the newest 40), so a copy several versions behind lists all it gets. If gh can't
    reach GitHub, the build stops before changing anything: log in (`gh auth status`) and run it again. To change what an
@@ -77,7 +79,7 @@ for every kind.
 | each push | your Mac (`.githooks/pre-push`) | `tests/run.py change` for what is pushed |
 | push to main, pull request | GitHub (`ci.yml`) | `tests/run.py ci`: every test that needs no scans |
 | a release | your Mac | `tests/run.py release`: by kind (above), with the scans, install and update |
-| a version tag | GitHub (`release.yml`) | `ci.yml` again, then publishes the draft |
+| a version tag | GitHub (`release.yml`) | uses the `ci.yml` run of the same commit if it passed (else runs it), then publishes the draft |
 
 GitHub can't run the tests that need `sample_image/` (it's private): those run only on the Mac, in step 3.
 
