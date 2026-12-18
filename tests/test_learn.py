@@ -254,6 +254,15 @@ def test_a_choice_made_is_kept_and_a_file_of_1_8_0_starts_off(tmp_path):
     assert learn.status(p, "E")["channels"] == {}
 
 
+def test_a_broken_file_starts_again_and_is_replaced_whole(tmp_path):
+    p = str(tmp_path / learn.FILE)
+    for broken in ('{"on": tru', "[]", '{"experiments": 3}'):
+        open(p, "w").write(broken)
+        assert learn.load(p) == {"on": learn.ON_BY_DEFAULT, "experiments": {}}
+    learn.set_on(p, True)
+    assert json.load(open(p))["on"] is True and not os.path.exists(p + ".tmp")
+
+
 def test_what_was_learned_is_never_part_of_an_update(copy):  # noqa: F811
     assert learn.FILE in updates.KEEP and not updates.safe(learn.FILE)
     (copy.dir / learn.FILE).write_text('{"on": true, "experiments": {"x": {}}}')

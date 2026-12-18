@@ -2479,6 +2479,8 @@ class Handler(BaseHTTPRequestHandler):
                     write_json(os.path.join(config["output"], CHECKS), c)
                 return self.send(200, {"seen": files})
             if p == "/api/suggest":     # use the suggestions for more captures: {scope: folder|unchecked|all, folder}
+                if not self.json_sent():        # JSON only, as for /api/update: not from a page on another site
+                    return self.fail(400, "not allowed")
                 scope, name = b.get("scope"), b.get("folder")
                 if scope not in ("folder", "unchecked", "all") or scope == "folder" and name not in scan_folders():
                     return self.fail(400, "bad scope")
@@ -2499,6 +2501,8 @@ class Handler(BaseHTTPRequestHandler):
                     now = copy.deepcopy(more)
                 return self.send(200, now)
             if p == "/api/learn":       # suggestions on or off, or forget everything learned
+                if not self.json_sent():        # JSON only: forgetting can't be undone
+                    return self.fail(400, "not allowed")
                 if "on" in b:
                     learn.set_on(LEARNED, b["on"])
                 if b.get("forget"):

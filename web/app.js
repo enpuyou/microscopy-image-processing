@@ -395,7 +395,7 @@ main.addEventListener('change',e=>{if(!e.target.dataset.bc)return;clearTimeout(a
 // G R B choose the color (also a click on one of its sliders, or a one-color layer); Shift ↑ ↓ brightness, Shift ← →
 // contrast, by 5, with Option by 1. Each press moves the slider as a drag would (the same input, previewAdj at once);
 // 600 ms after the last one the change is sent as a slider let go: one recompute, one undo step, one learned choice.
-// Shift 0 Reset, A Use for all captures (after a one-line ask), L leave out of the plots, Shift [ ] 5 slices.
+// Shift 0 Reset, L leave out of the plots, Shift [ ] 5 slices. Use for all captures has no key.
 let keyCh='FITC',keyPend=false,keyTimer=0;
 const KEYL={FITC:'G',TRITC:'R',TD:'B'},KEYOF={g:'FITC',r:'TRITC',b:'TD'};
 const keyChans=()=>['FITC','TRITC','TD'].filter(c=>$(`.adj [data-bc="${c}"][data-k="b"]`));

@@ -104,6 +104,8 @@ def test_more_captures_get_their_own_suggestion_and_hand_set_ones_are_left(app):
 
 def test_bad_requests_for_more_suggestions_are_refused(app):
     assert app.call("/api/suggest", {"scope": "some"})[0] == 400
+    for path, body in (("/api/suggest", {"scope": "all"}), ("/api/learn", {"forget": True})):   # a page on another site
+        assert app.call(path, body, **{"Content-Type": "text/plain"})[0] == 400
     assert app.call("/api/suggest", {"scope": "folder", "folder": "nope"})[0] == 400
     app.post("/api/learn", on=False)                       # off: nothing is suggested, so nothing to use
     s = app.get("/api/suggest", folder="A3_P1")
