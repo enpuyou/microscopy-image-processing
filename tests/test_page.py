@@ -288,8 +288,9 @@ def test_reset_and_leave_out_from_the_keyboard(app, page):
     assert r["typing"] == {"kon": "FITC", "b": "+10", "ask": False, "sent": 3}
     assert r["blocked"] == {"kon": "FITC", "b": "+10", "sent": 3, "later": 3}
     for w in ("Move", "Sliders", "Look", "which color the keys change", "brightness ±5", "contrast ±5", "reset this capture",
-              "use for all captures (asks)", "leave out of the plots", "remove the check"):
+              "leave out of the plots", "remove the check"):
         assert w in r["list"], w
+    assert "use for all" not in r["list"]                     # no key for it
     assert r["listGone"] and "×" in r["zoomed"] and "×" not in r["whole"]
 
 
