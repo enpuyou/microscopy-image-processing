@@ -152,7 +152,7 @@ def test_sem_is_sd_over_root_n_and_odd_choices_are_ignored(tmp_path):
 
 
 @pytest.mark.parametrize("n,w,shape", [(2, 4, (1, 2)), (4, 4, (1, 4)), (4, 4.6, (1, 4)), (3, 6.7, (1, 3)), (6, 4, (2, 3)),
-                                       (8, 4, (2, 4)), (12, 4, (4, 3)), (7, 4, (2, 4)), (5, 6.7, (3, 2)), (6, 6.7, (3, 2)),
+                                       (8, 4, (2, 4)), (12, 4, (4, 3)), (7, 4, (2, 4)), (5, 6.7, (3, 2)), (6, 6.7, (3, 2)), (6, 4.6, (2, 3)), (8, 4.6, (2, 4)), (6, 5.5, (2, 3)),
                                        (3, 10, (3, 1))])
 def test_many_panels_wrap_into_rows(n, w, shape):
     """Never one long row: up to 4 stay in one row as before (one a row when a panel is wider than 9 in); past 4, 3 or 4 a

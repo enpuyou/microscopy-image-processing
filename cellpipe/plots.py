@@ -159,7 +159,7 @@ def _fit_labels(fig, axes):
         fig.tight_layout()
 
 
-ROW = 18      # inches: a row of panels no wider than this; more panels go on the next row
+ROW = 19      # inches (4 standard 4.6 in panels fit): a row of panels no wider than this; more panels go on the next row
 
 
 def _cols(n, w=0):
@@ -177,7 +177,7 @@ def _cols(n, w=0):
     if n <= 4:
         return n
     cap = max(2, min(4, int(ROW // w))) if w else 4
-    return min([cap] if cap <= 2 else [cap - 1, cap], key=lambda c: (-n % c, c))
+    return min([cap] if cap <= 2 else [cap - 1, cap], key=lambda c: (-n % c, c if cap == 4 else -c))     # a tie: 3 of 4 as before, else the wider row
 
 
 def _grid(n, w, **kw):
