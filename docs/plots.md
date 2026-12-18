@@ -39,9 +39,9 @@ This plot compares the conditions side by side, with one panel per measure. *Mea
 
 ## Center to outer
 
-![Live and dead area across 16 bands from the tube-center side to the outer side, one line per condition](images/plot-profile.png)
+![Live and dead area across 16 bands from the center side to the outer side, one line per condition](images/plot-profile.png)
 
-This plot divides every capture into 16 vertical bands, with the tube-center side on the left, and shows live and dead area as a percentage of each band. The values come from `area_profile.csv`.
+This plot divides every capture into 16 vertical bands, with the center side on the left, and shows live and dead area as a percentage of each band. The values come from `area_profile.csv`.
 
 *Plots by* controls how the lines are grouped into plots:
 
@@ -98,7 +98,7 @@ Next to the save button the page shows whether the plot on screen has been saved
 
 ## Style and colours
 
-The style follows the lab's `research_publication.mplstyle`: a full black frame, no grid, black ticks pointing outwards on the left and bottom axes, outlined bars, and black capped error bars. Panels are 4.6 × 4.8 inches.
+The style follows common publication conventions: a full black frame, no grid, black ticks pointing outwards on the left and bottom axes, outlined bars, and black capped error bars. Panels are 4.6 × 4.8 inches.
 
 Live is drawn in olive and dead in rose, with one shade per condition:
 

@@ -18,19 +18,19 @@ Folder naming and the checks run before processing are described in [input.md](i
 
 ## Overview
 
-The processing follows the pipeline that is commonly run by hand or with a Fiji macro. Each scan is rotated so that the tube center lies on the left, a fixed display range is applied, the channels are split, each channel is thresholded with ImageJ's Default method, and Analyze Particles measures the result. The thresholded green and red channels are then combined pixel by pixel into live and dead area.
+The processing follows the pipeline that is commonly run by hand or with a Fiji macro. Each scan is rotated into a common orientation, a fixed display range is applied, the channels are split, each channel is thresholded with ImageJ's Default method, and Analyze Particles measures the result. The thresholded green and red channels are then combined pixel by pixel into live and dead area.
 
 ![Processing steps: the raw green and red channels, the oriented composite, and the outlines of the counted particles](images/processing-steps.png)
 
 ## Data layout
 
-In the reference experiment JZ2_017 there is one folder per sample and position, named `<condition letter><sample>_P<position>`, so that `A3_P1` is condition A, sample 3, position 1. Each folder holds two tube cuts with four scans each, one above, below, left and right of the cut, giving eight `Captured*.nd2` images, together with `ND Acquisition*.nd2` z-stacks. The second layout the app supports is represented by JZ2_019, with folders such as `FI_D3_r1` that each hold about five separate places scanned in a row. The naming rules in full are given in [input.md](input.md#folder-names).
+In the first layout there is one folder per sample and position, named `<condition letter><sample>_P<position>`, so that `A3_P1` is condition A, sample 3, position 1. Each folder holds two sections with four scans each, one above, below, left and right of the cut, giving eight `Captured*.nd2` images, together with `ND Acquisition*.nd2` z-stacks. In the second layout, folders such as `FI_D3_r1` that each hold about five separate places scanned in a row. The naming rules in full are given in [input.md](input.md#folder-names).
 
 ## Orientation
 
-Captures are grouped into cuts by their stage positions using k-means clustering, with four scans per cut. The direction from each cut's center to a scan determines the rotation, in multiples of 90°, that places the tube center on the left of the image and the outer wall on the right. The result can be checked, and corrected for single scans, on step 2 of the app. Scans of separate spots are not rotated.
+Captures are grouped into cuts by their stage positions using k-means clustering, with four scans per cut. The direction from each cut's center to a scan determines the rotation, in multiples of 90°, that places the side facing the section's center on the left of the image and the outer edge on the right, so that every image has the same orientation and positions across the image can be compared. The result can be checked, and corrected for single scans, on step 2 of the app. Scans of separate spots are not rotated.
 
-![A tube cut with its four scans and the rotation that places the tube center on the left of each](images/orientation.png)
+![A section with its four scans and the rotation that places the side facing the center on the left of each](images/orientation.png)
 
 ## Retakes and layout checks
 
@@ -40,7 +40,7 @@ If a folder fails these checks, the app first looks for complete cuts, meaning f
 
 ## Display range
 
-A fixed display range is applied to each 12-bit channel (0–4095) before thresholding. The defaults are 500–3600 for green and 1000–3100 for red. The range determines the saved images and, by default, the threshold as well, since the threshold is computed on the image as displayed, as in the lab's earlier Fiji macro. The range can be changed for a whole experiment under *Brightness and counting* on step 1, where each channel has three values: black, full, and the level between them at which counting starts.
+A fixed display range is applied to each 12-bit channel (0–4095) before thresholding. The defaults are 500–3600 for green and 1000–3100 for red. The range determines the saved images and, by default, the threshold as well, since the threshold is computed on the image as displayed, as a typical Fiji macro does. The range can be changed for a whole experiment under *Brightness and counting* on step 1, where each channel has three values: black, full, and the level between them at which counting starts.
 
 Brightness and contrast can also be adjusted for a single image on step 3, and the counting level follows the adjustment. With a set level, it stays at the same fraction of that image's range; with Fiji's method, the threshold is computed again on the image as now displayed. *Reset* returns the image to the values set on step 1.
 
@@ -50,7 +50,7 @@ Each channel is thresholded with `setAutoThreshold("Default dark")`, converted t
 
 Two counting rules are available:
 
-- **Fiji's method** is the standard. The Default threshold is chosen separately for each image, on the image as displayed. In JZ2_017 it fell mostly between 29 and 38% of full scale for green and between 16 and 46% for red, which means the same intensity can count in one image and not in the next.
+- **Fiji's method** is the standard. The Default threshold is chosen separately for each image, on the image as displayed. On test data it varied by several percent of full scale from image to image, which means the same intensity can count in one image and not in the next.
 - **A set level** applies the same fraction of full scale to every image. It starts at 20%, and a level of 0 counts every pixel above black. The level is set by dragging on the bar or typing a number, and it should be chosen by inspecting the images rather than the plots.
 
 In the *Counted* view, white marks live (or stained) pixels, magenta marks dead pixels, and grey-blue marks signal that is visible in the image but falls below the counting level.
@@ -78,7 +78,7 @@ Each capture is checked for four problems: a channel with no signal above the di
 
 ## Z-stack sums
 
-Z-stacks are summed into one image each (`cellpipe/zstack.py`). The standard display range for the sums is taken from the lab's hand-made `SUM_ND Acquisition.png` of A2_P1, which used 12982–111962 for green and 18921–64569 for red over 60 slices. It is scaled to the number of slices in each stack and can be adjusted per stack on step 3. For scans without red, the experiment's own range is used, scaled in the same way. Brightfield is scaled by its own median, and its sliders work in grey levels of that image.
+Z-stacks are summed into one image each (`cellpipe/zstack.py`). The standard display range for the sums is taken from a sum of A2_P1 made by hand in Fiji, which used 12982–111962 for green and 18921–64569 for red over 60 slices. It is scaled to the number of slices in each stack and can be adjusted per stack on step 3. For scans without red, the experiment's own range is used, scaled in the same way. Brightfield is scaled by its own median, and its sliders work in grey levels of that image.
 
 The sums are computed in Python and are identical to Fiji's *Z Project* with *Sum Slices*: compared with ImageJ 1.54p on a 60-slice and a 235-slice stack, no pixel differed. A stack that lies more than 0.6 mm from every capture is not rotated, and step 3 says so. The sums are for inspection and do not enter the counts.
 
@@ -88,16 +88,16 @@ In a single image or a sum, colonies lying above one another merge into one, and
 
 A pixel is considered stained when it is brighter than a fraction of the brightest signal in its neighbourhood. This fraction, *Edge at*, is 33% by default, so that dim, deep colonies end at the same relative intensity as bright ones. Stained regions that overlap from one slice to the next form one colony, and a dead or dark core belongs to the colony around it. The dead part of a colony is the part where red exceeds the red threshold of the single image taken at the same spot.
 
-Objects smaller than 18 µm across are left out, as are single cells and gel that glows. Two kinds of colony are reported but kept: colonies cut off by the first or last slice or by the edge of the image, whose true size is unknown and which are therefore excluded from the typical values, and elongated colonies, which are often stain caught in a fold or along the edge of the gel.
+Objects smaller than 18 µm across are left out, as are single cells and faint background fluorescence. Two kinds of colony are reported but kept: colonies cut off by the first or last slice or by the edge of the image, whose true size is unknown and which are therefore excluded from the typical values, and elongated colonies, which are often stain caught in a fold or along the edge of the sample.
 
-The outlines should be checked before the numbers are used. Touching colonies are found as one, a dim colony next to a much brighter one can come out too small, and because resolution is poorer in depth than in the plane, colonies appear taller than they are. The rule was tuned by eye on JZ2_017 and JZ2_019 and has not been validated against colonies marked by hand. The same *Edge at* value should be used for everything that is compared. Finding colonies in z-stacks does not change the counts of the single images.
+The outlines should be checked before the numbers are used. Touching colonies are found as one, a dim colony next to a much brighter one can come out too small, and because resolution is poorer in depth than in the plane, colonies appear taller than they are. The rule was tuned by eye on two experiments and has not been validated against colonies marked by hand. The same *Edge at* value should be used for everything that is compared. Finding colonies in z-stacks does not change the counts of the single images.
 
 ## Open questions
 
-The threshold and the minimum particle size are the choices that most affect the counts. Measurements on A2_P1 and A3_P1 (14 December 2026) give the background for two possible additions:
+The threshold and the minimum particle size are the choices that most affect the counts. Measurements on A2_P1 and A3_P1 give the background for two possible additions:
 
 - Thresholding the full 16-bit image, as `setAutoThreshold("Default dark 16")` does in Fiji, gives thresholds 0–6% lower than the current 8-bit ones and 0–10% more particles, mostly tiny specks. It could be offered as an option next to the 8-bit threshold.
-- Single-pixel particles make up a large share of the count: about 55% of green particles in A3_P1 and 25–30% in A2_P1. At 1.7 µm per pixel it is unclear whether these are single bacteria or noise. A comparison of counts at minimum sizes of 0, 2, 5 and 10 pixels would allow the cutoff to be chosen from the data.
+- Single-pixel particles make up a large share of the count: between a quarter and a half of green particles. At low magnification it is unclear whether these are single bacteria or noise. A comparison of counts at minimum sizes of 0, 2, 5 and 10 pixels would allow the cutoff to be chosen from the data.
 - The Default threshold varies from image to image, for green from 899 to 1076 within one folder. When counts must be strictly comparable between images, a set level (described above) is the alternative.
 - Total area and pixel counts are more stable than particle counts, which is one reason area is the main measure.
 

@@ -22,7 +22,11 @@ from PIL import Image
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, ROOT)
 
-from cellpipe import core, particles_py, pipeline, plots  # noqa: E402  (plots also sets the lab's style)
+from cellpipe import core, particles_py, pipeline, plots  # noqa: E402  (plots also sets the publication style)
+
+# The public docs describe the method in general terms: the plot notes say "center side" rather than naming the sample.
+_note = plots._note
+plots._note = lambda fig, text, *a, **k: _note(fig, text.replace("tube center side", "center side"), *a, **k)
 
 plt = plots.plt
 OUT = os.path.dirname(os.path.abspath(__file__))
@@ -158,9 +162,9 @@ def processing_steps(g, r):
     for a, b in zip(axes[:-1], axes[1:]):
         arrow_between(fig, a, b)
     for ax in axes[2:]:
-        ax.text(0.02, 0.97, "tube center", transform=ax.transAxes, ha="left", va="top", fontsize=9.5, color="white",
+        ax.text(0.02, 0.97, "center side", transform=ax.transAxes, ha="left", va="top", fontsize=9.5, color="white",
                 bbox=dict(fc="black", ec="none", alpha=0.6, pad=1.5))
-        ax.text(0.98, 0.97, "outer wall", transform=ax.transAxes, ha="right", va="top", fontsize=9.5, color="white",
+        ax.text(0.98, 0.97, "outer side", transform=ax.transAxes, ha="right", va="top", fontsize=9.5, color="white",
                 bbox=dict(fc="black", ec="none", alpha=0.6, pad=1.5))
     save(fig, "processing-steps.png")
 
@@ -183,25 +187,23 @@ def wall_square(ax, cx, cy, s, wall_side, fc="#F4F4F4", label=None, label_side="
 
 
 def orientation():
-    from matplotlib.patches import Circle, FancyArrowPatch
+    from matplotlib.patches import FancyArrowPatch
     fig, ax = plt.subplots(figsize=(13, 5.6))
     ax.set_xlim(-3.3, 10.2), ax.set_ylim(-3.05, 2.85)
     ax.set_aspect("equal"), ax.axis("off")
 
-    # left: one cut of the tube, seen from above, with its four scans
+    # left: four scans placed around a common center, with no sample outline
     R = 2.25
-    ax.add_patch(Circle((0, 0), R + 0.12, fc="#E6E6E6", ec=INK, lw=2, zorder=1))
-    ax.add_patch(Circle((0, 0), R - 0.02, fc="white", ec="none", zorder=2))
     ax.plot(0, 0, "+", ms=14, mew=2, color=INK, zorder=3)
     ax.text(0.12, -0.15, "center", fontsize=11, color=GREY, va="top", zorder=3)
-    ax.text(0, R + 0.32, "One cut of the tube, four scans", ha="center", va="bottom", fontsize=13.5, color=INK)
+    ax.text(0, R + 0.32, "Four scans around a center", ha="center", va="bottom", fontsize=13.5, color=INK)
     s, d = 0.9, R - 0.5
     scans = [("right", (d, 0), 0), ("bottom", (0, -d), 90), ("left", (-d, 0), 180), ("top", (0, d), 270)]
     for side, (x, y), _ in scans:
+        ux, uy = (1 if x > 0 else -1 if x < 0 else 0), (1 if y > 0 else -1 if y < 0 else 0)
+        ax.add_patch(FancyArrowPatch((ux * 0.35, uy * 0.35), (ux * (R + 0.2), uy * (R + 0.2)), arrowstyle="-|>",
+                                     mutation_scale=12, lw=1, ls=(0, (3, 3)), color=GREY, zorder=1))
         wall_square(ax, x, y, s, side)
-    wx, wy = (R + 0.06) * math.cos(math.radians(225)), (R + 0.06) * math.sin(math.radians(225))
-    ax.annotate("outer wall", (wx, wy), (wx - 0.55, wy - 0.45), fontsize=11, color=plots.DEAD_SHADES[0], ha="center",
-                va="top", arrowprops=dict(arrowstyle="-", color=plots.DEAD_SHADES[0], lw=1.2))
 
     # right: each scan turned so the center is on the left and the wall on the right
     ax.add_patch(FancyArrowPatch((2.95, 0), (4.05, 0), arrowstyle="-|>", mutation_scale=22, lw=2, color=INK))
@@ -215,15 +217,15 @@ def orientation():
         ax.add_patch(FancyArrowPatch((x, 0.33), (x, -0.33), arrowstyle="-|>", mutation_scale=14, lw=1.5, color=GREY))
         ax.text(x + 0.1, 0, f"{rot}°" if rot else "0°", ha="left", va="center", fontsize=11, color=GREY)
         wall_square(ax, x, -0.85, s, "right")
-    ax.text(7.05, -1.58, "Rotation counterclockwise, from where the scan sits around the cut's center",
+    ax.text(7.05, -1.58, "Rotation counterclockwise, from where the scan sits around the center",
             ha="center", va="top", fontsize=11, color=GREY)
-    ax.text(7.05, -2.05, "Every image: tube center on the left, outer wall on the right",
+    ax.text(7.05, -2.05, "Every image: the side toward the center on the left",
             ha="center", va="top", fontsize=12.5, color=INK)
     # key
     ax.plot(4.25, -2.75, "o", ms=7, color=plots.LIVE_SHADES[0])
     ax.text(4.42, -2.75, "side toward the center", va="center", fontsize=10.5, color=GREY)
     ax.add_patch(plt.matplotlib.patches.Rectangle((7.05, -2.84), 0.12, 0.18, fc=plots.DEAD_SHADES[0], ec="none"))
-    ax.text(7.3, -2.75, "side toward the outer wall", va="center", fontsize=10.5, color=GREY)
+    ax.text(7.3, -2.75, "side away from the center", va="center", fontsize=10.5, color=GREY)
     save(fig, "orientation.png", colors=64)
 
 

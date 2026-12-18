@@ -43,7 +43,7 @@ page. The processing lives in the `cellpipe` package, which both the app and the
 | `zstack.py` | Z-stack sums: every slice added up per channel, as Fiji's *Z Project > Sum Slices* does. |
 | `colonies.py` | Traces colonies through the slices of a z-stack and measures how large and how deep each one is and how much of it is dead. A colony's edge is set relative to the brightest part nearby, so that deep, dimmer colonies are not lost. |
 | `overview.py` | The stitched overview of a sample (a Nikon "Large Image") and where the other scans were taken on it, from the stage positions and pixel sizes recorded in each file. It is for display only; nothing is counted on an overview. |
-| `plots.py` | The plots, made with matplotlib in the lab's publication style, each with the table of numbers it shows (see [plots.md](plots.md)). |
+| `plots.py` | The plots, made with matplotlib in a publication style, each with the table of numbers it shows (see [plots.md](plots.md)). |
 | `methods.py` | Drafts the methods paragraph on step 4 from each saved folder's `run_info.json` and `summary.csv`. |
 | `learn.py` | Learns how the person using this computer sets brightness and contrast on step 3 and suggests it, stored in `learned_brightness.json`. A suggestion is applied only when the user clicks it. |
 

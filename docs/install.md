@@ -100,7 +100,7 @@ The same processing that the app performs can be run from a terminal with `proce
 [uv](https://docs.astral.sh/uv/):
 
 ```bash
-uv run process.py "/path/to/JZ2_017" --out "/path/to/JZ2_017_results"
+uv run process.py "/path/to/Experiment_01" --out "/path/to/Experiment_01_results"
 ```
 
 The argument can be an experiment folder, in which case every scan folder inside it is processed, or a single scan
@@ -126,7 +126,7 @@ the run command:
 
 ```bash
 uv run --extra fiji app.py
-uv run --extra fiji process.py "/path/to/JZ2_017" --engine imagej --out "/path/to/results_imagej"
+uv run --extra fiji process.py "/path/to/Experiment_01" --engine imagej --out "/path/to/results_imagej"
 ```
 
 The same flag applies to `compare_engines.py`, which is described in [development.md](development.md). On first use the

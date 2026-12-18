@@ -13,10 +13,10 @@ stained bacterial colonies from raw files to counts, measurements and figures.
 - **Figures:** comparisons across conditions, days and center-to-outer profiles, exported as PNG, SVG and PDF
 - **Provenance:** every setting, adjustment and review decision is saved with the results
 
-The image processing follows the pipeline that is commonly run by hand or with a Fiji macro. Each scan is rotated so the
-tube center lies on the left, a fixed display range is applied, the channels are split, each channel is thresholded with
+The image processing follows the pipeline that is commonly run by hand or with a Fiji macro. Each scan is rotated into a
+common orientation, a fixed display range is applied, the channels are split, each channel is thresholded with
 ImageJ's Default method, and Analyze Particles measures the result. The app reimplements these steps in Python and
-applies the same settings to every image in an experiment. On the reference folder, this port reproduces ImageJ 1.54p
+applies the same settings to every image in an experiment. On a test folder (A2_P1), this port reproduces ImageJ 1.54p
 for all 8,790 particles. ImageJ itself can be selected as an alternative engine to check results on new data.
 
 ![Step 3 of the app: one capture with its counted colonies outlined, and its measurements alongside](docs/step3.png)
@@ -74,10 +74,10 @@ in step 4, and the original scans are only ever read.
 | Step | Purpose |
 |---|---|
 | **1. Choose folders** | Select the experiment folder and an empty results folder. The app reads the scans' metadata, recognises conditions, days and positions from the folder names, lists anything unusual, and processes the experiment. |
-| **2. Check positions** | Confirm that each scan was assigned to the right tube cut and turned so the tube center is on the left. Single scans can be turned, excluded or reinstated by hand. |
+| **2. Check positions** | Confirm that each scan was assigned to the right section and turned to the common orientation. Single scans can be turned, excluded or reinstated by hand. |
 | **3. Check images and counts** | Inspect every capture with its counted colonies outlined, switch between channels and layers, and adjust brightness and contrast where a capture needs it. Counts update immediately. |
 | **4. Save the results** | Write images, tables and a record of the settings to the results folder. Later saves rewrite only the images that changed. |
-| **5. Plot** | Compare conditions, follow them over days, or show live and dead area from the tube center outward, and export the figures with the numbers behind them. |
+| **5. Plot** | Compare conditions, follow them over days, or show how live and dead area change from the center of a section outward, and export the figures with the numbers behind them. |
 
 ![Example figure: live and dead area for two conditions, one dot per sample](docs/images/plot-conditions.png)
 
@@ -96,28 +96,18 @@ in step 4, and the original scans are only ever read.
 
 ## Method
 
-```mermaid
-flowchart LR
-    A["Nikon .nd2 scans"] --> B["Survey<br/>names, layout, metadata"]
-    B --> C["Orient<br/>tube center on the left"]
-    C --> D["Display range<br/>brightness and contrast"]
-    D --> E["Threshold<br/>ImageJ Default"]
-    E --> F["Analyze Particles"]
-    F --> G["Live and dead area"]
-    G --> H["Review and save"]
-    H --> I["Tables and figures"]
-```
+**Orientation.** When a sample section is imaged from several sides, the scans would otherwise face different
+directions; they would be hard to compare side by side, and measurements across the image, such as the
+center-to-outer profile, would mix directions. The app groups scans into
+sections by their stage positions and rotates each one, in multiples of 90°, so that the side facing the section's center
+is always on the left. Scans taken closer together than half an image width are treated as retakes, and the newest is
+used. Anything that does not fit the expected layout is flagged for review rather than guessed.
 
-**Orientation.** Scans are grouped into tube cuts by their stage positions, four scans to a cut, one on each side. The
-direction from a cut's center to each scan determines the rotation, in multiples of 90°, that places the tube center on
-the left and the outer wall on the right. Scans taken closer together than half an image width are treated as retakes,
-and the newest is used. Anything that does not fit the expected layout is flagged for review rather than guessed.
-
-![Four scans around one tube cut, each rotated so the tube center ends up on the left](docs/images/orientation.png)
+![Four scans around one section, each rotated so the side facing the center ends up on the left](docs/images/orientation.png)
 
 **Thresholding and counting.** Each channel is scaled to a fixed display range (by default 500–3600 for green and
-1000–3100 for red, of 4095), converted to 8 bits, and thresholded with ImageJ's `Default dark` method, as the lab's
-original Fiji macro did. Analyze Particles then measures each particle's area, position and shape. A fixed threshold
+1000–3100 for red, of 4095), converted to 8 bits, and thresholded with ImageJ's `Default dark` method, as a typical
+Fiji macro would. Analyze Particles then measures each particle's area, position and shape. A fixed threshold
 level can be used instead of the per-image Default method.
 
 ![Processing of one capture: raw channels, oriented composite, and counted particles outlined](docs/images/processing-steps.png)
@@ -139,7 +129,7 @@ The full description, including image-quality flags and scans without a red chan
 
 | Check | Data | Result |
 |---|---|---|
-| Python engine against ImageJ 1.54p (headless, via pyimagej) | one reference scan folder | 8,790 of 8,790 particles identical |
+| Python engine against ImageJ 1.54p (headless, via pyimagej) | one test folder, A2_P1 | 8,790 of 8,790 particles identical |
 | Z-stack sums against Fiji's *Sum Slices* (ImageJ 1.54p) | a 60-slice and a 235-slice stack | no pixel differs |
 
 `compare_engines.py` repeats the engine comparison on any scan folder. Running it requires the optional Fiji engine
@@ -157,7 +147,7 @@ in step 1. A typical experiment with two conditions, three samples each and two 
 ```
 Experiment_01/                     the experiment folder chosen in step 1
 ├── A1_P1/                         condition A, sample 1, position 1
-│   ├── Captured.nd2               single captures: two tube cuts × four sides = 8 files
+│   ├── Captured.nd2               single captures, here two sections × four sides
 │   ├── Captured 1.nd2
 │   ├── …
 │   ├── Captured 7.nd2
@@ -182,7 +172,7 @@ Experiment_02/
 
 File names inside a folder do not matter: every `.nd2` file with a single image is a capture, and every one with
 several slices is a z-stack. Folder names that cannot be read automatically can be assigned by hand in step 1. Two
-layouts are supported: four scans around each tube cut, which are rotated, and separate spots on a sample, which are
+layouts are supported: several scans around each section, which are rotated, and separate spots on a sample, which are
 not.
 
 Naming rules, layouts and the checks run in step 1 are described in [docs/input.md](docs/input.md).
@@ -196,7 +186,7 @@ results/
 ├── experiment_summary.csv         all saved folders in one table
 ├── A3_P1/
 │   ├── summary.csv                one row per capture: counts, areas, thresholds, quality flags
-│   ├── area_profile.csv           live and dead area in 16 bands from the tube center outward
+│   ├── area_profile.csv           live and dead area in 16 bands across each image
 │   ├── particles/                 one row per particle, as Fiji's Results table
 │   ├── images/                    composite, channels, brightfield and outlines (PNG)
 │   ├── raw_oriented/              oriented 16-bit channels (TIFF) for reopening in Fiji
@@ -211,20 +201,20 @@ experiment exactly as it was left, and can open it read-only even without the sc
 
 ## Limitations
 
-- The Python engine has been compared with ImageJ on one reference folder. Agreement on other data is expected, since
+- The Python engine has been compared with ImageJ on one test folder. Agreement on other data is expected, since
   the code is a direct port, but can be confirmed with `compare_engines.py`.
 - ImageJ's Default method chooses a threshold for each image, so the same intensity can count in one image and not in
   the next. A fixed threshold level is available when strict comparability between images matters.
-- Single-pixel particles make up a large share of the particle count, about 25–55% of green particles in the reference
-  data. At 1.7 µm per pixel it is unclear whether they are single bacteria or noise, which is why area is the main
+- Single-pixel particles make up a large share of the particle count, and at
+  low magnification it is unclear whether they are single bacteria or noise, which is why area is the main
   measure and the smallest particle size is configurable.
 - The rule for finding colonies in z-stacks was set by eye on two experiments and has not been validated against
   hand-annotated colonies. Touching colonies are found as one, and colonies appear taller than they are because depth
   resolution is lower than lateral resolution.
 - One display range does not make images taken at different detector gains comparable. Step 1 reports the gain of each
   group of scans.
-- The app is built around one lab's acquisition setup: Nikon `.nd2` files, FITC/TRITC/TD channels, and tube
-  cross-sections imaged on four sides.
+- The app is built around one acquisition setup: Nikon `.nd2` files, FITC/TRITC/TD channels, and sections imaged
+  from several sides.
 
 ## Development
 

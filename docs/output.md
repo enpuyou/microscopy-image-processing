@@ -26,7 +26,7 @@ Every saved scan folder has its own complete set of files in `<results>/<folder>
 | Path | Contents |
 |---|---|
 | `summary.csv` | One row per capture with its placement, counts, areas, thresholds and quality measures. The columns are listed [below](#columns-of-summarycsv). |
-| `area_profile.csv` | Live and dead pixels in 16 vertical bands per capture, from the tube-center side on the left to the outer side on the right. Scans without a red channel have `stained_px` in place of the live and dead columns. |
+| `area_profile.csv` | Live and dead pixels in 16 vertical bands per capture, from the center side on the left to the outer side on the right. Scans without a red channel have `stained_px` in place of the live and dead columns. |
 | `particles/<name>_green.csv`, `particles/<name>_red.csv` | One row per particle with Area, X, Y, Circ., AR, Round and Solidity in pixel units, matching Fiji's Results table. |
 | `images/<name>_composite.png` | The green and red channels together, oriented, at a fixed brightness and contrast. |
 | `images/<name>_green.png`, `images/<name>_red.png` | The green channel (FITC, live) and the red channel (TRITC, dead) on their own. |
@@ -53,7 +53,7 @@ For scans without a red channel, the folder has no `_red` files, and both `summa
 | `folder`, `file` | The scan folder and the capture's file name. |
 | `use` | Whether the capture is used. It is False for an older capture replaced by a retake, and for a capture that belongs to no cut. |
 | `cut` | The cut the capture was assigned to. |
-| `rotation_ccw_deg` | The rotation applied to the capture, in degrees counterclockwise, which puts the tube center on the left. |
+| `rotation_ccw_deg` | The rotation applied to the capture, in degrees counterclockwise, which puts the side facing the section's center on the left. |
 | `retake_of` | For a retake, the capture it replaces. |
 | `set_by_hand` | Whether the orientation or use of the capture was corrected by hand on step 2. |
 | `layout_flags` | Problems with the arrangement of captures in the folder, as listed in `warnings.txt`. |

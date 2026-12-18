@@ -32,7 +32,7 @@ If the scan folders sit deeper than the folder that was chosen, the app opens th
 
 The app recognises two layouts from the stage positions stored in the files. Step 1 shows which one it found, and the choice can be changed there.
 
-- **Four scans around each tube cut.** Each cut of the tube is scanned four times, once per side, and every scan is rotated so that the tube center lies on the left.
+- **Several scans around each section.** Each section is scanned from four sides, and every scan is rotated so that the side facing the section's center lies on the left.
 - **Separate spots.** Scans of separate places on a sample are not rotated.
 
 In both layouts, two scans whose centers are closer than half the width of an image (0.9 mm at 10x, 0.4 mm at 20x) are treated as a retake of the same spot, and the newer one is used. When two cuts lie so close together that their scans overlap, for instance because a piece floated during mounting, they are told apart by their shape and by the order in which the scans were taken. If one cut lies directly on top of another, step 1 asks whether it is the same cut scanned twice, in which case one should be left out. Anything that does not fit these rules is flagged on steps 1 and 2 rather than guessed.
@@ -51,7 +51,7 @@ On step 1 the app suggests one brightness range for the whole experiment and sho
 
 The suggestion (`cellpipe/brightness.py`) places black just above the background of 90% of the images, where the background of an image is the 99.9th percentile of its darker half. Which pixels count as stained is decided in the same way as for scans with red (see [Thresholding and particle analysis](method.md#thresholding-and-particle-analysis)).
 
-Particles smaller than 10 pixels are left out by default, and this limit can be changed in the same place. The dim edge of a colony tends to break up into small specks, which would otherwise inflate the number of colonies several-fold; in experiment JZ2_019, leaving them out lowered the stained area by 5 to 17%.
+Particles smaller than 10 pixels are left out by default, and this limit can be changed in the same place. The dim edge of a colony tends to break up into small specks, which would otherwise inflate the number of colonies several-fold; in test data, leaving them out lowered the stained area by 5 to 17%.
 
 A common brightness range does not make images taken at different detector gains comparable. Step 1 therefore shows the gain of each group, and the methods text states the range that was used.
 

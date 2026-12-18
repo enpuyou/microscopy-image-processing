@@ -36,10 +36,10 @@ The page leads through five steps, shown in a row at the top.
 | Step | What happens there |
 |---|---|
 | **1 Choose folders** | Choose the experiment folder that holds the scan folders (for example `Experiment 1`, containing `A3_P1`, `A3_P2` and so on) and a separate, empty results folder. The top of the page states what to do next. Below it, the folders are laid out by condition and by day or sample, together with anything that looks unusual. Then press **Process all**. Folder naming and the checks made here are described in [input.md](input.md). |
-| **2 Check positions** | For each cut of the tube, the page shows where the scans were taken and how each one looks after turning. The tube center should be on the left in every image. Folders of separate places in which nothing looks odd can be marked as correct together. If such a folder has a stitched overview (`Large Image`), the overview is shown with a box where each scan was taken, and clicking a box or an image opens it on step 3. Z-stacks are listed below the scans, turned in the same way as the scan taken at the same spot; a z-stack that is turned wrongly can be corrected here. |
+| **2 Check positions** | For each section, the page shows where the scans were taken and how each one looks after turning. The side facing the section's center should be on the left in every image. Folders of separate places in which nothing looks odd can be marked as correct together. If such a folder has a stitched overview (`Large Image`), the overview is shown with a box where each scan was taken, and clicking a box or an image opens it on step 3. Z-stacks are listed below the scans, turned in the same way as the scan taken at the same spot; a z-stack that is turned wrongly can be corrected here. |
 | **3 Check images and counts** | Each capture is shown large, with the counted colonies outlined. Buttons switch between layers: outlines, what is counted, composite, green, red, brightfield, and the image as scanned. The panel on the right gives live and dead area, colonies, thresholds and quality flags. **Brightness** and **Contrast** can be adjusted for green or red when a capture needs it, and the counts update when the slider is released. With suggestions turned on in Settings, and once the app has learned how the images are usually set, a *Suggested look* label appears in the corner of the image; see [Brightness suggestions](#brightness-suggestions). A z-stack shows its sum, with or without brightfield, and green and red alone, and has the same sliders for brightfield as well. |
 | **4 Save the results** | Nothing is written to the results folder until it is saved here. **Save** writes each folder to the results folder and updates `experiment_summary.csv`. A folder that was saved before is updated with only the images that changed, and the rest stay as saved. Clicking a folder lists the images that changed since the last save and what changed (brightness, counts, turning, or being left out); a brightness change can be undone from there. Only the earlier saved version is replaced: files added to a saved folder by hand are kept, and a folder that holds scans, or one the app did not create, is never replaced. The saved files are described in [output.md](output.md). |
-| **5 Plots** | Compare conditions, follow them over the days, show live and dead area from the tube center to the outer layer, or show each colony's position and size. **Save…** asks for a name and the formats (PNG at 500 dpi, SVG and PDF, optionally with each panel as its own file) and writes them, with a CSV of the plotted numbers, to `<results>/plots/`. The list at the bottom shows every saved plot. The plot types are described in [plots.md](plots.md). |
+| **5 Plots** | Compare conditions, follow them over the days, show live and dead area from the center of a section outward, or show each colony's position and size. **Save…** asks for a name and the formats (PNG at 500 dpi, SVG and PDF, optionally with each panel as its own file) and writes them, with a CSV of the plotted numbers, to `<results>/plots/`. The list at the bottom shows every saved plot. The plot types are described in [plots.md](plots.md). |
 
 How images are processed and what is counted as a colony is explained in [method.md](method.md).
 
@@ -136,7 +136,7 @@ resumes work where it was left.
 
 When a different scan folder is chosen and the results folder is left unchanged, the app switches to that scan
 folder's own results folder. This is the one it used last time, as listed under *Past scans*, or otherwise a new folder
-next to the scans and named after them, such as `JZ2_017_processed` beside `JZ2_017`. The new folder is created only
+next to the scans and named after them, such as `Experiment_01_processed` beside `Experiment_01`. The new folder is created only
 when there is something to save. Where nothing can be saved, for example on a read-only drive, the app uses
 `Documents/Microscopy Image Processing results` and says so. If a folder named `Documents/THB Confocal Process results`
 exists from before the app was renamed in version 1.6.2, that folder is used instead.
@@ -184,7 +184,7 @@ The second is a fit that also takes the image into account (how bright its backg
 and how much of it is above black), so that a dim image can receive a larger correction than a bright one. With few
 adjustments, the fit gives the same answer as the average.
 
-Earlier experiments help a new one get started, and they count for more the more alike they are: the same layout (tube
+Earlier experiments help a new one get started, and they count for more the more alike they are: the same layout (
 cuts or separate places), the same detector gain and laser power, and scans taken close in time. An experiment with a
 different detector gain does not count at all.
 
