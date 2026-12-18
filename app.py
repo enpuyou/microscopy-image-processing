@@ -20,6 +20,7 @@ import os
 import platform
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -1836,7 +1837,7 @@ def to_reveal(b):
         if f not in {x for r in config["recent"] + [config] for x in (r["input"], r["output"]) if x} or not os.path.isdir(f):
             return None, "That folder is not there any more."
         return f, None
-    f = os.path.join(config["output"], b.get("path", ""))
+    f = os.path.normpath(os.path.join(config["output"], b.get("path", "")))
     if not b.get("exact"):
         f = core.result_file(f)
     if not config["output"] or not inside(f, config["output"]) or not os.path.exists(f):
@@ -2779,6 +2780,17 @@ def who():
     return {"app": "thb-confocal-process", "copy": _hash([os.path.realpath(CONFIG)])}
 
 
+class Server(ThreadingHTTPServer):
+    """On Windows, SO_REUSEADDR (Python's default for this server) lets a second program take a port that is in use, and
+    the two then share its requests: there the port is taken only if it is free."""
+    if os.name == "nt":
+        allow_reuse_address = False
+
+        def server_bind(self):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            super().server_bind()
+
+
 def open_port():
     """A server on the usual port, or on the next free one if something else is there: (server, None).
     (None, port) if this same copy is running already."""
@@ -2793,7 +2805,7 @@ def open_port():
         except (OSError, ValueError, http.client.HTTPException):
             pass
         try:
-            return ThreadingHTTPServer(("127.0.0.1", port), Handler), port
+            return Server(("127.0.0.1", port), Handler), port
         except OSError:
             pass
     return None, None

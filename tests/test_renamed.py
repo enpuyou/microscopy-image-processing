@@ -18,6 +18,7 @@ def test_the_old_cache_is_moved_once_and_kept_if_the_new_one_is_there(tmp_path, 
     monkeypatch.delenv("CELLPIPE_CACHE", raising=False)
     monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))        # Windows' home
     old = tmp_path / "Library" / "Caches" / "THB Confocal Process" / "thumbs" / "x"
     old.mkdir(parents=True)
     (old / "a.jpg").write_bytes(b"1")
@@ -30,6 +31,7 @@ def test_the_old_cache_is_moved_once_and_kept_if_the_new_one_is_there(tmp_path, 
 
 def test_results_go_to_the_old_folder_while_it_is_there(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))        # Windows' home
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     import app
     docs = tmp_path / "Documents"

@@ -232,6 +232,8 @@ class Project:
 
 @pytest.fixture
 def proj(tmp_path, monkeypatch):
+    if os.name == "nt":
+        pytest.skip("the stand-in gh is a shell script; releases are made on the Mac")
     p = Project(tmp_path, monkeypatch)
     (p.dir / ".gitignore").write_text("dist/\n")
     p.commit("ignore dist")

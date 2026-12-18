@@ -56,7 +56,7 @@ def copy(tmp_path, monkeypatch):
 
 
 def tree(d):
-    return {os.path.relpath(os.path.join(r, f), d): open(os.path.join(r, f)).read()
+    return {os.path.relpath(os.path.join(r, f), d).replace(os.sep, "/"): open(os.path.join(r, f)).read()
             for r, _, fs in os.walk(d) for f in fs if ".update" not in r}
 
 

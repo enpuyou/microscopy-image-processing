@@ -85,10 +85,19 @@ def get(results, picture):
             im.thumbnail((SIDE, SIDE))
             tmp = f"{out}.{os.getpid()}.{threading.get_ident()}.tmp"
             im.convert("RGB").save(tmp, "JPEG", quality=QUALITY)
-        os.replace(tmp, out)        # several requests at once: each writes its own, the last one wins
+        try:
+            os.replace(tmp, out)        # several requests at once: each writes its own, the last one wins
+        except PermissionError:         # Windows: another request is reading the one there, which is as good
+            os.remove(tmp)
     _used(folder)
-    with open(out, "rb") as fh:
-        return fh.read()
+    for i in range(10):
+        try:
+            with open(out, "rb") as fh:
+                return fh.read()
+        except PermissionError:         # Windows: another request is replacing it this moment
+            if i == 9:
+                raise
+            time.sleep(0.05)
 
 
 def cleanup(days=KEEP_DAYS, cap=MAX_BYTES, now=None):
