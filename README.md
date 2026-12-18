@@ -505,8 +505,8 @@ Making a release: [docs/RELEASES.md](docs/RELEASES.md).
   area as % of each band, from `area_profile.csv`. *Plots by* chooses how the lines are grouped: *Live/dead* (live lines of
   every condition in one plot, dead in another; the standard), *Condition* (one plot per condition with its live and dead
   lines, all on the same y axis), or *All* (everything in one plot). Each condition keeps its live and dead colors in every grouping; where live
-  and dead share a plot, dead is a dashed line with triangles. Saved files follow the choice, and *Each panel as its own file too* saves
-  one file per condition with *By condition*.
+  and dead share a plot, dead is a dashed line with triangles (days of one condition in one plot also differ by marker). Saved files follow the choice, and *Each panel as its own file too* saves
+  one file per condition with *Plots by: Condition*.
   *Lines for* is the choice of *Bars for* on Conditions compared: one line per *Condition* (the standard; its samples
   averaged, or its scan folders with *Average over*), per *Position* of a condition (`P1` of A: the mean of A's samples at
   P1), or per *Sample* (`A3`: the mean of its positions). The lines of one condition share its colors and differ by line

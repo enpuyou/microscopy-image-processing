@@ -9,7 +9,7 @@ after its own tests pass.
 ```
 git clone https://github.com/enpuyou/thb-confocal-process.git && cd thb-confocal-process
 uv sync --group dev
-git config core.hooksPath .githooks          # tests before each commit and push
+git config core.hooksPath .githooks          # tests before each push (a commit runs only the test files it stages)
 ln -s /path/to/your/sample_image sample_image     # the private scans: the release tests need them
 gh auth login
 ```
@@ -73,7 +73,7 @@ for every kind.
 
 | When | Where | What |
 |---|---|---|
-| each commit | your Mac (`.githooks/pre-commit`) | `tests/run.py quick`, none if only notes are staged |
+| each commit | your Mac (`.githooks/pre-commit`) | `tests/run.py commit`: only the test files that are staged |
 | each push | your Mac (`.githooks/pre-push`) | `tests/run.py change` for what is pushed |
 | push to main, pull request | GitHub (`ci.yml`) | `tests/run.py ci`: every test that needs no scans |
 | a release | your Mac | `tests/run.py release`: by kind (above), with the scans, install and update |
