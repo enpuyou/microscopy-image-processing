@@ -104,8 +104,9 @@ input,select{min-height:38px;padding:7px 12px;background:var(--tint);border:1px 
 input:hover,select:hover{border-color:var(--edge)}
 input[type=checkbox]{width:16px;height:16px;min-height:0;accent-color:var(--ink);margin:0;cursor:pointer}
 input::placeholder{color:var(--soft);opacity:1}
-/* no focus ring on a field: its cursor shows where typing goes */
-input:not([type=checkbox]):not([type=range]):focus-visible,select:focus-visible{outline:none}
+/* no focus ring on a field: its cursor shows where typing goes. A menu has no cursor: a thin ring on its own edge */
+input:not([type=checkbox]):not([type=range]):focus-visible{outline:none}
+select:focus-visible{outline:1.5px solid var(--live);outline-offset:-1.5px;border-radius:8px}
 .pset .seg button:focus-visible{outline-width:1.5px;outline-offset:0}
 label.f{display:grid;gap:5px;font-size:13.5px;color:var(--soft)}
 

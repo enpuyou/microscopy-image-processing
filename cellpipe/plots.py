@@ -163,17 +163,21 @@ ROW = 18      # inches: a row of panels no wider than this; more panels go on th
 
 
 def _cols(n, w=0):
-    """Panels in a row: as many as chosen under Per row (cols); else all of them up to 4, else 3 or 4, whichever leaves
-    fewer empty places, and fewer when the panels are wide, so the row stays within ROW (one per row when a panel alone
-    is that wide)."""
+    """Panels in a row: as many as chosen under Per row (cols). Else: one a row when a panel is wider than 9 in; all of
+    them up to 4 (as before rows came); past 4, 3 or 4 a row (2 or 3 for wide panels, so a row stays within ROW),
+    whichever leaves fewer empty places."""
     try:
         chosen = int(float((CTX.get("p") or {}).get("cols") or 0))
     except (TypeError, ValueError):
         chosen = 0
     if chosen > 0:
         return max(1, min(n, chosen))
-    c = n if n <= 4 else 3 if -n % 3 <= -n % 4 else 4
-    return max(1, min(c, int(ROW // w))) if w else c
+    if w > 9:
+        return 1
+    if n <= 4:
+        return n
+    cap = max(2, min(4, int(ROW // w))) if w else 4
+    return min([cap] if cap <= 2 else [cap - 1, cap], key=lambda c: (-n % c, c))
 
 
 def _grid(n, w, **kw):

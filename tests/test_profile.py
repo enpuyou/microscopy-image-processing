@@ -151,11 +151,12 @@ def test_sem_is_sd_over_root_n_and_odd_choices_are_ignored(tmp_path):
     assert plots.file_stem(dict(kind="profile", group=["all"])) == "profile_8_bands_um_by_sample"
 
 
-@pytest.mark.parametrize("n,w,shape", [(2, 4, (1, 2)), (4, 4, (1, 4)), (6, 4, (2, 3)), (8, 4, (2, 4)), (12, 4, (4, 3)),
-                                       (7, 4, (2, 4)), (3, 7, (2, 2)), (3, 10, (3, 1))])
+@pytest.mark.parametrize("n,w,shape", [(2, 4, (1, 2)), (4, 4, (1, 4)), (4, 4.6, (1, 4)), (3, 6.7, (1, 3)), (6, 4, (2, 3)),
+                                       (8, 4, (2, 4)), (12, 4, (4, 3)), (7, 4, (2, 4)), (5, 6.7, (3, 2)), (6, 6.7, (3, 2)),
+                                       (3, 10, (3, 1))])
 def test_many_panels_wrap_into_rows(n, w, shape):
-    """Never one long row: up to 4 beside each other (3 or 4, fewest empty places), fewer when the panels are wide;
-    the empty places of the last row are hidden."""
+    """Never one long row: up to 4 stay in one row as before (one a row when a panel is wider than 9 in); past 4, 3 or 4 a
+    row, fewest empty places, 2 a row for wide panels; the empty places of the last row are hidden."""
     from cellpipe import plots
     fig, axes = plots._grid(n, w)
     assert axes.shape == shape
@@ -186,3 +187,23 @@ def test_plots_per_row_as_chosen(cols, shape):
         plots.CTX["p"] = {}
     assert axes.shape == shape
     plots.plt.close(fig)
+
+
+def test_six_plots_in_two_rows_each_have_their_labels_and_legend(tmp_path):
+    """One plot per position in two rows: every plot has its x label, y numbers and legend; side legends widen the figure
+    once per column, not once per plot."""
+    out = results(tmp_path)
+    for name in ("A1_P2", "A2_P2", "B1_P2", "B2_P2"):
+        import shutil
+        shutil.copytree(os.path.join(out, name[:4] + "1"), os.path.join(out, name))
+    fig, t, info = draw(out, group="condition", split=True)
+    shown = [ax for ax in fig.axes if ax.get_visible()]
+    assert len(shown) == 4 and fig.axes[0].get_gridspec().ncols == 4          # four: still one row
+    fig, t, info = draw(out, group="condition", split=True, cols=2)
+    shown = [ax for ax in fig.axes if ax.get_visible()]
+    assert len(shown) == 4 and fig.axes[0].get_gridspec().nrows == 2
+    assert all(ax.get_xlabel() and ax.get_legend() is not None for ax in shown)
+    assert all(lb.get_text() for ax in shown for lb in ax.get_yticklabels()[:1])
+    wide = draw(out, group="condition", split=True, cols=2, legend="side")[0].get_figwidth()
+    narrow = draw(out, group="condition", split=True, cols=2, legend="inside")[0].get_figwidth()
+    assert narrow < wide < narrow + 2 * 3          # two columns' legends at most

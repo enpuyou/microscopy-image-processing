@@ -1458,7 +1458,7 @@ function numbersBox(r){const t=r.table;if(!t?.length)return '';const first=['mea
 function plotScale(){const g=$('.pout .figure svg'),o=$('#pscale');if(!o)return;const w=parseFloat(g?.getAttribute('width')),h=parseFloat(g?.getAttribute('height'));
   // without the options the plot may grow until it fills the height of the window
   if(g){const f=g.closest('.figure'),full=!!g.closest('.full');g.style.width=full?Math.round(w*96/72*Math.max(1,(innerHeight-f.getBoundingClientRect().top-scrollY-44)/(h*96/72)))+'px':''}
-  const off=z=>Math.abs(z-1)>.015,z=g?g.getBoundingClientRect().width/(w*96/72):1;
+  const off=z=>Math.abs(z-1)>.015,z=g?g.clientWidth/(w*96/72):1;     // clientWidth: the size shown, without a zoom
   $('#pinch').textContent=w?`${(w/72).toFixed(1)} × ${(h/72).toFixed(1)} in${off(z)?', ':''}`:'';o.innerHTML=w&&off(z)?`<span>shown at </span>${Math.round(z*100)}%`:'';$('[data-print]').style.visibility=w&&off(z)?'visible':'hidden'}
 addEventListener('resize',()=>requestAnimationFrame(plotScale));
 // A smaller plot makes the page shorter. When the page is scrolled it keeps enough height to stay where it is

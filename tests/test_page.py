@@ -372,7 +372,8 @@ def test_lines_and_panels_for_a_sample_are_kept_saved_and_put_back(app, page):
 
 def test_a_plot_zooms_with_a_pinch_and_not_with_plain_scrolling(app, page):
     """Pinch (Ctrl and scroll) zooms at the pointer; plain scrolling is left to the page; a drag moves the zoomed plot and
-    is no click; Reset shows the whole plot."""
+    is no click; Reset shows the whole plot. Zoomed in, a dot still shows its numbers and opens its capture, and the
+    images of step 3 keep their own zoom."""
     r = page("""
         await go('plots','.figure svg');
         const f=$('.pout .figure'),g=f.querySelector('svg'),b=g.getBoundingClientRect(),at={clientX:b.left+b.width/3,clientY:b.top+b.height/2};
@@ -383,8 +384,19 @@ def test_a_plot_zooms_with_a_pinch_and_not_with_plain_scrolling(app, page):
         const p=(t,x,y,on=window)=>on.dispatchEvent(new PointerEvent(t,{bubbles:true,pointerId:1,button:0,clientX:x,clientY:y}));
         p('pointerdown',at.clientX,at.clientY,f);p('pointermove',at.clientX+60,at.clientY+30);p('pointerup',at.clientX+60,at.clientY+30);
         const moved=g.style.transform!==zoomed.t;
+        const hash=location.hash,dot=f.querySelector('[id^="cpm-"]'),db=dot.getBoundingClientRect(),dx=db.left+db.width/2,dy=db.top+db.height/2;
+        p('pointerdown',dx,dy,f);p('pointermove',dx+40,dy);p('pointerup',dx+40,dy);f.click();
+        const dragNoClick=location.hash===hash;
         $('[data-pzreset]').click();
-        return {plain,still,pinch,zoomed,moved,after:g.style.transform,label:$('#pzoom').innerText,trouble:trouble()}""")
+        const after=g.style.transform,label=$('#pzoom').innerText;
+        wheel({ctrlKey:true});const b2=dot.getBoundingClientRect();
+        f.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,pointerId:2,button:0,clientX:b2.left+b2.width/2,clientY:b2.top+b2.height/2}));
+        window.dispatchEvent(new PointerEvent('pointerup',{pointerId:2}));
+        f.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,clientX:b2.left+b2.width/2,clientY:b2.top+b2.height/2}));
+        const tip=!$('#tip').hidden;f.click();await until('the capture',()=>location.hash.startsWith('#images'));
+        await until('the image',()=>$('#view img'));const imageZoom=$('.zinfo')?.innerText||'';
+        return {plain,still,pinch,zoomed,moved,dragNoClick,after,label,tip,imageZoom,trouble:trouble()}""")
     assert r["trouble"] == [] and r["plain"] is False and r["still"] == "" and r["pinch"] is True
     assert "scale(" in r["zoomed"]["t"] and r["zoomed"]["label"].endswith("× Reset") and r["moved"]
-    assert r["after"] == "" and r["label"] == ""
+    assert r["dragNoClick"] and r["after"] == "" and r["label"] == ""
+    assert r["tip"] and r["imageZoom"] == ""           # zoomed in: the dot's numbers show and a click opens it; step 3 is not zoomed
