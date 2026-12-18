@@ -89,7 +89,7 @@ Delete the app's folder, and on a Mac *Microscopy Image Processing* in Applicati
 |---|---|
 | 1 Choose folders | Pick the experiment folder with the scan folders (for example `Experiment 1`, holding `A3_P1`, `A3_P2`, …), and a **separate, empty** results folder. The top of the page says what to do next. Below it are the folders, laid out by condition and day (or sample), and what looks unusual. Then **Process all**. |
 | 2 Check positions | For each cut of the tube: where the scans were taken and each one after turning. The tube center should be on the left in every image. Folders of separate places with nothing odd about them can be marked as right together. If such a folder has a stitched overview (`Large Image`), it is shown with a box where each scan was taken; a click on a box or image opens it on step 3. Z-stacks are listed below the scans, turned like the scan at the same spot; turn one here if it is wrong. |
-| 3 Check images and counts | Each capture large, with the counted colonies outlined. Switch layers with the buttons (outlines, what is counted, composite, green, red, brightfield, as scanned). On the right: live and dead area, colonies, thresholds and quality flags. Adjust **Brightness** and **Contrast** for green or red if a capture needs it; the counts update when you let go of the slider. Once the app has learned how you set them, *Suggested look* appears in the corner of the image (once suggestions are turned on in Settings): press S (or click it) to see the suggested setting and again to go back, *Use* to take it (see [Brightness suggestions](#brightness-suggestions)). A z-stack shows its sum (with or without brightfield) and green and red alone, and has the same sliders for brightfield too. |
+| 3 Check images and counts | Each capture large, with the counted colonies outlined. Switch layers with the buttons (outlines, what is counted, composite, green, red, brightfield, as scanned). On the right: live and dead area, colonies, thresholds and quality flags. Adjust **Brightness** and **Contrast** for green or red if a capture needs it; the counts update when you let go of the slider. With suggestions turned on in Settings, once the app has learned how you set them, *Suggested look* appears in the corner of the image: press S (or click it) to see the suggested setting and again to go back, *Use* to take it (see [Brightness suggestions](#brightness-suggestions)). A z-stack shows its sum (with or without brightfield) and green and red alone, and has the same sliders for brightfield too. |
 | 4 Save the results | Nothing is written to the results folder until you save here. **Save** puts each folder in the results folder and updates `experiment_summary.csv`. A folder saved before is updated with only the images that changed; the others stay as saved. Click a folder to see which images changed since you saved, and what changed (brightness, counts, turned, left out); a brightness change can be undone there. Only the earlier saved version is replaced: files you added to a saved folder stay, and a folder with scans, or one the app didn't make, is never replaced. |
 | 5 Plots | Compare conditions, follow them over the days, see live and dead area from the tube center to the outer layer, or each colony's position and size. **Save…** asks for a name and the formats (PNG at 500 dpi, SVG, PDF; each panel on its own if you like) and writes them, with a CSV of the numbers, to `<results>/plots/`. The list at the bottom shows every saved plot. |
 
@@ -110,10 +110,10 @@ Tips:
   (Shift [ ] 5 slices), C colony outlines, S the suggested look (tap to switch it on and off, or hold to peek),
   two-finger scroll over the image to zoom, drag to move, click or Space for a large view, 0 resets the zoom.
 - Brightness and contrast from the keyboard (step 3): pick a color, then Shift + arrows. G, R and B choose which color's
-  sliders the keys change (B only for a z-stack with brightfield); a light blue band behind its sliders shows it. Clicking a
+  sliders the keys change (B only for a z-stack with brightfield); a small dot beside its sliders shows it. Clicking a
   slider, or showing a one-color layer, chooses its color too. Shift ↑ ↓ brightness, Shift ← → contrast, by 5; with
   Option by 1; held, they repeat. The image changes at once, and the counts are redone once you stop pressing, as after
-  a slider drag. Shift 0 resets the capture (Use for all captures has no key: click it),
+  a slider drag. Shift 0 resets the capture,
   L leaves the capture out of the plots (or puts it back). Keys never act while you type in a field.
 - Settings (smallest particle size, standard brightness/contrast) are saved in the results folder, so everyone who
   opens that results folder uses the same ones. Leave the engine on **Python**. *Brightness suggestions* on the same page
@@ -232,7 +232,7 @@ want them without small adjustments. It never changes an image by itself.
   most nearly the same (the middle of all these pairs), at least 5 steps (brightness 2% of the range, about the
   smallest change people see) and at most 15. A guess can't be expected to be closer to you than you are to yourself.
   Someone consistent gets suggestions after about 7 images. A guess equal to the standard isn't shown. The rule was
-  chosen by simulation (`docs/ideas/scripts/suggestion_rule.py`).
+  chosen by simulation.
 - **A suggestion** is a quiet *Suggested look* label in the top-left corner of the image (it lies over the image, so
   nothing moves when it comes or goes; none once the sliders are at the suggestion). Press **S**, or click the label, and
   the image is drawn with the suggested setting, just as while you move a slider, and the sliders and their values show
@@ -258,8 +258,8 @@ want them without small adjustments. It never changes an image by itself.
   per color a small line of how close the guesses have been for the open experiment, also while off ("My guesses were
   within 5 steps of yours for the last 8 images; leaving the standard would have been 12 steps off", or "Still
   learning: 3 adjustments so far"), and *Forget what was learned*, which asks first.
-- Everything learned is kept in one file on this Mac, `learned_brightness.json` in the app folder next to `app_config.json`
- . Updates keep it, and nothing of it leaves the Mac. Learning never runs while folders are processed.
+- Everything learned is kept in one file on this Mac, `learned_brightness.json` in the app folder next to `app_config.json`.
+  Updates keep it, and nothing of it leaves the Mac. Learning never runs while folders are processed.
 
 ### What step 1 checks
 
