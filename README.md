@@ -441,7 +441,7 @@ git config core.hooksPath .githooks         # once per clone: tests before each 
 .venv/bin/python tests/run.py release
 ```
 
-*quick* (about 30 seconds) for a fast look, *change* with the changed files (up to about 80 seconds) once a large change is done,
+*quick* (about 15 seconds) for a fast look, *change* with the changed files (up to about 80 seconds) once a large change is done,
 *ci* what GitHub runs, and *release* before a release: for a minor or major everything, also the long end-to-end tests in
 `tests/test_workflow.py` (marked `release`) and the pages in Safari's engine; for a patch only the tests of what changed
 since the last release; always a new install and update (see [docs/RELEASES.md](docs/RELEASES.md)). Which file needs which tests is in the table at

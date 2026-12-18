@@ -8,3 +8,4 @@
 /release.py             export-ignore
 /.github                export-ignore
 /.githooks              export-ignore
+/CLAUDE.md              export-ignore

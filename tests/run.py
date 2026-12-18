@@ -8,7 +8,7 @@ When (one rule, for people and agents alike):
     a release                                           tests/run.py release
 Don't run quick, change or release again after each fix: rerun only the tests that failed.
 
-    tests/run.py quick                          all rules on made-up data, and every step opened once in Chrome (about 30 s)
+    tests/run.py quick                          all rules on made-up data, and every step opened once in Chrome (about 15 s)
     tests/run.py change web/app.js app.py ...   quick, and all tests of the files that were changed
     tests/run.py change --since FOLDER          the same; what was changed is found by comparing with another copy of the project
     tests/run.py change --since REVISION        the same, compared with a git commit (e.g. origin/main)
