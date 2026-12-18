@@ -164,7 +164,7 @@ def test_a_z_stack_is_turned_on_step_2_and_shown_by_channel_on_step_3(app, page)
     r = page("""
         const turn='[data-hand="turn"][data-id="SUM_ND Acquisition"]';
         await go('positions-A3_P1',turn);await click(turn);
-        await until('the turn',async()=>(await api('/api/folder/A3_P1')).zstacks[0].by_hand);
+        await until('the turn',async()=>(await api('/api/folder/A3_P1'))?.zstacks?.[0]?.by_hand);
         await go('images-A3_P1/SUM_ND%20Acquisition','[data-layer="zC1"]');
         const layers=$$('[data-layer]').map(b=>b.dataset.layer),turns=$$('.look [data-hand]').length;
         await click('[data-layer="zC2"]');
@@ -324,3 +324,20 @@ def test_slider_keys_without_the_scans_say_so(app, page):
         return {said,note:$('.facts').innerText.includes('Results only: adjusting brightness and contrast needs the scans.'),ask:!!$('.kask'),sent:sent.length,trouble:trouble()}""")
     assert r["trouble"] == [] and r["note"] and not r["ask"] and r["sent"] == 0
     assert r["said"].startswith("Results only: adjusting brightness and contrast needs the scans.")
+
+
+def test_the_center_to_outer_lines_are_grouped_as_chosen(app, page):
+    """The choice is kept and redrawn, names the saved plot, and one plot can't be saved panel by panel."""
+    r = page("""
+        const panels=()=>($('.figure svg')?.innerHTML.match(/<g id="axes_\\d+"/g)||[]).length,
+          drawn=async(v)=>{await click(`[data-p="group"][data-v='"${v}"']`);
+            await until(v,()=>$('[data-p="group"][aria-pressed="true"]')?.dataset.v===`"${v}"`&&!$('.pout.drawing')&&panels());return panels()};
+        await go('plots','.figure svg');await click(`[data-p="kind"][data-v='"profile"']`);
+        await until('the plot',()=>$('[data-p="group"]')&&!$('.pout.drawing')&&panels());
+        const pressed=$('[data-p="group"][aria-pressed="true"]').dataset.v,before=panels(),after=await drawn('condition'),
+          kept=JSON.parse(localStorage.getItem('plot2')).group;
+        await click('[data-sv="open"]');const name=(await until('the name',()=>$('#pname'))).value;
+        const each=!$('[data-svp]').disabled,one=await drawn('all'),eachOne=!$('[data-svp]').disabled;
+        return {pressed,before,after,one,kept,name,each,eachOne,trouble:trouble()}""")
+    assert r == {"pressed": '"channel"', "before": 2, "after": 1, "one": 1, "kept": "condition", "each": True, "eachOne": False,
+                 "trouble": [], "name": "Center to outer - 8 bands - average over sample - µm - one plot per condition"}

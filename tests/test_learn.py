@@ -379,12 +379,10 @@ def test_the_rule_suggests_early_for_consistent_people_and_never_for_random_or_s
 
 
 def test_the_owners_first_experiment_would_get_suggestions_sooner():
-    """A person's real choices (docs/ideas/owner_learned_example.json, 8 captures): green never came on under the old
-    rule; now after 6 choices, red after 7 (8 before)."""
+    """A person's real choices (tests/learned_example.json, 8 captures of the sample scans, the folder's path left out):
+    green never came on under the old rule; now after 6 choices, red after 7 (8 before)."""
     sim = _sim()
-    f = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "docs", "ideas", "owner_learned_example.json")
-    if not os.path.exists(f):
-        pytest.skip("the owner's example isn't here")
+    f = os.path.join(os.path.dirname(os.path.abspath(__file__)), "learned_example.json")
     r = {ch: v for (_, ch), v in sim.replay(f).items()}
     assert (r["FITC"]["old"], r["FITC"]["new"]) == (None, 6)
     assert (r["TRITC"]["old"], r["TRITC"]["new"]) == (8, 7)
